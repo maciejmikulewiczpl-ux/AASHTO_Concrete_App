@@ -42,6 +42,7 @@ ORIGINAL_TABS = [
     ("shear", "Shear"),
     ("torsion", "Torsion"),
     ("service", "Service Flexure Stress"),
+    ("mphi", "Moment&ndash;Curvature &amp; Stiffness"),  # added 2026-11-24 (M-phi panel moved out of Service)
     ("report", "Report"),
     ("summary", "Project Summary"),
     ("limitations", "Limitations"),

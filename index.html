@@ -343,6 +343,10 @@ canvas { width: 100% !important; height: 100% !important; }
 .help-btn { float:right; background:transparent; border:1px solid rgba(255,255,255,0.6); color:#fff; border-radius:50%; width:18px; height:18px; font-size:11px; cursor:pointer; line-height:16px; padding:0; }
 .help-panel { background:var(--bg-alt, #f5f5f5); border-left:3px solid var(--orange, #e67e22); padding:8px 10px; margin-bottom:8px; font-size:0.8rem; }
 .help-panel p { margin:4px 0; }
+#factorsTable tr[data-tip] td:first-child, .tip-label[data-tip] { cursor:help; }
+.tip-label[data-tip] { text-decoration:underline dotted #999; text-underline-offset:3px; }
+#factorsTable tr[data-tip]:hover { background:#fdf3e7; }
+#factorTip { position:fixed; z-index:10000; display:none; max-width:340px; background:#2c3e50; color:#fff; font-size:0.78rem; line-height:1.4; padding:8px 10px; border-radius:4px; box-shadow:0 3px 10px rgba(0,0,0,0.3); white-space:pre-line; pointer-events:none; }
 </style>
 </head>
 <body>
@@ -363,6 +367,9 @@ canvas { width: 100% !important; height: 100% !important; }
     <button class="section-btn" id="quickSaveBtn" onclick="saveProjectQuick()" title="Save (Ctrl+S)">&#128190;</button>
     <button class="section-btn" onclick="saveProject()" title="Save As — choose file location">&#128190; Save As</button>
     <button class="section-btn" onclick="loadProject()" title="Open project file">&#128194; Open</button>
+    <span class="section-sep"></span>
+    <button class="section-btn" onclick="excelBatchTemplate()" title="Create a blank Excel batch workbook (one row per section / load case)">&#128196; Excel template</button>
+    <button class="section-btn" onclick="runExcelBatch()" title="Run every row of a closed Excel batch workbook, write its Results sheet and open the sections here">&#9654; Run Excel batch</button>
     <span id="dirtyIndicator" class="dirty-dot" style="display:none" title="Unsaved changes">&#9679;</span>
   </div>
   <div class="header-controls">
@@ -393,6 +400,7 @@ canvas { width: 100% !important; height: 100% !important; }
   <button class="tab-btn" data-tab="shear">Shear</button>
   <button class="tab-btn" data-tab="torsion">Torsion</button>
   <button class="tab-btn" data-tab="service">Service Flexure Stress</button>
+  <button class="tab-btn" data-tab="mphi">Moment&ndash;Curvature &amp; Stiffness</button>
   <button class="tab-btn" data-tab="report">Report</button>
   <button class="tab-btn" data-tab="summary">Project Summary</button>
   <button class="tab-btn" data-tab="limitations">Limitations</button>
@@ -421,7 +429,11 @@ canvas { width: 100% !important; height: 100% !important; }
         <div class="form-row"><span></span><label>Concrete Type</label><select id="concType" class="wide"><option value="NORMAL" selected>Normal Weight</option></select><span></span></div>
         <div class="form-row"><span></span><label>f'<sub>c</sub></label><input type="number" id="fc" value="5" step="any"><span class="unit">ksi</span><span></span></div>
         <div class="form-row"><label class="ovr-label"><input type="checkbox" id="wc_ovr" class="ovr-cb"></label><label>Unit weight, w<sub>c</sub></label><input type="number" id="wc" value="0.145" step="any" readonly class="auto-calc"><span class="unit">kcf</span><span class="note" id="wcNote">0.145 (f'<sub>c</sub> &le; 5 ksi)</span></div>
-        <div class="form-row"><span></span><label>K<sub>1</sub></label><input type="number" id="K1" value="1.0" step="any"><span class="unit"></span><span class="note">aggregate correction factor (1.0 unless owner-specified)</span></div>
+        <div class="form-row"><span></span><label class="tip-label" data-tip="K1 — correction factor for source of aggregate, taken as 1.0 unless determined by physical test and approved by the Owner (5.4.2.4).
+Used in: Ec = 120000·K1·wc²·f'c^0.33 (5.4.2.4-1), when the Ec override is off; and Eci at transfer for PT elastic-shortening loss (PT Design tab).
+Through Ec it affects: the modular ratio n = Es/Ec (service steel stress, crack control, cracked-section properties), εx in shear Methods 2/3 when εx is negative, and the nominal moment–curvature curve.
+Addresses: the effect of the aggregate source on stiffness, which can move the actual Ec away from the predicted value.
+No effect on strength (flexure, P–M, Vc).">K<sub>1</sub></label><input type="number" id="K1" value="1.0" step="any"><span class="unit"></span><span class="note">aggregate correction factor (1.0 unless owner-specified)</span></div>
         <div class="form-row"><span></span><label>Longitudinal Reinforcement ASTM</label><select id="astm_spec" class="wide"><option value="A615_60" selected>ASTM A615 (Grade 60)</option><option value="A615_75">ASTM A615 (Grade 75)</option><option value="A615_80">ASTM A615 (Grade 80)</option><option value="A706_60">ASTM A706 (Grade 60)</option><option value="A706_80">ASTM A706 (Grade 80)</option><option value="A1035_100">ASTM A1035 (Grade 100)</option></select><span></span></div>
         <div class="form-row"><label class="ovr-label"><input type="checkbox" id="fy_ovr" class="ovr-cb" title="Override fy (longitudinal) from ASTM grade"></label><label>f<sub>y</sub> (longitudinal)</label><input type="number" id="fy" value="60" step="any" readonly class="auto-calc"><span class="unit">ksi</span><span class="note" id="fy_note">ASTM A615 Grade 60</span></div>
         <div class="form-row"><label class="ovr-label"><input type="checkbox" id="fy_trans_ovr" class="ovr-cb" title="Override fy,trans (stirrups) from ASTM grade"></label><label>f<sub>y,trans</sub> (stirrups)</label><input type="number" id="fy_trans" value="60" step="any" readonly class="auto-calc"><span class="unit">ksi</span><span class="note" id="fy_trans_note">ASTM A615 Grade 60</span></div>
@@ -454,7 +466,13 @@ canvas { width: 100% !important; height: 100% !important; }
           </select>
         </div>
         <input type="hidden" id="phi_v" value="0.9">
-        <div class="form-row"><label>Exposure factor, &gamma;<sub>e</sub></label>
+        <div class="form-row"><label class="tip-label" data-tip="γe — exposure factor for crack control (5.6.7).
+Class 1 (γe = 1.00): cracks can be tolerated due to reduced concerns of appearance, corrosion, or both (based on an assumed crack width of 0.017 in).
+Class 2 (γe = 0.75): increased concern of appearance, corrosion, or both, e.g. decks and substructures exposed to water (C5.6.7); about 0.013 in.
+Crack width is directly proportional to γe, so the Owner may adjust γe for another target width.
+Used in: the reinforcement spacing limit s ≤ 700·γe/(βs·fss) − 2·dc (Service tab, rows and report).
+Addresses: limiting crack widths at service. A lower γe gives a tighter bar spacing.
+A ticked γe override in the Safety Factors Summary takes precedence over this selection.">Exposure factor, &gamma;<sub>e</sub></label>
           <select id="gamma_e" class="wide">
             <option value="1.00">1.00 &mdash; Class 1 (0.017 in)</option>
             <option value="0.75" selected>0.75 &mdash; Class 2 (0.013 in)</option>
@@ -506,39 +524,69 @@ canvas { width: 100% !important; height: 100% !important; }
         <table class="factors-table" id="factorsTable" style="width:100%;font-size:0.82em;border-collapse:collapse;">
           <thead><tr><th style="text-align:left">Factor</th><th>Value</th><th>Override</th><th style="display:none"></th></tr></thead>
           <tbody>
-            <tr style="border-bottom:1px solid #ddd;"><td>&phi;<sub>v</sub> &mdash; Shear resistance (5.5.4.2)</td><td id="fv_disp">0.90</td>
+            <tr style="border-bottom:1px solid #ddd;" data-tip="φv — resistance factor for shear and torsion.
+Used in: Vr = φv·Vn (Methods 1, 2, 3); Tr = φv·Tn; the torsion threshold 0.25·φv·Tcr; the 'transverse reinforcement required' test |Vu| &gt; 0.5·φv·(Vc + Vp); the shear stress vu = |Vu − φv·Vp| / (φv·bv·dv); and the stirrup/torsion steel required.
+Addresses: uncertainty in shear/torsion strength and the brittle nature of a shear failure.
+Override: replaces φv in all of the above (e.g. 1.0 at the Extreme Event limit state, Art. 1.3.2.1 as quoted in 5.12.5.3.4b; seismic column shear has its own provisions, 5.11)."><td>&phi;<sub>v</sub> &mdash; Shear resistance (5.5.4.2)</td><td id="fv_disp">0.90</td>
                 <td><label class="ovr-label"><input type="checkbox" class="factor-ovr-cb" data-factor="phi_v_f"></label></td>
                 <td><input type="number" class="factor-ovr-input" id="phi_v_f_ovr_val" step="any" style="display:none;width:50px"></td></tr>
-            <tr style="border-bottom:1px solid #ddd;"><td>&phi;<sub>f</sub> &mdash; Flexural resistance (5.5.4.2)</td><td id="ff_disp">&mdash;</td>
+            <tr style="border-bottom:1px solid #ddd;" data-tip="φf — flexural resistance factor, varies with net tensile strain εt (0.75 when compression-controlled, rising to the tension-controlled limit). The value shown is for the governing case.
+Used in: the factored P–M diagram and the per-row Mr at Pu, the single-section flexural capacity Mr = φf·Mn, and the moment term Mu/(dv·φf) of the longitudinal-reinforcement check (plus its axial term when Pu is tension).
+Addresses: material/dimension uncertainty, with more reserve for less ductile (compression-controlled) sections.
+Override: sets the TENSION-controlled φ (εt ≥ εtl) in all of the above; the transition to φc stays linear in εt.
+Extreme Event: tick φf AND φc, e.g. 1.0 (Art. 1.3.2.1, as quoted in 5.12.5.3.4b), or 0.9 for columns in Seismic Zones 3–4 (5.11.4.1.2; Zone 2: see 5.11.3)."><td>&phi;<sub>f</sub> &mdash; Flexural resistance (5.5.4.2)</td><td id="ff_disp">&mdash;</td>
                 <td><label class="ovr-label"><input type="checkbox" class="factor-ovr-cb" data-factor="phi_f_f"></label></td>
                 <td><input type="number" class="factor-ovr-input" id="phi_f_f_ovr_val" step="any" style="display:none;width:50px"></td></tr>
-            <tr style="border-bottom:1px solid #ddd;"><td>&phi;<sub>c</sub> &mdash; Compression-controlled (5.5.4.2)</td><td id="fc_disp">0.75</td>
+            <tr style="border-bottom:1px solid #ddd;" data-tip="φc — resistance factor for compression-controlled sections.
+Used in: the compression-controlled part of the P–M diagram (εt ≤ εcl), the Pr cap at Pn,max, single-section flexure when compression-controlled, and the axial term 0.5·Nu/φc of the longitudinal-reinforcement check when Pu is compression (tension uses φf).
+Addresses: the low ductility of compression-controlled members.
+Override: sets the COMPRESSION-controlled φ in all of the above; the transition to φf stays linear in εt.
+Extreme Event: tick φc AND φf, e.g. 1.0 (Art. 1.3.2.1, as quoted in 5.12.5.3.4b), or 0.9 for columns in Seismic Zones 3–4 (5.11.4.1.2; Zone 2: see 5.11.3)."><td>&phi;<sub>c</sub> &mdash; Compression-controlled (5.5.4.2)</td><td id="fc_disp">0.75</td>
                 <td><label class="ovr-label"><input type="checkbox" class="factor-ovr-cb" data-factor="phi_c_f"></label></td>
                 <td><input type="number" class="factor-ovr-input" id="phi_c_f_ovr_val" value="0.75" step="any" style="display:none;width:50px"></td></tr>
-            <tr style="border-bottom:1px solid #ddd;"><td>&gamma;<sub>e</sub> &mdash; Exposure factor (5.6.7)</td><td id="ge_disp">0.75</td>
+            <tr style="border-bottom:1px solid #ddd;" data-tip="γe — exposure factor (Class 1 = 1.00, Class 2 = 0.75).
+Used in: the crack-control spacing limit s ≤ 700·γe/(βs·fss) − 2·dc (Service tab, rows and report).
+Addresses: crack width at service. A lower γe means tighter bar spacing for aggressive exposure or appearance."><td>&gamma;<sub>e</sub> &mdash; Exposure factor (5.6.7)</td><td id="ge_disp">0.75</td>
                 <td><label class="ovr-label"><input type="checkbox" class="factor-ovr-cb" data-factor="gamma_e_f"></label></td>
                 <td><input type="number" class="factor-ovr-input" id="gamma_e_f_ovr_val" step="any" style="display:none;width:50px"></td></tr>
-            <tr style="border-bottom:1px solid #ddd;"><td>&lambda; &mdash; Lightweight concrete (5.4.2.8)</td><td id="lam_disp">1.00</td>
+            <tr style="border-bottom:1px solid #ddd;" data-tip="λ — concrete density modification factor (1.0 for normal-weight).
+Used in every √f'c tensile-strength term: modulus of rupture fr = 0.24·λ·√f'c, concrete shear Vc (all methods), minimum transverse reinforcement Av,min, torsional cracking Tcr, and the PT temporary / Service III tensile stress limits.
+Addresses: the lower tensile strength of lightweight concrete."><td>&lambda; &mdash; Lightweight concrete (5.4.2.8)</td><td id="lam_disp">1.00</td>
                 <td><label class="ovr-label"><input type="checkbox" class="factor-ovr-cb" data-factor="lambda_f"></label></td>
                 <td><input type="number" class="factor-ovr-input" id="lambda_f_ovr_val" step="any" style="display:none;width:50px"></td></tr>
-            <tr style="border-bottom:1px solid #ddd;"><td>&lambda;<sub>duct</sub> &mdash; Duct width reduction (5.7.2.8)</td><td id="ld_disp">&mdash;</td>
+            <tr style="border-bottom:1px solid #ddd;" data-tip="λduct — reduction for post-tensioning ducts in the web (1.0 when there is no duct).
+Used in: the stirrup contribution Vs (Methods 1, 2, 3) and the torsional resistance Tn.
+Addresses: the reduced shear capacity of a web weakened by a grouted duct."><td>&lambda;<sub>duct</sub> &mdash; Duct width reduction (5.7.2.8)</td><td id="ld_disp">&mdash;</td>
                 <td><label class="ovr-label"><input type="checkbox" class="factor-ovr-cb" data-factor="lambda_duct_f"></label></td>
                 <td><input type="number" class="factor-ovr-input" id="lambda_duct_f_ovr_val" step="any" style="display:none;width:50px"></td></tr>
-            <tr style="border-bottom:1px solid #ddd;"><td>&gamma;&#8321; &mdash; Cracking variability (5.6.3.3)<br><small style="color:#888">All sections other than precast segmental</small></td><td id="g1_disp">1.60</td>
+            <tr style="border-bottom:1px solid #ddd;" data-tip="γ1 — flexural cracking variability factor.
+Used in: cracking moment Mcr = γ3·(γ1·fr + γ2·fcpe)·Sc for the minimum-reinforcement check (Mr ≥ min(Mcr, 1.33·Mu)).
+Addresses: scatter in the modulus of rupture, so the section does not fail suddenly at first cracking."><td>&gamma;&#8321; &mdash; Cracking variability (5.6.3.3)<br><small style="color:#888">All sections other than precast segmental</small></td><td id="g1_disp">1.60</td>
                 <td><label class="ovr-label"><input type="checkbox" class="factor-ovr-cb" data-factor="gamma1_f"></label></td>
                 <td><input type="number" class="factor-ovr-input" id="gamma1_f_ovr_val" value="1.6" step="any" style="display:none;width:50px"></td></tr>
-            <tr style="border-bottom:1px solid #ddd;"><td>&gamma;&#8322; &mdash; Prestress factor (5.6.3.3)<br><small style="color:#888">Bonded tendons</small></td><td id="g2_disp">1.10</td>
+            <tr style="border-bottom:1px solid #ddd;" data-tip="γ2 — prestress variability factor.
+Used in: Mcr = γ3·(γ1·fr + γ2·fcpe)·Sc (minimum reinforcement). It multiplies the effective-prestress compression fcpe; it has no effect when there is no prestress.
+Addresses: uncertainty in the effective prestress force."><td>&gamma;&#8322; &mdash; Prestress factor (5.6.3.3)<br><small style="color:#888">Bonded tendons</small></td><td id="g2_disp">1.10</td>
                 <td><label class="ovr-label"><input type="checkbox" class="factor-ovr-cb" data-factor="gamma2_f"></label></td>
                 <td><input type="number" class="factor-ovr-input" id="gamma2_f_ovr_val" value="1.1" step="any" style="display:none;width:50px"></td></tr>
-            <tr style="border-bottom:1px solid #ddd;"><td>&gamma;&#8323; &mdash; Reinf. ratio correction (5.6.3.3)<br><small style="color:#888">Per ASTM spec selection</small></td><td id="g3_disp">0.67</td>
+            <tr style="border-bottom:1px solid #ddd;" data-tip="γ3 — ratio of specified minimum yield to ultimate tensile strength of the reinforcement (set from the ASTM spec selection).
+Used in: Mcr = γ3·(γ1·fr + γ2·fcpe)·Sc (minimum reinforcement).
+Addresses: the post-yield strength reserve of the steel; a steel with more reserve needs less margin over Mcr."><td>&gamma;&#8323; &mdash; Reinf. ratio correction (5.6.3.3)<br><small style="color:#888">Per ASTM spec selection</small></td><td id="g3_disp">0.67</td>
                 <td><label class="ovr-label"><input type="checkbox" class="factor-ovr-cb" data-factor="gamma3_f"></label></td>
                 <td><input type="number" class="factor-ovr-input" id="gamma3_f_ovr_val" step="any" style="display:none;width:50px"></td></tr>
-            <tr style="border-bottom:1px solid #ddd;"><td>&alpha;&#8321; &mdash; Stress block intensity (5.6.2.2)</td><td id="a1_disp">&mdash;</td>
+            <tr style="border-bottom:1px solid #ddd;" data-tip="α1 — equivalent rectangular stress block intensity (stress = α1·f'c), from f'c.
+Used in: the concrete compression resultant for flexure (Mn) and every P–M diagram point; also sets kc (= α1) in Pn,max.
+Addresses: replacing the real curved concrete stress distribution with an equivalent rectangle."><td>&alpha;&#8321; &mdash; Stress block intensity (5.6.2.2)</td><td id="a1_disp">&mdash;</td>
                 <td><label class="ovr-label"><input type="checkbox" class="factor-ovr-cb" data-factor="alpha1_f"></label></td>
                 <td><input type="number" class="factor-ovr-input" id="alpha1_f_ovr_val" step="any" style="display:none;width:50px"></td></tr>
-            <tr style="border-bottom:1px solid #ddd;"><td>k<sub>c</sub> &mdash; Max compression factor (5.6.4.4-3)<br><small style="color:#888">Hardcoded to f'c: 0.85 for f'c&le;10 ksi</small></td><td id="kc_disp">&mdash;</td>
+            <tr style="border-bottom:1px solid #ddd;" data-tip="kc — concrete strength factor for the maximum axial capacity (the engine sets kc = α1).
+Used in: Pn,max = 0.8·[kc·f'c·(Ag − Ast − Aps) + fy·Ast − (PT term)], which caps the top of the P–M diagram.
+Addresses: concrete in a real column reaching less than the cylinder strength, plus a cap for accidental eccentricity (the 0.8 factor).
+Not overridable directly; follows α1."><td>k<sub>c</sub> &mdash; Max compression factor (5.6.4.4-3)<br><small style="color:#888">Hardcoded to f'c: 0.85 for f'c&le;10 ksi</small></td><td id="kc_disp">&mdash;</td>
                 <td colspan="2"><small style="color:#888">auto</small></td></tr>
-            <tr style="border-bottom:1px solid #ddd;"><td>&beta;&#8321; &mdash; Stress block depth (5.6.2.2)</td><td id="b1_disp">&mdash;</td>
+            <tr style="border-bottom:1px solid #ddd;" data-tip="β1 — stress block depth factor (a = β1·c), from f'c.
+Used in: flexure (Mn) and every P–M diagram point. Through c it also sets εt and therefore the strain-based φf.
+Addresses: the depth of the equivalent rectangle, so that its resultant sits where the real concrete compression force does."><td>&beta;&#8321; &mdash; Stress block depth (5.6.2.2)</td><td id="b1_disp">&mdash;</td>
                 <td><label class="ovr-label"><input type="checkbox" class="factor-ovr-cb" data-factor="beta1_f"></label></td>
                 <td><input type="number" class="factor-ovr-input" id="beta1_f_ovr_val" step="any" style="display:none;width:50px"></td></tr>
           </tbody>
@@ -959,7 +1007,7 @@ canvas { width: 100% !important; height: 100% !important; }
             <li><b>Repeat</b> with a larger &phi;. The curve shows: uncracked (slope &asymp; E<sub>c</sub>I<sub>g</sub>) &rarr; cracking at M<sub>cr</sub> (slope drops towards E<sub>c</sub>I<sub>cr</sub>) &rarr; first yield &rarr; plastic plateau &rarr; ultimate.</li>
             <li><b>Secant stiffness:</b> EI = M/&phi; on a straight line from the origin to the chosen point (service M<sub>s</sub>, first yield, or the equal-area bilinear M<sub>p</sub>/&phi;<sub>y</sub>, which passes through first yield). I<sub>eff</sub> = EI/E<sub>c</sub>.</li>
             <li><b>Moment &ndash; effective stiffness chart:</b> the same secant M/&phi; evaluated at every point of the curve and plotted against M (axial load held constant) &mdash; intended to match the moment&ndash;stiffness charts of programs such as Oasys AdSec (secant definition assumed, not yet confirmed against AdSec documentation). It starts near E<sub>c</sub>I<sub>g</sub>, drops sharply at cracking and keeps falling after yield.</li>
-            <li><b>AASHTO Seismic preset:</b> Mander confined core, expected concrete and steel, curve stopped at ultimate curvature &phi;<sub>u</sub> (confined concrete reaches &epsilon;<sub>cu</sub> or the extreme bar reaches the reduced ultimate strain &epsilon;<sub>su</sub><sup>R</sup>, whichever is first). The curve is replaced by an elastic&ndash;perfectly-plastic line through first yield whose plateau M<sub>p</sub> makes the areas under both lines equal; &mu;<sub>&phi;</sub> = &phi;<sub>u</sub>/&phi;<sub>y</sub>. Material values are those of the ported column-on-shaft models (Caltrans SDC 2.1 basis) &mdash; not yet checked against the SGS text.</li>
+            <li><b>AASHTO Seismic preset:</b> Mander confined core, expected concrete and steel, curve stopped at ultimate curvature &phi;<sub>u</sub> (confined concrete reaches &epsilon;<sub>cu</sub> or the extreme bar reaches the reduced ultimate strain &epsilon;<sub>su</sub><sup>R</sup>, whichever is first). &epsilon;<sub>cu</sub> is found by the Mander et al. (1988a) energy balance at first hoop fracture (SDC 2.1 C3.3.5, SGS 8.4.4), with the hoop steel energy taken as the area under its stress&ndash;strain curve. The curve is replaced by an elastic&ndash;perfectly-plastic line through first yield whose plateau M<sub>p</sub> makes the areas under both lines equal; &mu;<sub>&phi;</sub> = &phi;<sub>u</sub>/&phi;<sub>y</sub>. Material values are those of the ported column-on-shaft models (Caltrans SDC 2.1 basis) &mdash; not yet checked against the SGS text.</li>
           </ol>
           <b>Centroid vs. neutral axis</b>
           <ul style="margin:4px 0 6px 18px;padding:0">
@@ -995,6 +1043,11 @@ canvas { width: 100% !important; height: 100% !important; }
     </div>
   </div>
 </div>
+
+<!-- ==================== MOMENT-CURVATURE & STIFFNESS TAB ==================== -->
+<div class="tab-panel" id="tab-mphi" data-title="Moment&ndash;Curvature &amp; Effective Stiffness"></div>
+<!-- #mphiCard is authored in the Service tab above; moved here so its markup is not deleted (pre-commit hook). -->
+<script>document.getElementById('tab-mphi').appendChild(document.getElementById('mphiCard'));</script>
 
 <!-- ==================== REPORT TAB ==================== -->
 <div class="tab-panel" id="tab-report" data-title="Report">
@@ -1728,6 +1781,42 @@ function loadProject(){
     };
     inp.click();
   }
+}
+
+function excelBatchTemplate(){
+  if(!(window.pywebview && window.pywebview.api && window.pywebview.api.excel_batch_template)){
+    alert('Excel batch needs the desktop app.'); return;
+  }
+  window.pywebview.api.excel_batch_template().then(res=>{
+    try{
+      const r=JSON.parse(res);
+      if(r.error) alert('Template failed: '+r.error);
+      else if(!r.cancelled) alert('Excel batch workbook created:\n'+r.path+'\n\nFill the Inputs sheet, save and close it, then press "Run Excel batch".');
+    }catch(e){alert('Template error: '+e.message);}
+  });
+}
+
+function runExcelBatch(){
+  if(!(window.pywebview && window.pywebview.api && window.pywebview.api.run_excel_batch)){
+    alert('Excel batch needs the desktop app.'); return;
+  }
+  if(_projectDirty && !confirm('You have unsaved changes. Discard them and open the batch sections?')) return;
+  document.body.style.cursor='wait';
+  window.pywebview.api.run_excel_batch().then(res=>{
+    document.body.style.cursor='';
+    try{
+      const r=JSON.parse(res);
+      if(r.error){alert('Excel batch failed: '+r.error);return;}
+      if(r.cancelled) return;
+      const s=r.summary;
+      let msg='Sections: '+s.sections+'\nRows: '+s.rows+'\nRows with errors: '+s.errors+
+              '\n\nResults sheet written to:\n'+r.workbook;
+      if(s.project) msg+='\n\nProject file (opened now):\n'+s.project;
+      if(s.project_error) msg+='\n\n'+s.project_error;
+      alert(msg);
+      if(r.project) applyProjectData(r.project);
+    }catch(e){alert('Excel batch error: '+e.message);}
+  }).catch(e=>{document.body.style.cursor=''; alert('Excel batch error: '+e);});
 }
 
 // Run options stored in the project file (same shape as the Excel batch runner writes):
@@ -4734,7 +4823,7 @@ function renderMphi(r){
   o+=R('f&prime;c used',F(inf.fc_used,2),'ksi');
   o+=R('f<sub>y</sub> used',F(inf.fy_used,1),'ksi');
   o+=R('E<sub>c</sub> used (for I<sub>eff</sub> = EI/E<sub>c</sub>)',F(r.Ec_used,0),'ksi');
-  if(inf.confined&&inf.fcc){ o+=R('Confined strength f&prime;cc',F(inf.fcc,2),'ksi'); o+=R('Ultimate confined strain &epsilon;<sub>cu</sub>',F(inf.eps_cu,4)); }
+  if(inf.confined&&inf.fcc){ o+=R('Confined strength f&prime;cc',F(inf.fcc,2),'ksi'); o+=R('Ultimate confined strain &epsilon;<sub>cu</sub> (Mander 1988 energy balance)',F(inf.eps_cu,4)); }
   const block=(key,title,M,phi,EI,Ie)=>{
     const on=sel.key===key;
     let s=SH(title+(on?' &nbsp;<span style="color:#c0392b">&#9664; selected</span>':''));
@@ -5116,7 +5205,7 @@ function renderFlexure(fl,inp,dem){
   o+=R('&epsilon;<sub>tl</sub> (tension control strain limit)',F(fl.etl,4));
   o+=R('&phi; compr. controlled (&epsilon;<sub>t</sub> &le; &epsilon;<sub>cl</sub>)',F(fl.phi_cc,2));
   o+=R('&phi; tension controlled (&epsilon;<sub>t</sub> &ge; &epsilon;<sub>tl</sub>)',F(fl.phi_tc,2));
-  o+=R('Transition formula','&phi; = 0.75 + '+F(fl.phi_k,2)+'(&epsilon;<sub>t</sub>&minus;&epsilon;<sub>cl</sub>)/(&epsilon;<sub>tl</sub>&minus;&epsilon;<sub>cl</sub>)');
+  o+=R('Transition formula','&phi; = '+F(fl.phi_cc,2)+' + '+F(fl.phi_k,2)+'(&epsilon;<sub>t</sub>&minus;&epsilon;<sub>cl</sub>)/(&epsilon;<sub>tl</sub>&minus;&epsilon;<sub>cl</sub>)');
   o+=R('&phi; (flexure)',F(fl.phi_f,4));
   if(hasPT) o+=R('f<sub>ps</sub>',F(fl.fps_calc,2),'ksi');
   o+=SH('Moment Capacity');
@@ -7197,7 +7286,7 @@ function circReportFlexure(fl,inp,dem,hasPT,showDetails,fy,fpu,fpy){
   h+=RR('d<sub>t</sub> (extreme tension bar'+(hasPT?' / tendon':'')+')',F(fl.dt,4),'in');
   h+=REQ("&epsilon;<sub>t</sub> = 0.003(d<sub>t</sub> &minus; c)/c = 0.003("+F(fl.dt,4)+" &minus; "+F(fl.c,4)+")/"+F(fl.c,4)+" = "+F(fl.eps_t,6));
   h+=RR('Section status',fl.sec_status);
-  h+=REQ("&phi; = 0.75 + "+F(fl.phi_k,2)+"(&epsilon;<sub>t</sub> &minus; &epsilon;<sub>cl</sub>)/(&epsilon;<sub>tl</sub> &minus; &epsilon;<sub>cl</sub>), &nbsp; 0.75 &le; &phi; &le; "+F(fl.phi_tc,2)+" &nbsp; "+RREF('Eq. 5.5.4.2-1'));
+  h+=REQ("&phi; = "+F(fl.phi_cc,2)+" + "+F(fl.phi_k,2)+"(&epsilon;<sub>t</sub> &minus; &epsilon;<sub>cl</sub>)/(&epsilon;<sub>tl</sub> &minus; &epsilon;<sub>cl</sub>), &nbsp; "+F(fl.phi_cc,2)+" &le; &phi; &le; "+F(fl.phi_tc,2)+" &nbsp; "+(_phiFlexOverridden()?"(&phi;<sub>c</sub>/&phi;<sub>f</sub> user override)":RREF('Eq. 5.5.4.2-1')));
   h+=RR('<b>&phi; (flexure)</b>',F(fl.phi_f,4));
   h+=renderDetailedBreakdown(fl.breakdown_phi, showDetails);
   h+=`<h3>2.${sn} Nominal &amp; Factored Moment</h3>`;sn++;
@@ -7212,6 +7301,8 @@ function circReportFlexure(fl,inp,dem,hasPT,showDetails,fy,fpu,fpy){
   return h;
 }
 
+// True when the ?c or ?f override is ticked (the ???t line is then user-defined, not Eq. 5.5.4.2-1).
+function _phiFlexOverridden(){return ['phi_c_f','phi_f_f'].some(k=>{const cb=document.querySelector('.factor-ovr-cb[data-factor="'+k+'"]');return !!(cb&&cb.checked);});}
 function generateReport(){
   if(!_lastRes){alert('Please run Calculate first.');return;}
   const res=_lastRes;
@@ -7436,7 +7527,7 @@ function generateReport(){
     h2+=RR('&epsilon;<sub>tl</sub> (tension control strain limit)',F(fl.etl,4));
     h2+=RR('&phi;<sub>compr</sub> (&epsilon;<sub>t</sub> &le; &epsilon;<sub>cl</sub>)',F(fl.phi_cc,2));
     h2+=RR('&phi;<sub>tension</sub> (&epsilon;<sub>t</sub> &ge; &epsilon;<sub>tl</sub>)',F(fl.phi_tc,2));
-    h2+=REQ("&phi; = 0.75 + "+F(fl.phi_k,2)+"(&epsilon;<sub>t</sub> &minus; &epsilon;<sub>cl</sub>)/(&epsilon;<sub>tl</sub> &minus; &epsilon;<sub>cl</sub>) &nbsp; "+RREF('Eq. 5.5.4.2-1'));
+    h2+=REQ("&phi; = "+F(fl.phi_cc,2)+" + "+F(fl.phi_k,2)+"(&epsilon;<sub>t</sub> &minus; &epsilon;<sub>cl</sub>)/(&epsilon;<sub>tl</sub> &minus; &epsilon;<sub>cl</sub>) &nbsp; "+(_phiFlexOverridden()?"(&phi;<sub>c</sub>/&phi;<sub>f</sub> user override)":RREF('Eq. 5.5.4.2-1')));
     h2+=RR('<b>&phi; (flexure)</b>',F(fl.phi_f,4));
     h2+=renderDetailedBreakdown(fl.breakdown_phi, showDetails);
     // --- Mn ---
@@ -9224,5 +9315,28 @@ updateFileDisplay(null);
   </div>
 </div>
 
+<div id="factorTip"></div>
+<script>
+(function(){
+  const tbl=document.getElementById('factorsTable'), tip=document.getElementById('factorTip');
+  if(!tip) return;
+  let row=null;
+  function place(e){
+    const pad=14, w=tip.offsetWidth, h=tip.offsetHeight;
+    let x=e.clientX+pad, y=e.clientY+pad;
+    if(x+w>window.innerWidth-4) x=Math.max(4,e.clientX-w-pad);
+    if(y+h>window.innerHeight-4) y=Math.max(4,e.clientY-h-pad);
+    tip.style.left=x+'px'; tip.style.top=y+'px';
+  }
+  document.addEventListener('mousemove',e=>{
+    // Factor table: only the name cell triggers the tip, so the override inputs stay unobstructed.
+    const td=e.target.closest('#factorsTable td');
+    const r=td ? (td.cellIndex===0?td.closest('tr[data-tip]'):null) : e.target.closest('.tip-label[data-tip]');
+    if(r!==row){ row=r; if(r){ tip.textContent=r.dataset.tip; tip.style.display='block'; } else tip.style.display='none'; }
+    if(row) place(e);
+  });
+  document.addEventListener('mouseleave',()=>{ row=null; tip.style.display='none'; });
+})();
+</script>
 </body>
 </html>
