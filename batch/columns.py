@@ -1,7 +1,6 @@
 """Single source of the batch workbook layout: Inputs columns, Settings rows, Results columns.
 
-The Excel template builder (batch/excel/build_template.ps1) reads `python -m batch.columns --json`,
-so the sheet order here is the sheet order there.
+batch/xlsx_io.py builds the .xlsx template from these lists, so the order here is the sheet order there.
 """
 from __future__ import annotations
 
@@ -136,12 +135,10 @@ SETTINGS_ROWS += [
     _c("Project file", "project_path", "text", ALL, False, default="", group="Run",
        note="Blank = <workbook name>.aashto.json next to the workbook"),
     _c("Overwrite project file", "overwrite_project", "bool", ALL, False, default=True, group="Run"),
-    _c("Engine exe", "engine_exe", "text", ALL, False, default="", group="Run",
-       note="Blank = AASHTO_Batch.exe next to the workbook (read by the macro only)"),
 ]
 
 RUN_KEYS = ("shear_method", "mphi_model", "mphi_exp_c", "mphi_exp_s", "project_path", "overwrite_project",
-            "engine_exe", "unit_force", "unit_length")
+            "unit_force", "unit_length")
 
 class RCol(NamedTuple):
     header: str
@@ -192,6 +189,8 @@ RESULT_COLUMNS: list[RCol] = (
          ("M-φ model", "mphi.model", "text"),
          ("Ieff (M-φ, at Ms)", "mphi.service.Ieff", "fixed:in⁴"),
          ("Ieff/Ig (M-φ, at Ms)", "calc.mphi_Ieff_Ig_service", "dimensionless"),
+         ("Ieff (M-φ, at Mu)", "mphi_u.service.Ieff", "fixed:in⁴"),
+         ("Ieff/Ig (M-φ, at Mu)", "calc.mphi_Ieff_Ig_Mu", "dimensionless"),
          ("EI at Ms", "mphi.service.EI", "fixed:kip-in²"),
          ("My (first yield)", "mphi.first_yield.M", "moment"), ("φy (first yield)", "mphi.first_yield.phi", "fixed:1/in"),
          ("Mp (idealised)", "mphi.idealised.Mp", "moment"), ("φy (idealised)", "mphi.idealised.phi_y", "fixed:1/in"),

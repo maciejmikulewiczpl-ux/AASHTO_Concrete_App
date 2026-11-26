@@ -1,7 +1,7 @@
-"""Read the TSV files the Excel macro exports; group rows into sections; validate.
+"""Parse the batch input / settings rows (TSV or read from the .xlsx); group rows into sections; validate.
 
-Numbers must use "." as the decimal separator (the macro exports with VBA Str(), which is
-locale-independent); a "," is reported, never guessed at.
+Numbers must use "." as the decimal separator (xlsx_io writes cell values in that form); a "," is
+reported, never guessed at.
 """
 from __future__ import annotations
 

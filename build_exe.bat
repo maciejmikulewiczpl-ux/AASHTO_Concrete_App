@@ -85,7 +85,7 @@ if not exist "%BUILD_VENV%\Scripts\python.exe" (
 :: ── 3. Install pinned dependencies ──────────────────────────
 echo [3/5] Installing pinned dependencies...
 "%BUILD_VENV%\Scripts\python.exe" -m pip install --upgrade pip
-"%BUILD_VENV%\Scripts\python.exe" -m pip install pywebview==4.0 pythonnet==3.0.5 pyinstaller==6.20.0
+"%BUILD_VENV%\Scripts\python.exe" -m pip install pywebview==4.0 pythonnet==3.0.5 pyinstaller==6.20.0 openpyxl==3.1.5
 if errorlevel 1 (
     echo ERROR: pip install failed.
     pause & exit /b 1

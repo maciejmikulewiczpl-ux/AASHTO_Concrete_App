@@ -158,24 +158,21 @@ Regenerate the seismic-port golden only for an intended, reviewed change:
 
 ### Excel batch stage (added 2026-11-21)
 
-`Pytest:  excel batch runner` covers `batch/` (the engine behind `AASHTO_Batch_Template.xlsm`):
+`Pytest:  excel batch runner` covers `batch/` (the engine behind the app's "Excel template" / "Run Excel
+batch" buttons, plain .xlsx built by `batch/xlsx_io.py`):
 
 - `test_batch_form.py`, `test_batch_project.py`, `test_batch_sheet_io.py`: form defaults and units,
   project-file writer, TSV parsing / row grouping / validation.
 - `test_batch_inputs_parity.py`: the Python port of `gatherInputs()` against the app's own JavaScript,
   run by `tests/batch_parity_harness.js` under Node (skipped without `node`).
-- `test_batch_runner.py`, `test_batch_cli.py`: whole runs (result columns, errors per row, project file),
-  the `batch_runner.py` CLI, and CRLF line endings of `build_batch_exe.bat`. The strict xfail
+- `test_batch_runner.py`: whole runs (result columns, errors per row, project file). The strict xfail
   `test_row_and_active_flexure_mr_agree` pins engine finding BT2 (OPEN_VERIFICATION_ITEMS.md).
-- `test_batch_vba_static.py`: static checks of `batch/excel/BatchRunner.bas` and the template builder
-  (locale-safe Str / Val exchange, quoted paths, layout constants = `batch/columns.py`, ASCII, CRLF).
+- `test_batch_xlsx.py`: .xlsx template, read, run and Results sheet (same results as the TSV route).
 - `test_project_run_options.py`: the app saves / restores `project.runOptions` (shear method, M-phi options).
 - `test_build_inputs_from_state.py`: `buildInputsFromState(state)` (Project Summary D/C, optimiser) builds the same
   engine inputs as `gatherInputs()` for every case and unit system, including a state saved in other units.
 
-Not covered automatically: running the macro inside Excel. Manual check: `build_batch_exe.bat`, then
-`batch\excel\build_template.bat` (needs Excel's "Trust access to the VBA project object model"), copy
-`dist\AASHTO_Batch.exe` next to the workbook, fill rows of the three section types, and press Run.
+The .xlsm macro route (`batch/excel/`, `batch_runner.py` / `AASHTO_Batch.exe`) was removed on 2026-11-25.
 
 ### Sign conventions to know
 Two engine-internal sign conventions surfaced during the May 2026

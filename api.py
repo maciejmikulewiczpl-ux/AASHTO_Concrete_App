@@ -131,6 +131,47 @@ class Api:
         except Exception as e:
             return json.dumps({"error": str(e)})
 
+    # ---- Excel batch (plain .xlsx) ----------------------------------------
+    def excel_batch_template(self):
+        """Save a blank batch workbook (Inputs / Settings / Results) via a Save As dialog."""
+        try:
+            from batch import xlsx_io
+            result = self._window.create_file_dialog(
+                dialog_type=webview.SAVE_DIALOG,
+                save_filename='AASHTO_Batch.xlsx',
+                file_types=('Excel Workbook (*.xlsx)',)
+            )
+            if not result:
+                return json.dumps({"cancelled": True})
+            filepath = result if isinstance(result, str) else result[0]
+            if not filepath.lower().endswith('.xlsx'):
+                filepath += '.xlsx'
+            return json.dumps({"path": xlsx_io.build_template(filepath)})
+        except Exception as e:
+            return json.dumps({"error": str(e)})
+
+    def run_excel_batch(self):
+        """Pick a batch workbook, run every row, write its Results sheet and project file.
+        Returns {summary, workbook, project} where project is the written project data (or null)."""
+        try:
+            from batch import xlsx_io
+            result = self._window.create_file_dialog(
+                dialog_type=webview.OPEN_DIALOG,
+                file_types=('Excel Workbook (*.xlsx)',)
+            )
+            if not result:
+                return json.dumps({"cancelled": True})
+            filepath = result if isinstance(result, str) else result[0]
+            summary = xlsx_io.run_workbook(filepath)
+            project = None
+            if summary.get("project"):
+                with open(summary["project"], 'r', encoding='utf-8') as f:
+                    project = json.load(f)
+                project['_filepath'] = summary["project"]
+            return json.dumps({"summary": summary, "workbook": filepath, "project": project})
+        except Exception as e:
+            return json.dumps({"error": str(e)})
+
     # ---- Column on Shaft ------------------------------------------------
     def parse_csi(self, payload_json):
         """

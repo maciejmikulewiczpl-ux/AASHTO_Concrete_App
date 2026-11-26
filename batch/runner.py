@@ -107,15 +107,40 @@ def _run_section(sec, units, run):
             mp = {"available": False, "reason": f"M-phi failed: {e}"}
         if not mp.get("available", False):
             mp = {"available": False, "reason": mp.get("reason", "")}
+        mp_u = _mphi_at_mu(inputs, demand, m) if mp.get("available") else {}
         parts = []
         calc = _calc_fields(res, rr, mp, demand, run["shearCapacityMethod"], parts)
+        ieff_u = (mp_u.get("service") or {}).get("Ieff")
+        if ieff_u is not None and mp.get("Ig"):
+            calc["mphi_Ieff_Ig_Mu"] = ieff_u / mp["Ig"]
+        if mp_u.get("error"):
+            calc["mphi_note"] = "; ".join(x for x in (calc["mphi_note"], mp_u["error"]) if x)
         calc["status"] = "NG" if parts else "OK"
         calc["message"] = ("Not satisfied: " + ", ".join(parts)) if parts else ""
+        if mp_u.get("error"):
+            calc["message"] = "; ".join(x for x in (calc["message"], "Ieff at Mu: " + mp_u["error"]) if x)
         row_ctx = dict(rr)
         if row_ctx.get("Mr") is not None:
             row_ctx["Mr"] = abs(row_ctx["Mr"])
-        out.append({"res": res, "row": row_ctx, "mphi": mp, "calc": calc})
+        out.append({"res": res, "row": row_ctx, "mphi": mp, "mphi_u": mp_u, "calc": calc})
     return out
+
+
+def _mphi_at_mu(inputs, demand, m) -> dict:
+    """Secant stiffness at the factored demand (Mu with Pu); {} when Mu = 0."""
+    if not demand["Mu"]:
+        return {}
+    try:
+        r = mphi_engine.moment_curvature_section(
+            inputs, Ms=demand["Mu"], Ps=demand["Pu"], model=m["model"],
+            expected_concrete=m["expected_concrete"], expected_steel=m["expected_steel"])
+    except Exception as e:
+        return {"error": f"M-phi at Mu failed: {e}"}
+    if not r.get("available", False):
+        return {"error": f"M-phi at Mu: {r.get('reason', 'not available')}"}
+    if r.get("service_error"):
+        return {"error": "Mu exceeds the moment capacity of the M-phi curve (at Pu)."}
+    return {"service": r.get("service")}
 
 
 def _write_progress(path, text):
@@ -130,8 +155,17 @@ def _write_progress(path, text):
 
 def run_batch(inputs_tsv: str, settings_tsv: str, results_tsv: str, progress_path: str | None = None,
               default_project_path: str | None = None) -> dict:
-    settings_form, units, run = parse_settings(read_tsv(settings_tsv))
-    rows = read_tsv(inputs_tsv)
+    lines, summary = run_rows(read_tsv(inputs_tsv), read_tsv(settings_tsv), progress_path, default_project_path)
+    with open(results_tsv, "w", encoding="utf-8", newline="") as fh:
+        fh.write("\r\n".join("\t".join(x) for x in lines) + "\r\n")
+    return summary
+
+
+def run_rows(rows: list[list[str]], settings_rows: list[list[str]], progress_path: str | None = None,
+             default_project_path: str | None = None) -> tuple[list[list[str]], dict]:
+    """Inputs rows (header + data, as strings) and Settings rows -> (Results lines, summary).
+    Results lines: header, units, then one line per input data row (blank rows stay blank)."""
+    settings_form, units, run = parse_settings(settings_rows)
     sections, errors = group_rows(rows, default_base_form(settings_form, units), units)
 
     by_row: dict[int, dict] = {}
@@ -177,8 +211,6 @@ def run_batch(inputs_tsv: str, settings_tsv: str, results_tsv: str, progress_pat
         ctx["calc"]["section_id"] = sid
         ctx["calc"]["input_row"] = str(row_no)
         lines.append([_fmt(_get(ctx, c.source), c.kind, units) for c in RESULT_COLUMNS])
-    with open(results_tsv, "w", encoding="utf-8", newline="") as fh:
-        fh.write("\r\n".join("\t".join(x) for x in lines) + "\r\n")
 
     summary = {"sections": len(sections) + len({e.section_id for e in errors if e.section_id} - {s.id for s in sections}),
                "rows": n_rows, "errors": n_err, "project": None, "project_error": ""}
@@ -192,4 +224,4 @@ def run_batch(inputs_tsv: str, settings_tsv: str, results_tsv: str, progress_pat
             summary["project_error"] = f"Project file not written: {e}" if not isinstance(
                 e, FileExistsError) else f"Project file not written: file exists ({project_path})"
     _write_progress(progress_path, f"{len(sections)}/{len(sections)} done")
-    return summary
+    return lines, summary
