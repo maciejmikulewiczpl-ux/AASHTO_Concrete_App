@@ -148,6 +148,29 @@ def test_circular_expected_matches_csibridge_section_designer(P, phi_fy, M_fy, p
     assert max(r["curve"]["M"]) / 12 == pytest.approx(Mmax, rel=0.02)
 
 
+# CSiBridge v27.1 Caltrans round section, user benchmark 2 (2026-11-25): D = 78 in, 2 in cover, 28 #14,
+# #8 hoops @ 6 in, f'co = 4 ksi, GR60 EXP (fye 68, fue 95), P = -500 kip, kip-in. CSiBridge prints
+# eps_cu = 0.0144 (its rule unknown); the app uses the Mander (1988a) energy balance with the hoop steel
+# curve. Remaining differences are code-backed: cover kept (SGS Fig. 8.4.4-1), SDC steel curve to 0.09.
+def test_csibridge_benchmark2_mander_energy_balance():
+    inp = circ_inputs(D=78, cover=2.0, bar1=14, n1=28, trans="hoop", shN=8, s=6, fc=4.0, fy=60)
+    r = me.moment_curvature_section(inp, Ms=1000.0, Ps=-500.0, model="confined", expected_steel=True)
+    assert r["info"]["fcc"] == pytest.approx(5.4175, rel=1e-3)
+    assert r["info"]["eps_cu"] == pytest.approx(0.0144, rel=0.05)
+    assert r["idealised"]["Mp"] == pytest.approx(161531, rel=0.04)
+    assert max(r["curve"]["M"]) == pytest.approx(177290.6, rel=0.04)
+
+
+def test_eps_cu_grows_with_hoops_and_floors_at_spalling_strain():
+    def eps_cu(s, D=78):
+        inp = circ_inputs(D=D, cover=2.0, bar1=14, n1=28, trans="hoop", shN=8, s=s, fc=4.0, fy=60)
+        return me.moment_curvature_section(inp, Ms=1000.0, model="confined")["info"]["eps_cu"]
+    assert eps_cu(3) > eps_cu(6) > eps_cu(12)
+    b1 = circ_inputs(D=96, cover=2.0, bar1=14, n1=40, bundle1=2, trans="hoop", shN=8, s=60, fc=4.0, fy=60)
+    r1 = me.moment_curvature_section(b1, Ms=1000.0, model="confined", expected_concrete=True)
+    assert r1["info"]["eps_cu"] == me.EPS_SPALL  # benchmark 1 (hoops at 5 ft): energy balance gives ~0.0038
+
+
 def test_defaults_nominal_and_independent_expected_switches():
     inp = circ_inputs()
     d = me.moment_curvature_section(inp, Ms=2000.0)
@@ -233,3 +256,13 @@ def test_api_axial_override():
     assert r["Ps"] == -800.0 and r["Ps_source"] == "override" and r["model"] == "sgs"
     r = json.loads(api.Api().moment_curvature(json.dumps(dict(base, options={"model": "sgs", "P_override": ""}))))
     assert r["Ps"] == -100.0 and r["Ps_source"] == "active row"
+
+
+def test_mphi_card_lives_in_its_own_tab():
+    from pathlib import Path
+    html = (Path(__file__).resolve().parents[1] / "index.html").read_text(encoding="utf-8")
+    assert '<button class="tab-btn" data-tab="mphi">' in html
+    assert '<div class="tab-panel" id="tab-mphi"' in html
+    move = "document.getElementById('tab-mphi').appendChild(document.getElementById('mphiCard'))"
+    # the relocation script must run after both the card and the tab panel exist
+    assert html.index('id="mphiCard"') < html.index('id="tab-mphi"') < html.index(move)

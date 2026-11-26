@@ -10,6 +10,7 @@ wording); no AASHTO equation is implemented here. Concrete model:
              fr = 0.24*lam*sqrt(f'c) (Art. 5.4.2.6), zero after cracking; steel elastic-perfectly plastic.
   confined - Mander confined core + unconfined cover, no concrete tension, Caltrans SDC steel curve with
              strain hardening (same models as the column-on-shaft seismic module, seismic_port.materials).
+             eps_cu by the Mander et al. (1988a) energy balance with the hoop steel curve (mander_eps_cu).
              Rectangular/I confinement uses ke = 0.75 and the mean of the two lateral pressures
              (approximation, OPEN_VERIFICATION_ITEMS MP1).
 Strengths are nominal by default; expected_concrete -> f'ce = 1.3 f'c, expected_steel -> A706 fye = 68/60 fy,
@@ -33,6 +34,38 @@ FU_NOMINAL_RATIO = 1.5  # nominal fu/fy (A615 Gr 60: 90/60) for the strain-harde
 NOMINAL_EPS_CU = 0.003
 NOMINAL_EPS_SU = 0.05  # curve end for elastic-perfectly plastic steel
 KE_RECT = 0.75
+MPA_TO_KSI = 1.0 / 6.894757
+EB_STEP = 1e-5      # strain step for the energy-balance integration
+EB_MAX = 0.1        # search limit for eps_cu
+EPS_SPALL = 0.005   # unconfined spalling strain eps_sp (SGS 3rd Ed. 8.4.4; SDC 2.1 Eq. 3.3.6-6)
+
+
+def _steel_energy(st, n=4000):
+    """Area under a steel stress-strain curve from 0 to its fracture strain eps_su (ksi = energy/volume)."""
+    esu = st.eps_su
+    de = esu / n
+    return sum(st.stress((i + 0.5) * de) for i in range(n)) * de
+
+
+def mander_eps_cu(core, rho_s, hoop_steel, long_terms, fco):
+    """Ultimate confined strain at first hoop fracture, Mander, Priestley & Park (1988a) energy balance:
+    rho_s * Usf = int_0^ecu fc dec + int_0^ecu rho_cc*fsl dec - 0.017*sqrt(f'co[MPa]) MJ/m3
+    (paper Eq. 60, 61, 63). Usf = area under the hoop steel curve to fracture (Eq. 61), here the app's
+    steel model (user decision 2026-11-25) instead of the paper's 110 MJ/m3 (Eq. 62).
+    long_terms: [(rho_cc_i, steel_i)] for the longitudinal bars (rho_cc_i = As_i / core area)."""
+    target = rho_s * _steel_energy(hoop_steel)
+    uco = 0.017 * math.sqrt(fco / MPA_TO_KSI) * MPA_TO_KSI
+
+    def g(e):
+        return core.stress(e) + sum(r * abs(st.stress(-e)) for r, st in long_terms)
+    area, e, prev = -uco, 0.0, g(0.0)
+    while e < EB_MAX:
+        cur = g(e + EB_STEP)
+        step = 0.5 * (prev + cur) * EB_STEP
+        if area + step >= target:
+            return e + EB_STEP * (target - area) / step if step > 0 else e + EB_STEP
+        area, e, prev = area + step, e + EB_STEP, cur
+    return EB_MAX
 
 
 class NominalConcrete:
@@ -267,6 +300,22 @@ def _materials(I, model, exp_c, exp_s, tension, linear):
                 cache[n] = ReinforcingSteel(bar_no=n if n in (3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 18) else 10,
                                             fye=fye, fue=fue, Es=Es)
             return cache[n]
+        if core_m is not cover_m:
+            # eps_cu per Mander (1988a) energy balance (SDC 2.1 C3.3.5, SGS 3rd Ed. 8.4.4), replacing the
+            # 0.004 + 1.4 rho_s fyh eps_su / f'cc approximation the material classes compute.
+            fuh = (FUE_RATIO if exp_s else FU_NOMINAL_RATIO) * I["fy_trans"]
+            hoop = ReinforcingSteel(bar_no=tr_bar if tr_bar in (3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 18) else 10,
+                                    fye=fyh, fue=fuh, Es=Es)
+            if I.get("isCirc"):
+                rho_s = core_m.m.rho_s
+            else:
+                rho_s, Acore = rho_x + rho_y, wc * hc
+            long_terms = [(As / Acore, steel(n)) for _y, As, n in _bars(I) if Acore > 0]
+            eps_cu = mander_eps_cu(core_m.m, rho_s, hoop, long_terms, fce)
+            # Judgement (user decision 2026-11-25, OPEN_VERIFICATION_ITEMS MP2): a lightly confined core is
+            # never taken as worse than unconfined concrete, eps_sp = 0.005 (SGS 8.4.4, SDC Eq. 3.3.6-6).
+            eps_cu = max(eps_cu, EPS_SPALL)
+            core_m.eps_cu = core_m.m.eps_cu = eps_cu
         Ec = concrete_modulus(fce)
         info = dict(base, fu_used=fue, Ec_used=Ec, confined=core_m is not cover_m,
                     fcc=getattr(getattr(core_m, "m", None), "fcc", None),
