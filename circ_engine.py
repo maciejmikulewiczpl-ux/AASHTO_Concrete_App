@@ -308,9 +308,9 @@ def _pm_point(I, g, c, Pn_max):
     Mn = (Mn_cc + Mt + Mc + M_pt) * g["m_sign"]
     et = 0.003 * (dt - c) / c
     if c >= dt:
-        phi, st = 0.75, "CC"
+        phi, st = ce.phi_cc_of(I), "CC"
     else:
-        phi = ce.get_phi_flex(I["codeEdition"], I["sectionClass"], et, I["ecl"], I["etl"])
+        phi = ce.get_phi_flex(I["codeEdition"], I["sectionClass"], et, I["ecl"], I["etl"], *ce.phi_flex_overrides(I))
         st = "TC" if abs(et) >= I["etl"] else ("CC" if abs(et) <= I["ecl"] else "TR")
     return {
         "c": c, "a": a, "eps_t": abs(et), "stat": st, "phi": phi,
@@ -356,7 +356,7 @@ def build_pm_curve_circ(I, comp_face="top"):
     Mn_t = sum(b["As"] * fy * (b["d_top"] - R) for b in I["circ_bars"])
     if Aps > 0 and dp > 0:
         Mn_t += Aps * fpy * (dp - R)
-    phi_t = ce.get_phi_flex(I["codeEdition"], I["sectionClass"], 0.01, I["ecl"], I["etl"])
+    phi_t = ce.get_phi_flex(I["codeEdition"], I["sectionClass"], 0.01, I["ecl"], I["etl"], *ce.phi_flex_overrides(I))
     As_t = sum(r["As"] for r in g["tens_rows"])
     As_c = sum(r["As"] for r in g["comp_rows"])
     pts.append({
@@ -417,12 +417,12 @@ def compute_pm_key_points_circ(I, pm_curve, comp_face="top", Pu=0):
         f"  kc = α₁ = {kc:.3f}, Ag = πD²/4 = {I['Ag']:.2f} in², Ast = {Ast:.3f} in², Aps = {Aps:.3f} in²",
         f"  [bracket] = {kc:.3f}×{fc}×({I['Ag']:.2f} − {Ast:.3f} − {Aps:.3f}) + {fy}×{Ast:.3f} − {pt_red:.1f} = {bracket:.1f} kip",
         f"  Pn,max = {Pn_max:.1f} kip",
-        f"φ = 0.75 → Pr = {0.75 * Pn_max:.1f} kip",
+        f"φ = {ce.phi_cc_of(I):.2f} → Pr = {ce.phi_cc_of(I) * Pn_max:.1f} kip",
     ]
     if I["circ_spiral"]:
         steps_pc.append("NOTE: spiral factor 0.85 — AASHTO 5.6.4.4 region, equation number unverified.")
-    kps.append({"c": None, "a": D, "Pn": Pn_max, "Mn": 0.0, "Pr": 0.75 * Pn_max, "Mr": 0.0,
-                "eps_t": 0.003, "phi": 0.75, "name": "Pure Compression",
+    kps.append({"c": None, "a": D, "Pn": Pn_max, "Mn": 0.0, "Pr": ce.phi_cc_of(I) * Pn_max, "Mr": 0.0,
+                "eps_t": 0.003, "phi": ce.phi_cc_of(I), "name": "Pure Compression",
                 "description": f"Uniform compression, Pn capped by Pn,max (factor {ftxt}).",
                 "steps": steps_pc})
     kps.append(_pt(dt, "Zero Tension", "Extreme tension bar at zero strain (εt = 0, c = dt)"))
@@ -614,10 +614,9 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
     d_ext = max((r["d_cf"] for r in rows), default=R)
     dt = max(d_ext, dp) if Aps_tens > 0 else d_ext
     eps_t = 0.003 * (dt - c) / c if c > 0 else 99
-    phi_f = ce.get_phi_flex(code_edition, section_class, eps_t, ecl, etl)
+    phi_f = ce.get_phi_flex(code_edition, section_class, eps_t, ecl, etl, *ce.phi_flex_overrides(I))
     fo = I.get("factor_overrides", {})
-    if "phi_f_f" in fo:
-        phi_f = fo["phi_f_f"]
+    # (φf / φc overrides are applied inside get_phi_flex, same as the P–M curve)
     if abs(eps_t) >= etl:
         sec_status = "TENSION CONTROLLED"
     elif abs(eps_t) <= ecl:
@@ -765,6 +764,11 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
     else:
         phi_cc = 0.75
         phi_tc, phi_k = (1.0, 0.25) if section_class in ("PP", "CIP_PT") else (0.9, 0.15)
+    _pc_ovr, _pt_ovr = ce.phi_flex_overrides(I)
+    if _pc_ovr is not None or _pt_ovr is not None:
+        phi_cc = ce.phi_cc_of(I)
+        phi_tc = phi_tc if _pt_ovr is None else _pt_ovr
+        phi_k = phi_tc - phi_cc
 
     # ── Spiral / transverse detailing ──
     trans = circ_transverse_summary(I)

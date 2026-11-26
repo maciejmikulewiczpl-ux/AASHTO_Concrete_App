@@ -174,7 +174,7 @@ def lookup_b5(has_min_av, ex, vufc, sxe):
     return result
 
 
-def get_phi_flex(code_edition, section_class, eps_t, ecl, etl):
+def get_phi_flex(code_edition, section_class, eps_t, ecl, etl, phi_c=None, phi_t=None):
     """Flexural resistance factor per AASHTO LRFD 10th Ed §C5.5.4.2.
 
     Bond assumption (audit decision D9, 2026-05-14): all PT (PP and CIP_PT)
@@ -184,7 +184,21 @@ def get_phi_flex(code_edition, section_class, eps_t, ecl, etl):
     factor_overrides. The bonded case is the typical bridge condition
     (grouted-duct PT). Caltrans amendments add a CIP-PT curve with slope
     0.20 / ceiling 0.95 — implemented in the CA branch below.
+
+    phi_c / phi_t: user overrides (factor_overrides "phi_c_f" / "phi_f_f") of
+    the compression- / tension-controlled values, e.g. Extreme Event φ = 1.0
+    (Art. 5.12.5.3.4b → 1.3.2.1) or 0.9 for seismic columns (Art. 5.11.4.1.2).
+    The transition between εcl and εtl stays linear. None = code value.
     """
+    if phi_c is not None or phi_t is not None:
+        lo = 0.75 if phi_c is None else phi_c
+        hi = get_phi_flex(code_edition, section_class, 1.0, ecl, etl) if phi_t is None else phi_t
+        et = abs(eps_t)
+        if et <= ecl:
+            return lo
+        if et >= etl:
+            return hi
+        return lo + (hi - lo) * (et - ecl) / (etl - ecl)
     et = abs(eps_t)
     if et <= ecl:
         return 0.75
@@ -211,6 +225,18 @@ def get_phi_flex(code_edition, section_class, eps_t, ecl, etl):
             if et >= etl:
                 return 0.9
             return min(max(0.75 + 0.15 * (et - ecl) / (etl - ecl), 0.75), 0.9)
+
+
+def phi_flex_overrides(I):
+    """(phi_c, phi_t) user overrides for get_phi_flex; None where not overridden."""
+    fo = I.get("factor_overrides") or {}
+    return fo.get("phi_c_f"), fo.get("phi_f_f")
+
+
+def phi_cc_of(I):
+    """Compression-controlled φ: 0.75 (5.5.4.2) unless overridden (phi_c_f)."""
+    pc = phi_flex_overrides(I)[0]
+    return 0.75 if pc is None else pc
 
 
 # ─── Derived Constants ──────────────────────────────────────────────
@@ -581,7 +607,7 @@ def build_pm_curve(I, comp_face="top"):
 
         # c > dt_bc: tension face is in net compression → always compression-controlled
         et_i = 0.003 * (dt_bc - ci) / ci  # negative when c > dt_bc
-        phi_i = 0.75  # compression-controlled
+        phi_i = phi_cc_of(I)  # compression-controlled
         st = "CC"
 
         pts.append({
@@ -671,7 +697,7 @@ def build_pm_curve(I, comp_face="top"):
         Mn_i = (Mn_cc + Mn_tens_sum + Mn_comp_sum + (Tpt * arm_pt if Aps > 0 else 0)) * m_sign
 
         et_i = 0.003 * (dt_bc - ci) / ci
-        phi_i = get_phi_flex(code_edition, section_class, et_i, ecl, etl)
+        phi_i = get_phi_flex(code_edition, section_class, et_i, ecl, etl, *phi_flex_overrides(I))
         st = "TC" if abs(et_i) >= etl else ("CC" if abs(et_i) <= ecl else "TR")
 
         pts.append({
@@ -749,7 +775,7 @@ def build_pm_curve(I, comp_face="top"):
         Mn_i = (Mn_cc + Mn_tens_sum + Mn_comp_sum + (Tpt * arm_pt if Aps > 0 else 0)) * m_sign
 
         et_i = 0.003 * (dt_bc - ci) / ci
-        phi_i = get_phi_flex(code_edition, section_class, et_i, ecl, etl)
+        phi_i = get_phi_flex(code_edition, section_class, et_i, ecl, etl, *phi_flex_overrides(I))
         st = "TC" if abs(et_i) >= etl else ("CC" if abs(et_i) <= ecl else "TR")
 
         pts.append({
@@ -764,7 +790,7 @@ def build_pm_curve(I, comp_face="top"):
     # Pure tension - moment from bar positions about h/2 (no concrete contribution)
     As_all = As_tens_total + As_comp_total
     Pn_tens = As_all * fy_long + (Aps * fpy if Aps > 0 else 0)
-    phi_tens = get_phi_flex(code_edition, section_class, 0.01, ecl, etl)
+    phi_tens = get_phi_flex(code_edition, section_class, 0.01, ecl, etl, *phi_flex_overrides(I))
 
     # All bars yield in tension at their actual depths from top
     Mn_tens_pure = 0
@@ -1017,17 +1043,17 @@ def compute_pm_key_points(I, pm_curve, comp_face="top", Pu=0):
         steps.append(f"")
         if pure_comp:
             et = -0.003  # all fibers at 0.003 compression
-            phi = 0.75
+            phi = phi_cc_of(I)
             steps.append(f"--- Resistance factor ---")
             steps.append(f"  εt = -0.003 (uniform compression, c → ∞)")
-            steps.append(f"  Compression-controlled → φ = 0.75")
+            steps.append(f"  Compression-controlled → φ = {phi:.2f}")
         else:
             et = 0.003 * (dt_bc - ci) / ci if ci > 0 else 99
-            phi = get_phi_flex(code_edition, section_class, et, ecl, etl) if ci <= dt_bc else 0.75
+            phi = get_phi_flex(code_edition, section_class, et, ecl, etl, *phi_flex_overrides(I)) if ci <= dt_bc else phi_cc_of(I)
             steps.append(f"--- Resistance factor ---")
             steps.append(f"  εt = 0.003×(dt-c)/c = 0.003×({dt_bc:.3f}-{ci:.3f})/{ci:.3f} = {et:.6f}")
             if ci > dt_bc:
-                steps.append(f"  c > dt → compression-controlled → φ = 0.75")
+                steps.append(f"  c > dt → compression-controlled → φ = {phi:.2f}")
             else:
                 steps.append(f"  φ = {phi:.4f} (per AASHTO 5.5.4.2)")
         steps.append(f"")
@@ -1109,7 +1135,7 @@ def compute_pm_key_points(I, pm_curve, comp_face="top", Pu=0):
         key_points.append(pt)
 
     # 7. Pure Tension (c = 0)
-    phi_t = get_phi_flex(code_edition, section_class, 0.01, ecl, etl)
+    phi_t = get_phi_flex(code_edition, section_class, 0.01, ecl, etl, *phi_flex_overrides(I))
     steps_pt = []
     steps_pt.append(f"c = 0 in (no compression zone)")
     steps_pt.append(f"a = 0 in")
@@ -1254,8 +1280,8 @@ def build_pm_curve_display(I, comp_face="top"):
 
     pts = []
     pts.append({
-        "c": 9999, "a": 9999, "eps_t": 0, "stat": "CC", "phi": 0.75,
-        "Pn": Pn_max, "Mn": 0, "Pr": Pn_max * 0.75, "Mr": 0,
+        "c": 9999, "a": 9999, "eps_t": 0, "stat": "CC", "phi": phi_cc_of(I),
+        "Pn": Pn_max, "Mn": 0, "Pr": Pn_max * phi_cc_of(I), "Mr": 0,
         "es_tens": 0, "fs_tens": 0, "F_tens": 0,
         "es_comp": 0, "fs_comp": 0, "F_comp": 0,
         "eps_pe": eps_pe, "delta_eps": 0, "eps_pt": eps_pe, "fps_pt": 0, "F_pt": 0,
@@ -1306,7 +1332,7 @@ def build_pm_curve_display(I, comp_face="top"):
                 + (Tpt * arm_pt if Aps > 0 else 0))
 
         et_i = 0.003 * (dt - ci) / ci
-        phi_i = get_phi_flex(code_edition, section_class, et_i, ecl, etl)
+        phi_i = get_phi_flex(code_edition, section_class, et_i, ecl, etl, *phi_flex_overrides(I))
         st = "TC" if abs(et_i) >= etl else ("CC" if abs(et_i) <= ecl else "TR")
 
         pts.append({
@@ -1318,7 +1344,7 @@ def build_pm_curve_display(I, comp_face="top"):
         })
 
     Pn_tens = As_tens * fy_long + As_comp_s * fy_long + (Aps * fpy if Aps > 0 else 0)
-    phi_tens = get_phi_flex(code_edition, section_class, 0.01, ecl, etl)
+    phi_tens = get_phi_flex(code_edition, section_class, 0.01, ecl, etl, *phi_flex_overrides(I))
     pts.append({
         "c": 0, "a": 0, "eps_t": 99, "stat": "TC", "phi": phi_tens,
         "Pn": Pn_tens, "Mn": 0, "Pr": Pn_tens * phi_tens, "Mr": 0,
@@ -1672,10 +1698,10 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
     phi_breakdown.add(f"εcl = {fmt_num(ecl, 4)}, εtl = {fmt_num(etl, 4)}",
                      f"", 0, "")
     
-    phi_f = get_phi_flex(code_edition, section_class, eps_t, ecl, etl)
+    phi_f = get_phi_flex(code_edition, section_class, eps_t, ecl, etl, *phi_flex_overrides(I))
     fo = I.get("factor_overrides", {})
-    if "phi_f_f" in fo:
-        phi_f = fo["phi_f_f"]
+    # φf / φc overrides now set the tension- / compression-controlled φ inside
+    # get_phi_flex (same φ as the P–M curve), instead of a fixed φ here.
     if abs(eps_t) >= etl:
         sec_status = "TENSION CONTROLLED"
         phi_breakdown.add(f"εt = {fmt_num(eps_t, 4)} ≥ εtl = {fmt_num(etl, 4)} → TENSION CONTROLLED → φ = {fmt_num(phi_f, 2)}",
@@ -1686,8 +1712,8 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
                          f"", phi_f, "")
     else:
         sec_status = "TRANSITION"
-        phi_breakdown.add(f"φ = 0.75 + k·(εt − εcl)/(εtl − εcl) [TRANSITION]",
-                         f"= 0.75 + {fmt_num(phi_f - 0.75, 3)}", phi_f, "")
+        phi_breakdown.add(f"φ = {fmt_num(phi_cc_of(I), 2)} + k·(εt − εcl)/(εtl − εcl) [TRANSITION]",
+                         f"= {fmt_num(phi_cc_of(I), 2)} + {fmt_num(phi_f - phi_cc_of(I), 3)}", phi_f, "")
     
     Mr = phi_f * Mn
     phi_breakdown.add(f"Mr = φ·Mn = {fmt_num(phi_f, 2)}·{fmt_num(Mn, 1)}",
@@ -1957,6 +1983,11 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
             phi_tc, phi_k = 1.0, 0.25
         else:
             phi_tc, phi_k = 0.9, 0.15
+    _pc_ovr, _pt_ovr = phi_flex_overrides(I)
+    if _pc_ovr is not None or _pt_ovr is not None:
+        phi_cc = phi_cc_of(I)
+        phi_tc = phi_tc if _pt_ovr is None else _pt_ovr
+        phi_k = phi_tc - phi_cc
 
     return {
         # Core results
@@ -3503,9 +3534,8 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
     phi_c_row = fo.get("phi_c_f", 0.75)
     dt_row = max(ds, dp) if (Aps_tens > 0 and dp > 0) else ds  # M13
     eps_t_row = 0.003 * (dt_row - c) / c if c > 0 else 0.005
-    phi_f_row = get_phi_flex(code_edition, section_class, eps_t_row, ecl, etl)
-    if "phi_f_f" in fo:
-        phi_f_row = fo["phi_f_f"]
+    phi_f_row = get_phi_flex(code_edition, section_class, eps_t_row, ecl, etl, *phi_flex_overrides(I))
+    # (φf / φc overrides are applied inside get_phi_flex)
     ld_M_row = abs(Mu) / (dv * phi_f_row) if (dv * phi_f_row) > 0 else 0
     # φ for the Nu term is sign-dependent, as in do_shear (audit D1)
     ld_N_row = 0.5 * Pu / (phi_c_row if Pu < 0 else phi_f_row)
