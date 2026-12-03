@@ -46,9 +46,9 @@
     <ol>
       <li>In CSiBridge: open the model, run the analysis, and <b>close every dialog</b> (CSiBridge does not answer while a dialog is open).</li>
       <li><b>Connection:</b> pick the model in the list (Refresh if you just opened it) and click Connect.</li>
-      <li><b>Targets:</b> pick one or more groups, and/or type frame / joint labels or ranges (e.g. 1201-1210). A group alone is enough: its frames go to Frame forces, its joints to Joint reactions and Joint displacements.</li>
+      <li><b>Targets:</b> pick one or more groups, and/or type frame / joint labels or ranges (e.g. 1201-1210). A group alone is enough: its frames go to Frame forces and Frame stresses, its joints to Joint reactions and Joint displacements.</li>
       <li><b>Cases:</b> tick the load cases / combinations. Greyed ones have no results (not analysed).</li>
-      <li><b>Tables:</b> tick Envelope, Correspondence and/or Multiple values, if possible (step-by-step results of multi-step static cases). Joint reactions and joint displacements (U1-U3, R1-R3) are off by default.</li>
+      <li><b>Tables:</b> tick Envelope, Correspondence and/or Multiple values, if possible (step-by-step results of multi-step static cases). Joint reactions, joint displacements (U1-U3, R1-R3) and frame stresses are off by default. Frame stresses give one row per station and cross-section stress point (big tables: prefer CSV).</li>
       <li><b>Output:</b> leave the folder empty to save next to the model file. Choose Excel, or CSV for big extractions (much faster; one file per table, ready for Power Query: Data &gt; Get Data &gt; From Folder). Then click <b>Run</b>.</li>
     </ol>
     <ul class="mute">
@@ -128,6 +128,10 @@
       <td><label><input type="checkbox" name="disp" value="envelope"> </label></td>
       <td><label><input type="checkbox" name="disp" value="correspondence"> </label></td>
       <td><label><input type="checkbox" name="disp" value="multiple"> </label></td></tr>
+    <tr><td>Frame stresses <span class="mute">(S11, S12, S13, SMax, SMin, SVM per stress point)</span></td>
+      <td><label><input type="checkbox" name="stress" value="envelope"> </label></td>
+      <td><label><input type="checkbox" name="stress" value="correspondence"> </label></td>
+      <td><label><input type="checkbox" name="stress" value="multiple"> </label></td></tr>
   </table>
   <div class="mute" style="margin-top:4px">Untick all three to skip a table. Multiple values = step-by-step results of multi-step static / nonlinear static cases and of combinations that contain them (adds StepNum and StepLabel columns).</div>
 </section>
@@ -235,7 +239,7 @@
       version: 1,
       frames: $("frames").value, joints: $("joints").value, groups: state.groups.slice(),
       cases: tickedNames(),
-      tables: { frame: modes("frame"), joint: modes("joint"), disp: modes("disp") },
+      tables: { frame: modes("frame"), joint: modes("joint"), disp: modes("disp"), stress: modes("stress") },
       output_dir: $("out-dir").value.trim() || null,
       name_pattern: $("out-pattern").value || "{model}_results_{stamp}.xlsx",
       open_when_done: $("open-done").checked,
@@ -250,7 +254,7 @@
     if (state.connected) warnUnknown();
     state.ticked = {};
     (j.cases || []).forEach(function (c) { state.ticked[c] = true; });
-    setModes("frame", (j.tables || {}).frame); setModes("joint", (j.tables || {}).joint); setModes("disp", (j.tables || {}).disp);
+    setModes("frame", (j.tables || {}).frame); setModes("joint", (j.tables || {}).joint); setModes("disp", (j.tables || {}).disp); setModes("stress", (j.tables || {}).stress);
     $("out-dir").value = j.output_dir || "";
     $("out-pattern").value = j.name_pattern || "{model}_results_{stamp}.xlsx";
     $("open-done").checked = j.open_when_done !== false;

@@ -13,9 +13,15 @@ TABLE_COLUMNS = {
               "M2", "M3", "FrameElem", "ElemStation"],
     "joint": ["Joint", "OutputCase", "CaseType", "StepType", "F1", "F2", "F3", "M1", "M2", "M3"],
     "disp": ["Joint", "OutputCase", "CaseType", "StepType", "U1", "U2", "U3", "R1", "R2", "R3"],
+    # "Element Stresses - Frames": one row per station and cross-section stress point (X2, X3 from the centroid).
+    # The table's IsS11Max ... IsSVMMin flags are not extracted.
+    "stress": ["Frame", "Station", "OutputCase", "CaseType", "StepType", "Point", "X2", "X3",
+               "S11", "S12", "S13", "SMax", "SMin", "SVM", "FrameElem", "ElemStation"],
 }
+# Tables whose objects are frames (the others are joints)
+FRAME_TABLES = ("frame", "stress")
 # index of the OutputCase column per table
-_CASE_COL = {"frame": 2, "joint": 1, "disp": 1}
+_CASE_COL = {"frame": 2, "joint": 1, "disp": 1, "stress": 2}
 # "multiple" = CSiBridge "Multiple Values If Possible" (step-by-step results of multi-step cases / combos)
 MODES = ("envelope", "correspondence", "multiple")
 # Extra columns of the "multiple" mode, inserted after StepType (unitless in CSiBridge).

@@ -20,16 +20,18 @@ import subprocess
 from types import SimpleNamespace
 from typing import Iterator
 
-from .source import MODES, STEP_COLUMNS, TABLE_COLUMNS, CaseInfo, ModelInfo, SourceError, columns
+from .source import FRAME_TABLES, MODES, STEP_COLUMNS, TABLE_COLUMNS, CaseInfo, ModelInfo, SourceError, columns
 from .targets import ModelLists
 
-TABLE_KEYS = {"frame": "Element Forces - Frames", "joint": "Joint Reactions", "disp": "Joint Displacements"}
+TABLE_KEYS = {"frame": "Element Forces - Frames", "joint": "Joint Reactions", "disp": "Joint Displacements",
+              "stress": "Element Stresses - Frames"}  # field keys checked 2026-12-03 on CSiBridge 27.1.0
 COMBO_OPTION = {"envelope": 1, "correspondence": 3, "multiple": 2}
 # Other table options forced per mode (anything not listed keeps the user's CSiBridge setting).
 MODE_OPTIONS = {"multiple": {"MultistepStatic": 2, "NonlinearStatic": 2}}
 NUMERIC = {"frame": {"Station", "P", "V2", "V3", "T", "M2", "M3", "ElemStation", "StepNum"},
            "joint": {"F1", "F2", "F3", "M1", "M2", "M3", "StepNum"},
-           "disp": {"U1", "U2", "U3", "R1", "R2", "R3", "StepNum"}}
+           "disp": {"U1", "U2", "U3", "R1", "R2", "R3", "StepNum"},
+           "stress": {"Station", "X2", "X3", "S11", "S12", "S13", "SMax", "SMin", "SVM", "ElemStation", "StepNum"}}
 CASE_FINISHED = 4  # Analyze.GetCaseStatus value of an analysed case (probe: analysed cases = 4)
 COMBO_TYPES = {0: "Linear Add", 1: "Envelope", 2: "Absolute Add", 3: "SRSS", 4: "Range Add"}
 OBJ_POINT, OBJ_FRAME = 1, 2  # GroupDef.GetAssignments ObjectType (probe: joint 5073 -> 1, frame 5417 -> 2)
@@ -269,7 +271,7 @@ class CsiSource:
         want = set(objects)
         best = None
         for g, (fr, jt) in self.model_lists().groups.items():
-            members = fr if table == "frame" else jt
+            members = fr if table in FRAME_TABLES else jt
             if want <= members and (best is None or len(members) < best[1]):
                 best = (g, len(members))
         return best[0] if best else None
@@ -283,12 +285,14 @@ class CsiSource:
             return
         group = self._group_for(table, objects)
         lists = self.model_lists()
-        total = len(lists.frames if table == "frame" else lists.joints)
-        members = lists.groups[group][0 if table == "frame" else 1] if group else ()
+        is_frame = table in FRAME_TABLES
+        total = len(lists.frames if is_frame else lists.joints)
+        members = lists.groups[group][0 if is_frame else 1] if group else ()
         whole = group is None or len(members) >= total
+        label = "frame stresses" if table == "stress" else f"{table}s"
         if whole:
             group = group or "All"
-            self._notes.append(f"{table}s: no existing group contains all requested objects, so the whole "
+            self._notes.append(f"{label}: no existing group contains all requested objects, so the whole "
                                "table was read one case at a time (slow on big models). A CSiBridge group "
                                "with them makes it fast.")
         kinds = {c.name: c.kind for c in self.list_cases()}
@@ -298,23 +302,33 @@ class CsiSource:
         no_steps = set()
         cols = columns(table, mode)
         case_i = cols.index("OutputCase")
+        stype_i = cols.index("StepType")
         step_i = cols.index("StepNum") if mode == "multiple" else None
+        # Frame stresses: CSiBridge 27.1 filled only S11 (2026-12-03 live check); flag when the rest stay empty.
+        shear_i = [cols.index(c) for c in ("S12", "S13", "SMax", "SMin", "SVM")] if table == "stress" else []
+        shear_seen = n_rows = 0
         for chunk in chunks:
             for row in self._rows(table, mode, objects, *self._fetch(
                     table, mode, [c for c in chunk if kinds.get(c) == "case"],
                     [c for c in chunk if kinds.get(c) == "combo"], group)):
-                if mode == "correspondence" and table != "frame" and row[3] in ("Max", "Min"):
-                    env_only.add(row[1])
+                if mode == "correspondence" and table != "frame" and row[stype_i] in ("Max", "Min"):
+                    env_only.add(row[case_i])
                 if step_i is not None and row[step_i] in (None, ""):
                     no_steps.add(row[case_i])
+                if shear_i:
+                    n_rows += 1
+                    shear_seen = shear_seen or any(row[i] is not None for i in shear_i)
                 yield row
         if env_only:
-            what = "joint reactions" if table == "joint" else "joint displacements"
+            what = {"joint": "joint reactions", "disp": "joint displacements"}.get(table, label)
             self._notes.append(f"{what}, Correspondence: CSiBridge returned envelope (Max/Min) rows for "
                                + ", ".join(sorted(env_only)) + "; those rows are envelope values, not "
                                "corresponding sets.")
+        if n_rows and not shear_seen:
+            self._notes.append("frame stresses: CSiBridge returned S11 only; S12, S13, SMax, SMin and SVM "
+                               "are empty.")
         if no_steps:
-            self._notes.append(f"{table}s, Multiple values: CSiBridge returned no step number for "
+            self._notes.append(f"{label}, Multiple values: CSiBridge returned no step number for "
                                + ", ".join(sorted(no_steps)) + "; those cases have no step-by-step results "
                                "and their rows are written as CSiBridge lists them.")
 

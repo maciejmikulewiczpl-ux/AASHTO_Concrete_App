@@ -1,6 +1,6 @@
 # CSiBridge Results Extractor
 
-Pulls frame forces, joint reactions and joint displacements out of an analysed CSiBridge v27.1 model into an Excel workbook,
+Pulls frame forces, frame stresses, joint reactions and joint displacements out of an analysed CSiBridge v27.1 model into an Excel workbook,
 for chosen frames / joints / groups and load cases / combinations, as envelope, correspondence and/or multiple values
 (step-by-step).
 Self-contained: it shares no code with the concrete-section app. Units are whatever the model is in (written to the
@@ -38,6 +38,13 @@ With CSiBridge:
 - Joint reactions and joint displacements (U1-U3, R1-R3): correspondence is requested from CSiBridge like frame
   forces; if CSiBridge returns only Max/Min rows for a case, the Run info tab says so.
   Joints can come from typed labels or from groups (a group's joints feed both joint tables).
+- Frame stresses (CSiBridge table `Element Stresses - Frames`, field keys checked 2026-12-03 on a v27.1 model): one
+  row per frame station and cross-section stress point: `Point`, `X2`, `X3` (point coordinates from the centroid),
+  `S11`, `S12`, `S13`, `SMax`, `SMin`, `SVM`. Frames come from the same targets as frame forces. The table's
+  `IsS11Max` ... `IsSVMMin` flags are not extracted. On that model CSiBridge filled only `S11` (S12 ... SVM empty, on
+  columns and girders); Run info says so when it happens. Correspondence came back as Max/Min rows (not corresponding
+  sets) for combinations and the moving-load case; Run info notes it. 5 stress points per station on rectangular
+  columns: the tables are big, prefer CSV for long frame lists.
 - Multiple values, if possible (job mode `multiple`): sets the CSiBridge table options Load Combinations = Multiple
   Values If Possible, Multistep Static = Step-by-step and Nonlinear Static = Step-by-step (all restored after the
   read). Use it for multi-step static cases and combinations that contain them. The tabs get two extra columns after
@@ -80,7 +87,8 @@ Exit code 0 = complete, 2 = complete with warnings, 1 = failed or incomplete.
 
 One tab per table and mode: `Frame Forces – Envelope`, `Frame Forces – Corresp.`, `Frame Forces – Multiple`,
 `Joint Reactions – Envelope`, `Joint Reactions – Corresp.`, `Joint Reactions – Multiple`,
-`Joint Displacements – Envelope`, `Joint Displ. – Corresp.`, `Joint Displ. – Multiple` (long tables continue on numbered tabs), each with a header row and a units row, then
+`Joint Displacements – Envelope`, `Joint Displ. – Corresp.`, `Joint Displ. – Multiple`,
+`Frame Stresses – Envelope`, `Frame Stresses – Corresp.`, `Frame Stresses – Multiple` (long tables continue on numbered tabs), each with a header row and a units row, then
 data rows. The last tab, `Run info`, records status (COMPLETE / INCOMPLETE), model file and version, units, the job,
 resolved counts, cases extracted, rows per tab, timing, every warning and note. Check Run info before using the data.
 The frame tab can be copy-pasted into the concrete app's Column on Shaft paste box.

@@ -25,7 +25,7 @@ def _job(**kw):
 
 def _fixture_count(table, mode, cases, objs):
     d = json.loads(FIX.read_text(encoding="utf-8"))
-    ci = 2 if table == "frame" else 1
+    ci = 2 if table in ("frame", "stress") else 1
     return sum(1 for r in d["tables"][table][mode] if r[ci] in cases and r[0] in objs)
 
 
@@ -401,6 +401,21 @@ def test_joint_displacements_csv(tmp_path):
     assert names == ["Joint Displacements - Envelope.csv", "Run info.csv"]
     head = (Path(res.path) / "Joint Displacements - Envelope.csv").read_text(encoding="utf-8-sig").splitlines()[0]
     assert head == "Joint,OutputCase,CaseType,StepType,U1 [ft],U2 [ft],U3 [ft],R1 [Radians],R2 [Radians],R3 [Radians]"
+
+
+def test_frame_stresses_from_group(tmp_path):
+    job = _job(frames="", joints="", groups=["GirderA"], cases=["Str-I1"],
+               tables={"frame": {"enabled": False, "modes": ["envelope"]},
+                       "stress": {"enabled": True, "modes": ["envelope"]}})
+    res = run_job(job, FakeSource(FIX), str(tmp_path / "s.xlsx"))
+    tab = f"Frame Stresses {EN} Envelope"
+    assert res.complete and res.tabs == [tab] and not res.warnings
+    assert res.rows[tab] == _fixture_count("stress", "envelope", {"Str-I1"}, {"1227", "1301"}) == 12
+    rows = list(openpyxl.load_workbook(res.path)[tab].iter_rows(values_only=True))
+    assert list(rows[0]) == ["Frame", "Station", "OutputCase", "CaseType", "StepType", "Point", "X2", "X3",
+                             "S11", "S12", "S13", "SMax", "SMin", "SVM", "FrameElem", "ElemStation"]
+    assert rows[1][8] == "Kip/in2"
+    assert rows[3][5:9] == ("1", -48.5077, -19.0, 2.3979)
 
 
 def test_multiple_values_tab_with_step_columns(tmp_path):

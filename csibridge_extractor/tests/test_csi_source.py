@@ -223,6 +223,33 @@ def test_joint_displacements_table_and_correspondence():
     assert any(n.startswith("joint displacements") and "Max/Min" in n for n in src2.notes())
 
 
+def test_frame_stresses_table_mapping_and_notes():
+    # Field layout and a row as returned by CSiBridge 27.1.0 on 2026-12-03 (Is* flags are not extracted).
+    flags = ["IsS11Max", "IsS12Max", "IsS13Max", "IsSMaxMax", "IsSMinMax", "IsSVMMax",
+             "IsS11Min", "IsS12Min", "IsS13Min", "IsSMaxMin", "IsSMinMin", "IsSVMMin"]
+    fields = ["Frame", "Station", "OutputCase", "CaseType", "StepType", "Point", "X2", "X3", "S11", "S12", "S13",
+              "SMax", "SMin", "SVM", *flags, "FrameElem", "ElemStation"]
+    row = ["5417", "0", "X Str-I1", "Combination", "Max", "1", "-45", "45", "-0.0054", None, None, None, None,
+           None, "No", *[None] * 5, "No", *[None] * 5, "5417-1", "0"]
+
+    class StressApi(FakeApi):
+        def table(self, key, group):
+            if key == "Element Stresses - Frames":
+                self.calls.append(("table", key, group, dict(self.opts)["Combo"], self.sel))
+                return fields, list(row)
+            return super().table(key, group)
+
+    api = StressApi()
+    src = CsiSource(api=api)
+    rows = list(src.iter_rows("stress", "correspondence", ["X Str-I1"], ["5417"]))
+    assert rows == [("5417", 0.0, "X Str-I1", "Combination", "Max", "1", -45.0, 45.0, -0.0054,
+                     None, None, None, None, None, "5417-1", 0.0)]
+    assert [c for c in api.calls if c[0] == "table"][0][2] == "PROBE2"  # smallest group with frame 5417
+    notes = src.notes()
+    assert any(n.startswith("frame stresses, Correspondence") and "X Str-I1" in n for n in notes)
+    assert any("S11 only" in n for n in notes)
+
+
 def test_multiple_values_sets_step_options_maps_steps_and_restores():
     step_fields = FRAME_FIELDS[:5] + ["StepNum", "StepLabel"] + FRAME_FIELDS[5:]
     opts = [("Combo", 1), ("NonlinearStatic", 1), ("MultistepStatic", 3), ("BridgeDesign", 1)]

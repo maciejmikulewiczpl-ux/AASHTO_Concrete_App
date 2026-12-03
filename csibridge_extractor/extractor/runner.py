@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 from .jobs import Job, TABLE_KEYS, validate
-from .source import MODES, ResultSource, SourceError, columns, mode_units
+from .source import FRAME_TABLES, MODES, ResultSource, SourceError, columns, mode_units
 from .targets import resolve
 from .writer import CsvWriter, WorkbookWriter
 
@@ -26,6 +26,9 @@ TAB_BASE = {
     ("disp", "envelope"): "Joint Displacements – Envelope",
     ("disp", "correspondence"): "Joint Displ. – Corresp.",
     ("disp", "multiple"): "Joint Displ. – Multiple",
+    ("stress", "envelope"): "Frame Stresses – Envelope",
+    ("stress", "correspondence"): "Frame Stresses – Corresp.",
+    ("stress", "multiple"): "Frame Stresses – Multiple",
 }
 
 
@@ -150,7 +153,7 @@ def _run(job, source, writer, progress, cancel, t0, started, pre) -> RunResult:
         for table, mode in plan:
             if cancelled:
                 break
-            objects = res.frames if table == "frame" else res.joints
+            objects = res.frames if table in FRAME_TABLES else res.joints
             base = TAB_BASE[(table, mode)]
             cols = columns(table, mode)
             ncols = len(cols)
