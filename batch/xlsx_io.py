@@ -6,8 +6,10 @@ button; the workbook must be closed in Excel because the Results sheet is writte
 """
 from __future__ import annotations
 
+import math
 import os
 import re
+from typing import NamedTuple
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.comments import Comment
@@ -17,24 +19,38 @@ from openpyxl.utils import get_column_letter
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
 
+import csi_import
 from batch import columns as C
+from batch.form import from_engine
 from batch.runner import run_rows
+from batch.sheet_io import parse_settings
 
 COMBOS = ("kip|in", "kip|ft", "lbf|in", "lbf|ft")
 SHEET_RI, SHEET_CIRC = "Rect & I", "Circular"
+SHEET_MAP, SHEET_FORCES = "Frame Map", "CSI Forces"
+FORCES_FIRST_ROW = 3      # row 1 = paste note; the CSI table (header + units + data) goes from row 3
+# Frame Map: (header, note shown in the units row, width); "Rows checked" is written by the run.
+MAP_COLUMNS = (("Frame", "CSI frame label", 14), ("Section ID", "from 'Circular'", 16),
+               ("Bent", "optional label", 22), ("Rows checked", "written by the run", 16))
 # Results-sheet columns (sources into C.RESULT_COLUMNS, in display order); the TSV route keeps them all.
+# "meta.*" columns exist only on the .xlsx Results sheet (CSI frame / end / case of a circular row).
 XLSX_RESULT_SOURCES = (
-    "calc.section_id", "calc.input_row", "calc.status", "calc.message",
+    "calc.section_id", "meta.bent", "meta.frame", "meta.location", "meta.case",
+    "calc.input_row", "calc.status", "calc.message",
     "row.Mr", "res.flexure.Mn", "res.flexure.phi_f", "calc.dc_M",
     "calc.Vc", "calc.Vs", "calc.Vr", "calc.dc_V",
     "calc.dc_T",
     "mphi.service.Ieff", "calc.mphi_Ieff_Ig_service", "mphi_u.service.Ieff", "calc.mphi_Ieff_Ig_Mu",
 )
+_META_HEADERS = {"meta.bent": "Bent", "meta.frame": "Frame", "meta.location": "Location",
+                 "meta.case": "Load case"}
 _RC_INDEX = {c.source: i for i, c in enumerate(C.RESULT_COLUMNS)}
-XLSX_RESULT_IDX = [_RC_INDEX[s] for s in XLSX_RESULT_SOURCES]
-XLSX_RESULT_COLUMNS = [C.RESULT_COLUMNS[i]._replace(group="Effective stiffness")
-                       if "mphi" in C.RESULT_COLUMNS[i].source else C.RESULT_COLUMNS[i]
-                       for i in XLSX_RESULT_IDX]
+XLSX_RESULT_IDX = [_RC_INDEX.get(s) for s in XLSX_RESULT_SOURCES]
+XLSX_RESULT_COLUMNS = [
+    C.RCol(_META_HEADERS[s], s, "text", "Row") if i is None
+    else C.RESULT_COLUMNS[i]._replace(group="Effective stiffness") if "mphi" in s
+    else C.RESULT_COLUMNS[i]
+    for s, i in zip(XLSX_RESULT_SOURCES, XLSX_RESULT_IDX)]
 N_DATA_ROWS = 1000
 UNIT_KINDS = tuple(C.UNIT_LABELS)
 GREY, GREY_TEXT, HEADER_FILL, GROUP_TEXT = "D9D9D9", "808080", "1F4E78", "1F3F7F"
@@ -44,7 +60,7 @@ HEADER_TEXT, UNITS_FILL, UNITS_TEXT, NOTE_TEXT = "FFFFFF", "F2F2F2", "595959", "
 INPUT_FILL, GRID, DC_BAD_FILL, DC_BAD_TEXT = "FFF9E5", "D0D7E5", "FFC7CE", "9C0006"
 GROUP_FILLS = ("DDEBF7", "E2EFDA", "FFF2CC", "FCE4D6", "EDE7F6", "DEEAF1", "EDEDED")
 TAB_COLORS = {"Instructions": "1F4E78", SHEET_RI: "2E75B6", SHEET_CIRC: "2E75B6",
-              "Settings": "BF8F00", "Results": "548235"}
+              SHEET_MAP: "7030A0", SHEET_FORCES: "7030A0", "Settings": "BF8F00", "Results": "548235"}
 _SIDE = Side(style="thin", color=GRID)
 BOX = Border(left=_SIDE, right=_SIDE, top=_SIDE, bottom=_SIDE)
 MPHI_NOTE = ("Moment-curvature values (SGS preset, AdSec-style secant EI) are pending verification - "
@@ -54,14 +70,24 @@ INSTRUCTIONS = [
     "",
     "1. Settings sheet: pick the force and length units first - every input and result uses them.",
     "   Other AASHTO factors keep the app defaults unless you change them there.",
-    "2. Input sheets: 'Rect & I' for rectangular / I sections (pick the type in the Section type dropdown;",
-    "   greyed cells do not apply to that type) and 'Circular' for circular sections - it shows only circular inputs.",
-    "   One row per load case. Rows with the same Section ID are load cases of one section; geometry and bars",
-    "   are read from that section's first row, later rows need only the Section ID and the demands.",
-    "3. Save and CLOSE the workbook, then in the app press 'Run Excel batch' and pick this file.",
-    "4. The app writes the Results sheet into this workbook (one row per input row; 'Input row' names the sheet",
-    "   and row; ERROR rows carry the reason in Message), saves <workbook name>.aashto.json next to it and",
-    "   opens those sections in the app.",
+    "2. 'Rect & I' sheet: rectangular / I sections (pick the type in the Section type dropdown; greyed cells do",
+    "   not apply to that type). One row per load case. Rows with the same Section ID are load cases of one",
+    "   section; geometry and bars are read from that section's first row, later rows need only the ID and demands.",
+    "3. Circular sections (three sheets):",
+    "   - 'Circular': one row per section definition (Section ID, geometry, bars, hoops) - no demands.",
+    "   - 'CSI Forces': paste the CSiBridge 'Element Forces - Frames' table as copied (header and units rows",
+    "     included) from cell A3. Units are read from the table's units row.",
+    "   - 'Frame Map': one row per CSI frame -> Section ID (and an optional Bent label).",
+    "   Each mapped frame is checked at both ends (lowest and highest station) for every load case in the paste:",
+    "   Pu = P, Mu = hypot(M2, M3), Vu = hypot(V2, V3), Tu = |T|. Max/Min envelope cases are checked twice",
+    "   (P min and P max, each with the largest |M2|, |M3|, |V2|, |V3|, |T| of the envelope - conservative).",
+    "   No service demands come from the paste (Ps = Ms = 0), so crack control and Ieff at Ms are not checked.",
+    "4. Save and CLOSE the workbook, then in the app press 'Run Excel batch' and pick this file.",
+    "5. The app writes the Results sheet into this workbook (one row per check; 'Input row' names the sheet",
+    "   and row; ERROR rows carry the reason in Message), fills 'Rows checked' on the Frame Map, lists unmapped",
+    "   frames and other notes below the results, writes 'DC Summary' (per bent: worst flexure, shear and",
+    "   torsion D/C with load case, frame, end and a link to the Results row), saves <workbook name>.aashto.json",
+    "   next to it and opens those sections in the app.",
     "",
     "Notes",
     "- Flexure Mr and its D/C are the app's demand-table (row) values, as shown in the app.",
@@ -74,9 +100,11 @@ class WorkbookLocked(RuntimeError):
 
 
 def sheet_columns(sheet: str) -> list:
-    """Input columns shown on one input sheet (Circular: section type is implied, so not shown)."""
+    """Input columns shown on one input sheet (Circular: section type is implied and the demands come
+    from the CSI Forces sheet, so neither is shown)."""
     if sheet == SHEET_CIRC:
-        return [c for c in C.INPUT_COLUMNS if "CIRCULAR" in c.applies and c.key != "sectionType"]
+        return [c for c in C.INPUT_COLUMNS if "CIRCULAR" in c.applies and c.key != "sectionType"
+                and c.key not in C.DEMAND_KEYS]
     return [c._replace(choices=("RECTANGULAR", "T-SECTION")) if c.key == "sectionType" else c
             for c in C.INPUT_COLUMNS if c.applies & C.RI]
 
@@ -146,8 +174,9 @@ def build_template(path: str) -> str:
     wb = Workbook()
     ws_i = wb.active
     ws_i.title = "Instructions"
-    inputs_ri, inputs_ci, settings, results, lists = (
-        wb.create_sheet(n) for n in (SHEET_RI, SHEET_CIRC, "Settings", "Results", "_Lists"))
+    inputs_ri, inputs_ci, fmap, forces, settings, results, lists = (
+        wb.create_sheet(n) for n in (SHEET_RI, SHEET_CIRC, SHEET_MAP, SHEET_FORCES, "Settings", "Results",
+                                     "_Lists"))
 
     for i, line in enumerate(INSTRUCTIONS, 1):
         ws_i.cell(i, 1, line)
@@ -294,6 +323,31 @@ def build_template(path: str) -> str:
         inputs.column_dimensions["A"].width = 14
         inputs.freeze_panes = inputs.cell(fr, 2)
 
+    # Frame Map: CSI frame -> circular Section ID (dropdown from the Circular sheet's IDs).
+    _group_band(fmap, hr - 1, ["Frame map (circular sections)"] * len(MAP_COLUMNS))
+    fmap.row_dimensions[hr].height = 32
+    for n, (head, note, width) in enumerate(MAP_COLUMNS, 1):
+        L = get_column_letter(n)
+        _header_cell(fmap.cell(hr, n, head))
+        _units_cell(fmap.cell(hr + 1, n, note))
+        fmap.column_dimensions[L].width = width
+        fmap.column_dimensions[L].border = BOX
+        if head != "Rows checked":
+            for row in range(fr, lr + 1):
+                fmap.cell(row, n).number_format = "@"
+    _name(wb, "CircSectionIDs", f"'{SHEET_CIRC}'!$A${fr}:$A${lr}")
+    dv = DataValidation(type="list", formula1="CircSectionIDs", allow_blank=True)
+    fmap.add_data_validation(dv)
+    dv.add(f"B{fr}:B{lr}")
+    fmap.freeze_panes = fmap.cell(fr, 1)
+
+    # CSI Forces: free paste area; the parser finds the table's header row itself.
+    note = forces.cell(1, 1, "Paste the CSiBridge 'Element Forces - Frames' table here, from cell A3 "
+                             "(header and units rows included). Everything from row 3 down is read.")
+    note.font = Font(bold=True, color=GROUP_TEXT)
+    for c in range(1, 15):
+        forces.column_dimensions[get_column_letter(c)].width = 13
+
     _results_header(results, None)
     lists.sheet_state = "hidden"
     for name, color in TAB_COLORS.items():
@@ -311,8 +365,10 @@ def _results_header(ws, unit_line) -> None:
         _header_cell(ws.cell(rh, n, col.header))
         _units_cell(ws.cell(rh + 1, n, (unit_line[n - 1] or None) if unit_line else None))
         ws.column_dimensions[get_column_letter(n)].width = _col_width(col.header, 11, 16)
-    ws.column_dimensions["B"].width = 16
-    ws.column_dimensions["D"].width = 50
+    widths = {"Section ID": 16, "Bent": 16, "Location": 20, "Load case": 26, "Input row": 16, "Message": 50}
+    for n, col in enumerate(XLSX_RESULT_COLUMNS, 1):
+        if col.header in widths:
+            ws.column_dimensions[get_column_letter(n)].width = widths[col.header]
     note = ws.cell(rh - 1, len(XLSX_RESULT_COLUMNS) + 2, MPHI_NOTE)
     note.font = Font(italic=True, color=NOTE_TEXT)
     ws.sheet_properties.tabColor = TAB_COLORS["Results"]
@@ -332,37 +388,206 @@ def _text(v) -> str:
     return str(v)
 
 
-def read_workbook(path: str) -> tuple[list[list[str]], list[list[str]], dict[int, str]]:
-    """-> (combined input rows: full header + non-blank rows of 'Rect & I' then 'Circular',
-    Settings rows, {combined row number: 'Sheet row N'}). Combined row n is INPUT_FIRST_DATA_ROW + index."""
+class _Job(NamedTuple):
+    rows: list            # combined input rows: full header + data rows ('Rect & I' rows, then circular checks)
+    settings: list        # Settings rows
+    labels: dict          # {combined row number: 'Sheet row N'}
+    meta: list            # per combined data row: {} or {"bent", "frame", "location", "case"}
+    notes: list           # messages listed below the results
+    map_counts: dict      # {Frame Map sheet row: number of checks}
+
+
+def _sheet_rows(ws, sheet: str):
+    """-> [(sheet row, {lower-case header: text})] for the non-blank data rows of an input sheet."""
+    n_cols = ws.max_column
+    header = [_text(ws.cell(C.INPUT_HEADER_ROW, c).value).strip().lower() for c in range(1, n_cols + 1)]
+    if sheet == SHEET_CIRC and any(c.header.lower() in header for c in C.INPUT_COLUMNS if c.key in C.DEMAND_KEYS):
+        raise ValueError("The 'Circular' sheet has demand columns (old layout). Create a new workbook with "
+                         "'Excel template', copy the section rows to its 'Circular' sheet, paste the CSI forces "
+                         "on 'CSI Forces' and map the frames on 'Frame Map'.")
+    out = []
+    for r, vals in enumerate(ws.iter_rows(min_row=C.INPUT_FIRST_DATA_ROW, max_col=n_cols, values_only=True),
+                             C.INPUT_FIRST_DATA_ROW):
+        vals = [_text(v) for v in vals]
+        if any(v.strip() for v in vals):
+            out.append((r, {h: v for h, v in zip(header, vals) if h}))
+    return out
+
+
+def _forces_text(ws) -> str:
+    lines = []
+    for vals in ws.iter_rows(min_row=FORCES_FIRST_ROW, values_only=True):
+        cells = [_text(v).strip() for v in vals]
+        while cells and not cells[-1]:
+            cells.pop()
+        lines.append("\t".join(cells))
+    return "\n".join(lines)
+
+
+def _num_text(v: float) -> str:
+    return repr(float(v))
+
+
+def _station_text(st_in: float, units: dict) -> str:
+    v = from_engine(st_in, "length", units)
+    return f"{v:.2f}".rstrip("0").rstrip(".") + " " + units["length"]
+
+
+def frame_end_demands(rows: list, frame: str, units: dict) -> list[tuple[str, str, dict]]:
+    """CSI rows (csi_import.ForceRow, kip / kip-in / in) of one frame -> [(location, case label, demand)]
+    at the lowest and highest station, demands in engine units (kip, kip-in), Pu < 0 = compression.
+    Concurrent rows: one check each. Max/Min envelope rows of one (station, case): two checks, P min and
+    P max, each with the largest |M2|, |M3|, |V2|, |V3|, |T| of that envelope."""
+    fr = [r for r in rows if r.frame == frame]
+    if not fr:
+        return []
+    stations = sorted({round(r.station_in, 6) for r in fr})
+    ends = [stations[0]] if len(stations) == 1 else [stations[0], stations[-1]]
+    out = []
+    for k, st in enumerate(ends):
+        loc = ("I-end" if k == 0 else "J-end") + f" ({_station_text(st, units)})"
+        env: dict[str, list] = {}
+        order = []
+        for r in fr:
+            if round(r.station_in, 6) != st:
+                continue
+            if r.envelope:
+                if r.case not in env:
+                    env[r.case] = []
+                    order.append(r.case)
+                env[r.case].append(r)
+                continue
+            label = f"{r.case} / {r.step_type}" if r.step_type.strip() else r.case
+            order.append((label, {"Pu": r.P, "Mu": math.hypot(r.M2, r.M3), "Vu": math.hypot(r.V2, r.V3),
+                                  "Tu": abs(r.T)}))
+        for item in order:
+            if isinstance(item, tuple):
+                out.append((loc, item[0], item[1]))
+                continue
+            g = env[item]
+            base = {"Mu": math.hypot(max(abs(x.M2) for x in g), max(abs(x.M3) for x in g)),
+                    "Vu": math.hypot(max(abs(x.V2) for x in g), max(abs(x.V3) for x in g)),
+                    "Tu": max(abs(x.T) for x in g)}
+            p_min, p_max = min(x.P for x in g), max(x.P for x in g)
+            if p_min == p_max:
+                out.append((loc, f"{item} (envelope)", dict(base, Pu=p_min)))
+            else:
+                out.append((loc, f"{item} (envelope, P min)", dict(base, Pu=p_min)))
+                out.append((loc, f"{item} (envelope, P max)", dict(base, Pu=p_max)))
+    return out
+
+
+def _read(path: str) -> _Job:
     wb = load_workbook(path, data_only=True)
     full = [c.header for c in C.INPUT_COLUMNS]
-    rows, labels = [full], {}
+    rows, labels, meta, notes, map_counts = [full], {}, [], [], {}
+
+    def add(out: list[str], label: str, m: dict) -> None:
+        labels[C.INPUT_FIRST_DATA_ROW + len(rows) - 1] = label
+        rows.append(out)
+        meta.append(m)
+
     try:
-        for name in (SHEET_RI, SHEET_CIRC, "Settings"):
+        for name in (SHEET_RI, SHEET_CIRC, SHEET_MAP, SHEET_FORCES, "Settings"):
             if name not in wb.sheetnames:
                 raise ValueError(f"Workbook has no '{name}' sheet - create it with 'Excel template'")
-        for sheet in (SHEET_RI, SHEET_CIRC):
-            ws = wb[sheet]
-            n_cols = ws.max_column
-            header = [_text(ws.cell(C.INPUT_HEADER_ROW, c).value).strip().lower() for c in range(1, n_cols + 1)]
-            pos = {h: i for i, h in enumerate(header) if h}
-            for r, vals in enumerate(ws.iter_rows(min_row=C.INPUT_FIRST_DATA_ROW, max_col=n_cols,
-                                                  values_only=True), C.INPUT_FIRST_DATA_ROW):
-                vals = [_text(v) for v in vals]
-                if all(not v.strip() for v in vals):
-                    continue
-                out = [vals[pos[h.lower()]] if h.lower() in pos else "" for h in full]
-                if sheet == SHEET_CIRC:
-                    out[full.index("Section type")] = "CIRCULAR"
-                labels[C.INPUT_FIRST_DATA_ROW + len(rows) - 1] = f"{sheet} row {r}"
-                rows.append(out)
         ws = wb["Settings"]
         settings = [[_text(v) for v in row] for row in ws.iter_rows(
             min_row=C.SETTINGS_FIRST_ROW - 1, max_col=2, values_only=True)]
+        units = parse_settings(settings)[1]
+
+        for r, vals in _sheet_rows(wb[SHEET_RI], SHEET_RI):
+            add([vals.get(h.lower(), "") for h in full], f"{SHEET_RI} row {r}", {})
+
+        # Circular definitions (first row of an ID wins)
+        defs: dict[str, tuple[int, list[str]]] = {}
+        id_h, type_i = full[0].lower(), full.index("Section type")
+        for r, vals in _sheet_rows(wb[SHEET_CIRC], SHEET_CIRC):
+            sid = vals.get(id_h, "").strip()
+            if not sid:
+                notes.append(f"{SHEET_CIRC} row {r}: Section ID is blank - row ignored")
+                continue
+            if sid in defs:
+                notes.append(f"{SHEET_CIRC} row {r}: Section ID {sid} is already defined on row "
+                             f"{defs[sid][0]} - row ignored")
+                continue
+            out = [vals.get(h.lower(), "") for h in full]
+            out[type_i] = "CIRCULAR"
+            defs[sid] = (r, out)
+
+        # Frame Map
+        fmap = []
+        seen: dict[str, int] = {}
+        for r, vals in enumerate(wb[SHEET_MAP].iter_rows(min_row=C.INPUT_FIRST_DATA_ROW, max_col=3,
+                                                         values_only=True), C.INPUT_FIRST_DATA_ROW):
+            frame, sid, bent = (_text(v).strip() for v in vals)
+            if not (frame or sid or bent):
+                continue
+            map_counts[r] = 0
+            if not frame or not sid:
+                notes.append(f"{SHEET_MAP} row {r}: Frame and Section ID are both required - row ignored")
+            elif frame in seen:
+                notes.append(f"{SHEET_MAP} row {r}: frame {frame} is already mapped on row {seen[frame]} - "
+                             "row ignored")
+            elif sid not in defs:
+                notes.append(f"{SHEET_MAP} row {r}: Section ID {sid} is not defined on '{SHEET_CIRC}' - "
+                             "row ignored")
+            else:
+                seen[frame] = r
+                fmap.append((r, frame, sid, bent))
+
+        text = _forces_text(wb[SHEET_FORCES])
+        csi_rows: list = []
+        if text.strip():
+            try:
+                pr = csi_import.parse_csi_frame_forces(text)
+            except ValueError as e:
+                raise ValueError(f"'{SHEET_FORCES}' sheet: {e}") from None
+            csi_rows = pr.rows
+            notes += [f"{SHEET_FORCES}: {w}" for w in pr.warnings]
+        elif fmap:
+            notes.append(f"'{SHEET_FORCES}' sheet is empty - no circular section checked")
+
+        started: set[str] = set()
+        for r, frame, sid, bent in fmap:
+            checks = frame_end_demands(csi_rows, frame, units)
+            if not checks:
+                if csi_rows:
+                    notes.append(f"{SHEET_MAP} row {r}: frame {frame} has no rows on '{SHEET_FORCES}'")
+                continue
+            map_counts[r] = len(checks)
+            def_row, def_vals = defs[sid]
+            for loc, case, d in checks:
+                if sid in started:
+                    out = [""] * len(full)
+                    out[0], out[type_i] = sid, "CIRCULAR"
+                else:
+                    out = list(def_vals)
+                    started.add(sid)
+                for k, kind in (("Pu", "force"), ("Mu", "moment"), ("Vu", "force"), ("Tu", "moment")):
+                    out[full.index(next(c.header for c in C.INPUT_COLUMNS if c.key == k))] = \
+                        _num_text(from_engine(d[k], kind, units))
+                add(out, f"{SHEET_CIRC} row {def_row}", {"bent": bent, "frame": frame, "location": loc,
+                                                        "case": case})
+        for sid, (r, _) in defs.items():
+            if not any(m[2] == sid for m in fmap):
+                notes.append(f"{SHEET_CIRC} row {r}: Section {sid} is not mapped to any frame on "
+                             f"'{SHEET_MAP}' - not checked")
+        unmapped = sorted({x.frame for x in csi_rows} - set(seen))
+        if unmapped:
+            shown = ", ".join(unmapped[:30]) + (f" ... ({len(unmapped)} in total)" if len(unmapped) > 30 else "")
+            notes.append(f"Frames on '{SHEET_FORCES}' not in '{SHEET_MAP}' (not checked): {shown}")
     finally:
         wb.close()
-    return rows, settings, labels
+    return _Job(rows, settings, labels, meta, notes, map_counts)
+
+
+def read_workbook(path: str) -> tuple[list[list[str]], list[list[str]], dict[int, str]]:
+    """-> (combined input rows: full header + 'Rect & I' rows, then one row per circular check built from
+    'Circular' + 'Frame Map' + 'CSI Forces', Settings rows, {combined row number: 'Sheet row N'}).
+    Combined row n is INPUT_FIRST_DATA_ROW + index."""
+    job = _read(path)
+    return job.rows, job.settings, job.labels
 
 
 def _relabel(lines: list[list[str]], labels: dict[int, str]) -> None:
@@ -385,10 +610,19 @@ def _result_format(col) -> str:
     return "#,##0.0"
 
 
-def write_results(path: str, lines: list[list[str]]) -> None:
+def write_results(path: str, lines: list[list[str]], meta: list | None = None, notes: list | None = None,
+                  map_counts: dict | None = None) -> None:
     """Replace the Results sheet with the run output (header, units, data lines from run_rows),
-    keeping only the XLSX_RESULT_COLUMNS."""
-    lines = [[line[i] for i in XLSX_RESULT_IDX] for line in lines]
+    keeping only the XLSX_RESULT_COLUMNS. meta: per data line, the CSI frame / end / case of a circular
+    check ({} for 'Rect & I' rows); notes: listed below the results; map_counts: {Frame Map row: checks}."""
+    meta = meta or []
+
+    def pick(n: int, line: list[str]) -> list[str]:
+        m = meta[n - 2] if n >= 2 and n - 2 < len(meta) else {}
+        return [line[i] if i is not None else (m.get(s[5:], "") if n >= 2 else "")
+                for s, i in zip(XLSX_RESULT_SOURCES, XLSX_RESULT_IDX)]
+
+    lines = [pick(n, line) for n, line in enumerate(lines)]
     wb = load_workbook(path)
     if "Results" in wb.sheetnames:
         idx = wb.sheetnames.index("Results")
@@ -431,10 +665,139 @@ def write_results(path: str, lines: list[list[str]]) -> None:
                 ws.conditional_formatting.add(f"{L}{C.RESULTS_FIRST_DATA_ROW}:{L}{last_r}", CellIsRule(
                     operator="greaterThan", formula=["1"], fill=PatternFill(bgColor=DC_BAD_FILL),
                     font=Font(bold=True, color=DC_BAD_TEXT)))
+    if notes:
+        r = last_r + 2
+        head = ws.cell(r, 1, "Notes")
+        head.font = Font(bold=True, size=12, color=GROUP_TEXT)
+        for k, text in enumerate(notes, r + 1):
+            ws.cell(k, 1, text).font = Font(color=NOTE_TEXT)
+    if map_counts and SHEET_MAP in wb.sheetnames:
+        fm = wb[SHEET_MAP]
+        col = next(n for n, m in enumerate(MAP_COLUMNS, 1) if m[0] == "Rows checked")
+        for r in range(C.INPUT_FIRST_DATA_ROW, fm.max_row + 1):
+            fm.cell(r, col).value = None
+        for r, n in map_counts.items():
+            fm.cell(r, col, n)
+    _write_summary(wb, lines)
     try:
         wb.save(path)
     except PermissionError:
         raise WorkbookLocked(f"Cannot write {os.path.basename(path)} - close it in Excel and run again") from None
+
+
+def _dc_value(v: str):
+    """Results D/C text -> float (inf for 'inf'), or None when blank / not a number."""
+    if v == "inf":
+        return math.inf
+    try:
+        return float(v)
+    except ValueError:
+        return None
+
+
+SUMMARY_SHEET = "DC Summary"   # Excel sheet names cannot contain '/'
+SUMMARY_CHECKS = (("Flexure", "D/C flexure"), ("Shear", "D/C shear"), ("Torsion", "D/C torsion"))
+SUMMARY_PER_CHECK = ("D/C", "Load case", "Frame", "Location", "Results row")
+
+
+def summarize(lines: list[list[str]]) -> list[dict]:
+    """Per bent (the Bent label, or the Section ID when no label), in first-appearance order:
+    {bent, section, frames, checks, errors, status, max, <check>: {dc, case, frame, location, row}}.
+    lines: Results-sheet lines (XLSX_RESULT_COLUMNS order; header, units, data). The first row with
+    the largest D/C wins a tie; 'row' is the Results sheet row of that check."""
+    h = {c.header: i for i, c in enumerate(XLSX_RESULT_COLUMNS)}
+    groups: dict[str, dict] = {}
+    for r, line in enumerate(lines[2:], C.RESULTS_FIRST_DATA_ROW):
+        if all(not v for v in line):
+            continue
+        sid, bent = line[h["Section ID"]], line[h["Bent"]]
+        key = bent or sid
+        g = groups.setdefault(key, {"bent": key, "section": [], "frames": [], "checks": 0, "errors": 0,
+                                    "ng": 0, "max": None})
+        g["checks"] += 1
+        if sid and sid not in g["section"]:
+            g["section"].append(sid)
+        fr = line[h["Frame"]]
+        if fr and fr not in g["frames"]:
+            g["frames"].append(fr)
+        status = line[h["Status"]]
+        g["errors"] += status == "ERROR"
+        g["ng"] += status == "NG"
+        for name, col in SUMMARY_CHECKS:
+            dc = _dc_value(line[h[col]])
+            if dc is None:
+                continue
+            best = g.get(name)
+            if best is None or dc > best["dc"]:
+                g[name] = {"dc": dc, "case": line[h["Load case"]] or line[h["Input row"]],
+                           "frame": fr, "location": line[h["Location"]], "row": r}
+            if g["max"] is None or dc > g["max"]:
+                g["max"] = dc
+    out = []
+    for g in groups.values():
+        g["status"] = "ERROR" if g["errors"] else ("NG" if g["ng"] else "OK")
+        g["section"] = ", ".join(g["section"])
+        g["frames"] = ", ".join(g["frames"])
+        out.append(g)
+    return out
+
+
+def _write_summary(wb, lines: list[list[str]]) -> None:
+    """(Re)write the DC Summary sheet right after Results: one row per bent, worst D/C per check."""
+    if SUMMARY_SHEET in wb.sheetnames:
+        del wb[SUMMARY_SHEET]
+    ws = wb.create_sheet(SUMMARY_SHEET, wb.sheetnames.index("Results") + 1)
+    ws.sheet_properties.tabColor = TAB_COLORS["Results"]
+    lead = ("Bent", "Section ID", "Frames", "Checks", "Errors", "Status", "Max D/C")
+    heads = list(lead) + [x for _ in SUMMARY_CHECKS for x in SUMMARY_PER_CHECK]
+    groups = ["Bent"] * len(lead) + [n for n, _ in SUMMARY_CHECKS for _ in SUMMARY_PER_CHECK]
+    hr = C.RESULTS_HEADER_ROW
+    _group_band(ws, hr - 1, groups)
+    ws.row_dimensions[hr].height = 32
+    for n, head in enumerate(heads, 1):
+        _header_cell(ws.cell(hr, n, head))
+    units = ws.cell(hr + 1, 1, "Worst D/C per bent over all its checks (Results sheet). Click a Results row "
+                               "number to jump to that check.")
+    units.font = Font(italic=True, color=NOTE_TEXT)
+    widths = {"Bent": 18, "Section ID": 16, "Frames": 16, "Load case": 28, "Location": 18, "Status": 9,
+              "Checks": 8, "Errors": 8, "D/C": 8, "Max D/C": 9, "Frame": 9, "Results row": 9}
+    for n, head in enumerate(heads, 1):
+        ws.column_dimensions[get_column_letter(n)].width = widths.get(head, 12)
+    rows = summarize(lines)
+    first = C.RESULTS_FIRST_DATA_ROW
+    for r, g in enumerate(rows, first):
+        vals = [g["bent"], g["section"], g["frames"], g["checks"], g["errors"], g["status"], g["max"]]
+        for name, _ in SUMMARY_CHECKS:
+            b = g.get(name)
+            vals += [b["dc"], b["case"], b["frame"], b["location"], b["row"]] if b else [None] * 5
+        for c, v in enumerate(vals, 1):
+            cell = ws.cell(r, c)
+            cell.border = BOX
+            if v in (None, ""):
+                continue
+            if isinstance(v, float) and math.isinf(v):
+                v = "inf"
+            cell.value = v
+            head = heads[c - 1]
+            if head in ("D/C", "Max D/C") and isinstance(v, float):
+                cell.number_format = "0.000"
+            if head == "Results row":
+                cell.hyperlink = f"#Results!A{v}"
+                cell.font = Font(color="0563C1", underline="single")
+        st = ws.cell(r, lead.index("Status") + 1)
+        st.alignment = Alignment(horizontal="center")
+        if STATUS_FILL.get(g["status"]):
+            st.fill = _fill(STATUS_FILL[g["status"]])
+            st.font = Font(bold=True)
+    if rows:
+        last = first + len(rows) - 1
+        for n, head in enumerate(heads, 1):
+            if head in ("D/C", "Max D/C"):
+                L = get_column_letter(n)
+                ws.conditional_formatting.add(f"{L}{first}:{L}{last}", CellIsRule(
+                    operator="greaterThan", formula=["1"], fill=PatternFill(bgColor=DC_BAD_FILL),
+                    font=Font(bold=True, color=DC_BAD_TEXT)))
+    ws.freeze_panes = ws.cell(first, 2)
 
 
 def _check_writable(path: str) -> None:
@@ -446,11 +809,13 @@ def _check_writable(path: str) -> None:
 
 
 def run_workbook(path: str) -> dict:
-    """Run every input row (both input sheets), write the Results sheet into the workbook and the
-    project file. Returns the runner summary (sections, rows, errors, project, project_error)."""
+    """Run every 'Rect & I' row and every circular check (Circular + Frame Map + CSI Forces), write the
+    Results sheet into the workbook and the project file. Returns the runner summary (sections, rows,
+    errors, project, project_error) plus 'notes' (also listed below the results)."""
     path = os.path.abspath(path)
     _check_writable(path)
-    rows, settings, labels = read_workbook(path)
+    job = _read(path)
+    rows, settings, labels = job.rows, job.settings, job.labels
     folder = os.path.dirname(path)
     for s in settings[1:]:
         if len(s) > 1 and s[0].strip().lower() == "project file" and s[1].strip():
@@ -458,5 +823,6 @@ def run_workbook(path: str) -> dict:
                 s[1] = os.path.join(folder, s[1].strip())
     lines, summary = run_rows(rows, settings, None, os.path.splitext(path)[0] + ".aashto.json")
     _relabel(lines, labels)
-    write_results(path, lines)
+    write_results(path, lines, job.meta, job.notes, job.map_counts)
+    summary["notes"] = job.notes
     return summary

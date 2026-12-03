@@ -137,7 +137,7 @@ def test_settings_defaults_when_blank():
     assert units == KIP_IN and form["codeEdition"] == "CA" and form["crack_mode"] == "capped"
     assert opts == {"shearCapacityMethod": "gp",
                     "mphi": {"model": "service", "expected_concrete": False, "expected_steel": False},
-                    "project_path": "", "overwrite_project": True}
+                    "ieff_at_mu": True, "project_path": "", "overwrite_project": True}
 
 
 def test_settings_values_parsed():

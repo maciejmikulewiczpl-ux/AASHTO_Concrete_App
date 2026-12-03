@@ -15,30 +15,61 @@ from tests.test_batch_sheet_io import CIRC, KIP_IN, RECT, row
 import mphi_engine
 
 ROWS = [RECT, CIRC, dict(section_id="B1", Mu=-2000, Vu=40, Ps=-20, Ms=-900),
-        dict(section_id="C1", Pu=-900, Mu=5000, Vu=30, Ms=2500, Ps=-400)]
+        dict(section_id="C1", Pu=-900, Mu=5000, Vu=30)]
 CIRC_IDS = {"C1"}
-# Results order: all Rect & I rows, then all Circular rows.
+# Results order: all Rect & I rows, then the circular checks (frame ends, CSI paste order).
 RUN_ORDER = [ROWS[0], ROWS[2], ROWS[1], ROWS[3]]
 RH = [c.header for c in xlsx_io.XLSX_RESULT_COLUMNS]
 ALL_RH = [c.header for c in C.RESULT_COLUMNS]
+DEMANDS = set(C.DEMAND_KEYS)
+CSI_HEAD = [["TABLE:  Element Forces - Frames"],
+            ["Frame", "Station", "OutputCase", "CaseType", "StepType", "P", "V2", "V3", "T", "M2", "M3"],
+            ["Text", "in", "Text", "Text", "Text", "Kip", "Kip", "Kip", "Kip-in", "Kip-in", "Kip-in"]]
 
 
-def _fill(path, rows, settings=None, blank_gap=False):
+def _csi_for(rows):
+    """CSI paste reproducing the circular demand rows (kip-in): frame 7, I-end row then J-end row."""
+    circ = [r for r in rows if r["section_id"] in CIRC_IDS]
+    out = []
+    for st, r in zip((0, 120), circ):
+        out.append([7, st, "S1", "Combination", None, r.get("Pu", 0), r.get("Vu", 0), 0, r.get("Tu", 0),
+                    0, r.get("Mu", 0)])
+    return out
+
+
+def _fill(path, rows, settings=None, blank_gap=False, csi=None, fmap=None):
+    """Rect rows -> 'Rect & I'; the first row of each circular ID -> 'Circular' (no demands); circular
+    demands -> a CSI paste for frame 7 mapped to C1 (or csi / fmap as given)."""
     wb = load_workbook(path)
     by_key = {c.key: c.header for c in C.INPUT_COLUMNS}
     nxt = {}
+    defined = set()
     for i, cells in enumerate(rows):
-        sheet = xlsx_io.SHEET_CIRC if cells["section_id"] in CIRC_IDS else xlsx_io.SHEET_RI
+        circ = cells["section_id"] in CIRC_IDS
+        if circ and cells["section_id"] in defined:
+            continue
+        sheet = xlsx_io.SHEET_CIRC if circ else xlsx_io.SHEET_RI
         ws = wb[sheet]
         col = {ws.cell(C.INPUT_HEADER_ROW, c).value: c for c in range(1, ws.max_column + 1)}
         r = nxt.get(sheet, C.INPUT_FIRST_DATA_ROW)
         if blank_gap and sheet == xlsx_io.SHEET_RI and r == C.INPUT_FIRST_DATA_ROW + 1:
             r += 1
         for k, v in cells.items():
-            if k == "sectionType" and sheet == xlsx_io.SHEET_CIRC:
+            if circ and (k == "sectionType" or k in DEMANDS):
                 continue
             ws.cell(r, col[by_key[k]], v)
+        if circ:
+            defined.add(cells["section_id"])
         nxt[sheet] = r + 1
+    csi = _csi_for(rows) if csi is None else csi
+    if fmap is None:
+        fmap = [("7", "C1", "Bent 1")] if defined else []
+    for i, line in enumerate(CSI_HEAD + csi if csi else []):
+        for j, v in enumerate(line):
+            wb[xlsx_io.SHEET_FORCES].cell(xlsx_io.FORCES_FIRST_ROW + i, j + 1, v)
+    for i, line in enumerate(fmap):
+        for j, v in enumerate(line):
+            wb[xlsx_io.SHEET_MAP].cell(C.INPUT_FIRST_DATA_ROW + i, j + 1, v)
     ws_s = wb["Settings"]
     lab = {c.key: c.header for c in C.SETTINGS_ROWS}
     for k, v in (settings or {}).items():
@@ -54,7 +85,7 @@ def _results(path):
     out = {}
     for r in range(C.RESULTS_FIRST_DATA_ROW, ws.max_row + 1):
         vals = [ws.cell(r, c).value for c in range(1, len(RH) + 1)]
-        if any(v is not None for v in vals):
+        if any(v is not None for v in vals) and vals[RH.index("Status")] is not None:
             out[r] = dict(zip(RH, vals))
     return out
 
@@ -72,7 +103,8 @@ def test_template_sheets_and_headers(tmp_path):
     p = str(tmp_path / "t.xlsx")
     xlsx_io.build_template(p)
     wb = load_workbook(p)
-    assert wb.sheetnames == ["Instructions", "Rect & I", "Circular", "Settings", "Results", "_Lists"]
+    assert wb.sheetnames == ["Instructions", "Rect & I", "Circular", "Frame Map", "CSI Forces", "Settings",
+                             "Results", "_Lists"]
     assert wb["_Lists"].sheet_state == "hidden"
     for sheet in (xlsx_io.SHEET_RI, xlsx_io.SHEET_CIRC):
         ws = wb[sheet]
@@ -81,6 +113,9 @@ def test_template_sheets_and_headers(tmp_path):
     circ = {c.key for c in xlsx_io.sheet_columns(xlsx_io.SHEET_CIRC)}
     ri = {c.key for c in xlsx_io.sheet_columns(xlsx_io.SHEET_RI)}
     assert "circ_D" in circ and "b_flange" not in circ and "sectionType" not in circ
+    assert not circ & DEMANDS and DEMANDS <= ri  # circular demands come from the CSI paste
+    assert [wb["Frame Map"].cell(C.INPUT_HEADER_ROW, c).value for c in range(1, 5)] == [
+        "Frame", "Section ID", "Bent", "Rows checked"]
     assert "b_flange" in ri and "circ_D" not in ri and "sectionType" in ri
     type_dv = [dv for dv in wb[xlsx_io.SHEET_RI].data_validations.dataValidation if "B4" in str(dv.sqref)]
     assert type_dv, "section-type dropdown missing"
@@ -114,9 +149,9 @@ def test_results_match_tsv_route(ran, tmp_path):
     for (_, got), want_all in zip(sorted(xl.items()), tsv):
         want = dict(zip(ALL_RH, want_all))
         for h in RH:
-            g, w = got[h], want[h]
-            if h == "Input row":
+            if h in ("Input row", "Bent", "Frame", "Location", "Load case"):
                 continue
+            g, w = got[h], want[h]
             if w == "":
                 assert g is None, h
             elif isinstance(g, float):
@@ -134,7 +169,7 @@ def test_rerun_replaces_results(ran):
 
 def test_results_sheet_has_reduced_columns(ran):
     _, wb, _ = ran
-    assert RH == ["Section ID", "Input row", "Status", "Message",
+    assert RH == ["Section ID", "Bent", "Frame", "Location", "Load case", "Input row", "Status", "Message",
                   "Mr", "Mn", "φf", "D/C flexure",
                   "Vc", "Vs", "Vr (selected)", "D/C shear",
                   "D/C torsion", "Ieff (M-φ, at Ms)", "Ieff/Ig (M-φ, at Ms)",
@@ -143,8 +178,8 @@ def test_results_sheet_has_reduced_columns(ran):
     assert ws.cell(C.RESULTS_HEADER_ROW, len(RH) + 1).value is None
     assert ws.cell(C.RESULTS_HEADER_ROW + 1, RH.index("Ieff (M-φ, at Ms)") + 1).value == "in⁴"
     vals = [r["Ieff (M-φ, at Ms)"] for r in _results(wb).values()]
-    # RUN_ORDER rows 2 and 4 carry a service moment Ms; the secant Ieff is taken at Ms
-    assert isinstance(vals[1], float) and vals[1] > 0 and isinstance(vals[3], float) and vals[3] > 0
+    # RUN_ORDER row 2 carries a service moment Ms; the secant Ieff is taken at Ms
+    assert isinstance(vals[1], float) and vals[1] > 0
 
 
 def test_ieff_at_mu_matches_direct_mphi_call(ran):
@@ -158,8 +193,6 @@ def test_ieff_at_mu_matches_direct_mphi_call(ran):
     want = mphi_engine.moment_curvature_section(
         inputs_from_form(form_c1.form, KIP_IN), Ms=5000.0, Ps=-900.0, model="service")["service"]["Ieff"]
     assert got[3] == pytest.approx(want, rel=1e-9)  # C1 second row: Mu = 5000, Pu = -900
-    ms = [r["Ieff (M-φ, at Ms)"] for r in _results(wb).values()]
-    assert got[3] != pytest.approx(ms[3], rel=1e-3)  # differs from the service-level value
     ig = mphi_engine.moment_curvature_section(
         inputs_from_form(form_c1.form, KIP_IN), Ms=5000.0, Ps=-900.0, model="service")["Ig"]
     ratios = [r["Ieff/Ig (M-φ, at Mu)"] for r in res]
@@ -176,8 +209,11 @@ def sheet_io_section(sid):
 
 def test_input_row_labels_name_sheet_and_row(ran):
     _, wb, _ = ran
-    got = [r["Input row"] for r in _results(wb).values()]
-    assert got == ["Rect & I row 4", "Rect & I row 5", "Circular row 4", "Circular row 5"]
+    res = list(_results(wb).values())
+    assert [r["Input row"] for r in res] == ["Rect & I row 4", "Rect & I row 5", "Circular row 4", "Circular row 4"]
+    assert [(r["Bent"], r["Frame"], r["Location"], r["Load case"]) for r in res[2:]] == [
+        ("Bent 1", "7", "I-end (0 in)", "S1"), ("Bent 1", "7", "J-end (120 in)", "S1")]
+    assert res[0]["Frame"] is None
 
 
 def test_blank_row_skipped_and_settings_units(tmp_path):
@@ -236,6 +272,92 @@ def test_locked_workbook_reported(tmp_path, monkeypatch):
 
     monkeypatch.setattr("builtins.open", fake_open)
     with pytest.raises(xlsx_io.WorkbookLocked, match="close it"):
+        xlsx_io.run_workbook(p)
+
+
+def test_csi_frame_ends_envelope_and_notes(tmp_path):
+    """Only the lowest / highest station is checked; a Max/Min envelope gives a P-min and a P-max check with
+    the largest |M2|, |M3|, |V2|, |V3| (resultants); unmapped / missing frames are listed below the results."""
+    p = str(tmp_path / "csi.xlsx")
+    xlsx_io.build_template(p)
+    csi = [[7, 0, "S1", "Combination", None, -500, 20, 10, 0, 3600, 4800],
+           [7, 60, "S1", "Combination", None, -480, 99, 99, 0, 99999, 99999],   # mid-station: not checked
+           [7, 120, "S1", "Combination", None, -460, 0, 0, 0, 0, 1000],
+           [7, 0, "ENV", "Combination", "Max", -300, 30, 5, 0, 6000, 1200],
+           [7, 0, "ENV", "Combination", "Min", -700, -40, -9, 0, -5000, -1600],
+           [8, 0, "S1", "Combination", None, -500, 0, 0, 0, 0, 0]]
+    _fill(p, [CIRC], csi=csi, fmap=[("7", "C1", "Bent 2"), ("9", "C1", "")])
+    s = xlsx_io.run_workbook(p)
+    assert (s["rows"], s["errors"]) == (4, 0)
+    res = list(_results(p).values())
+    assert [(r["Location"], r["Load case"]) for r in res] == [
+        ("I-end (0 in)", "S1"), ("I-end (0 in)", "ENV (envelope, P min)"),
+        ("I-end (0 in)", "ENV (envelope, P max)"), ("J-end (120 in)", "S1")]
+    proj = json.loads((tmp_path / "csi.aashto.json").read_text(encoding="utf-8"))
+    dem = proj["sections"]["C1"]["demandRows"]
+    got = [(float(d["Pu"]), float(d["Mu"]), float(d["Vu"])) for d in dem]
+    assert got == [pytest.approx((-500, 6000, 22.360679775)), pytest.approx((-700, 6209.669878, 41.0)),
+                   pytest.approx((-300, 6209.669878, 41.0)), pytest.approx((-460, 1000, 0))]
+    assert any("frame 9 has no rows" in n for n in s["notes"])
+    assert any("not in 'Frame Map'" in n and "8" in n for n in s["notes"])
+    wb = load_workbook(p)
+    assert [wb["Frame Map"].cell(r, 4).value for r in (4, 5)] == [4, 0]
+    col_a = [c.value for c in wb["Results"]["A"]]
+    assert "Notes" in col_a
+
+
+def test_dc_summary_sheet(ran):
+    """One row per bent (Bent label, else Section ID); each check's worst D/C, its case / frame / end and
+    a link to that Results row."""
+    _, wb, _ = ran
+    book = load_workbook(wb)
+    assert book.sheetnames.index("DC Summary") == book.sheetnames.index("Results") + 1
+    ws = book["DC Summary"]
+    heads = [ws.cell(C.RESULTS_HEADER_ROW, c).value for c in range(1, ws.max_column + 1)]
+    rows = [dict(zip(heads, [ws.cell(r, c).value for c in range(1, len(heads) + 1)]))
+            for r in range(C.RESULTS_FIRST_DATA_ROW, ws.max_row + 1)]
+    assert [r["Bent"] for r in rows] == ["B1", "Bent 1"]
+    res = _results(wb)
+    for i, (name, col) in enumerate(xlsx_io.SUMMARY_CHECKS):
+        k = len(("Bent", "Section ID", "Frames", "Checks", "Errors", "Status", "Max D/C")) + 5 * i
+        for s, ids in zip(rows, (("B1",), ("C1",))):
+            cand = {r: v for r, v in res.items() if v["Section ID"] in ids and v[col] is not None}
+            if not cand:
+                continue
+            worst = max(cand, key=lambda r: cand[r][col])
+            got = [ws.cell(C.RESULTS_FIRST_DATA_ROW + rows.index(s), k + j).value for j in range(1, 6)]
+            assert got[0] == pytest.approx(cand[worst][col]) and got[4] == worst, name
+            assert got[1] == (cand[worst]["Load case"] or cand[worst]["Input row"])
+            assert got[3] == cand[worst]["Location"]
+    bent1 = rows[1]
+    assert bent1["Section ID"] == "C1" and bent1["Frames"] == "7" and bent1["Checks"] == 2
+    link = next(c for c in ws[C.RESULTS_FIRST_DATA_ROW + 1] if c.hyperlink)
+    assert link.hyperlink.location == f"Results!A{link.value}" or link.hyperlink.target == f"#Results!A{link.value}"
+
+
+def test_ieff_at_mu_switch_off(tmp_path, ran):
+    """Settings 'Ieff at Mu' = FALSE leaves the at-Mu columns blank; every other result is unchanged."""
+    p = str(tmp_path / "off.xlsx")
+    xlsx_io.build_template(p)
+    _fill(p, ROWS, {"ieff_at_mu": False})
+    assert xlsx_io.run_workbook(p)["errors"] == 0
+    off, on = list(_results(p).values()), list(_results(ran[1]).values())
+    at_mu = ("Ieff (M-φ, at Mu)", "Ieff/Ig (M-φ, at Mu)")
+    assert all(r[h] is None for r in off for h in at_mu)
+    assert any(r[at_mu[0]] is not None for r in on)
+    for a, b in zip(off, on):
+        assert {h: v for h, v in a.items() if h not in at_mu + ("Message",)} == \
+               {h: v for h, v in b.items() if h not in at_mu + ("Message",)}
+
+
+def test_old_circular_layout_rejected(tmp_path):
+    p = str(tmp_path / "old.xlsx")
+    xlsx_io.build_template(p)
+    wb = load_workbook(p)
+    ws = wb[xlsx_io.SHEET_CIRC]
+    ws.cell(C.INPUT_HEADER_ROW, ws.max_column + 1, "Pu")
+    wb.save(p)
+    with pytest.raises(ValueError, match="old layout"):
         xlsx_io.run_workbook(p)
 
 

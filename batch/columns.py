@@ -132,12 +132,15 @@ SETTINGS_ROWS += [
        group="Run", note="sgs = AASHTO Seismic preset (values unverified, OPEN_VERIFICATION_ITEMS MP2)"),
     _c("M-φ expected concrete", "mphi_exp_c", "bool", ALL, False, default=False, group="Run"),
     _c("M-φ expected steel", "mphi_exp_s", "bool", ALL, False, default=False, group="Run"),
+    _c("Ieff at Mu", "ieff_at_mu", "bool", ALL, False, default=True, group="Run",
+       note="FALSE = skip the M-φ curve at each row's Mu / Pu (Results 'Ieff at Mu' columns left blank). "
+            "It is about 95% of the run time for large CSI pastes."),
     _c("Project file", "project_path", "text", ALL, False, default="", group="Run",
        note="Blank = <workbook name>.aashto.json next to the workbook"),
     _c("Overwrite project file", "overwrite_project", "bool", ALL, False, default=True, group="Run"),
 ]
 
-RUN_KEYS = ("shear_method", "mphi_model", "mphi_exp_c", "mphi_exp_s", "project_path", "overwrite_project",
+RUN_KEYS = ("shear_method", "mphi_model", "mphi_exp_c", "mphi_exp_s", "ieff_at_mu", "project_path", "overwrite_project",
             "unit_force", "unit_length")
 
 class RCol(NamedTuple):

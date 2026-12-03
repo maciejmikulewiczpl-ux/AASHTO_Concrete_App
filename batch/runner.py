@@ -91,23 +91,41 @@ def _calc_fields(res, rr, mp, demand, method, status_parts):
 
 
 def _run_section(sec, units, run):
-    """-> list of per-row contexts {res, row, mphi, calc}. Raises on engine failure."""
+    """-> list of per-row contexts {res, row, mphi, calc}. Raises on engine failure.
+
+    Each row is run alone (calculate_all(inputs, [row], 0)): the engine's row results depend only on
+    that row, so this equals the app's active-row result and avoids an all-rows loop per row
+    (O(n^2) for sections with hundreds of load cases). M-phi results are cached per section on their
+    exact (moment, axial) inputs."""
     inputs = inputs_from_form(sec.form, units)
     rows = [dict(d, Vp=0, x=None, dp=None, fpe=None, load_case="service_I_full") for d in sec.demands]
     m = run["mphi"]
+    cache: dict = {}
+
+    def mphi(Ms, Ps):
+        key = (Ms, Ps)
+        if key not in cache:
+            try:
+                cache[key] = mphi_engine.moment_curvature_section(
+                    inputs, Ms=Ms, Ps=Ps, model=m["model"],
+                    expected_concrete=m["expected_concrete"], expected_steel=m["expected_steel"])
+            except Exception as e:
+                cache[key] = e
+        if isinstance(cache[key], Exception):
+            raise cache[key]
+        return cache[key]
+
     out = []
-    for i, demand in enumerate(rows):
-        res = calc_engine.calculate_all(inputs, rows, i)
-        rr = res["row_results"][i]
+    for demand in rows:
+        res = calc_engine.calculate_all(inputs, [demand], 0)
+        rr = res["row_results"][0]
         try:
-            mp = mphi_engine.moment_curvature_section(
-                inputs, Ms=demand["Ms"], Ps=demand["Ps"], model=m["model"],
-                expected_concrete=m["expected_concrete"], expected_steel=m["expected_steel"])
+            mp = mphi(demand["Ms"], demand["Ps"])
         except Exception as e:  # M-phi problems are notes, never a section failure
             mp = {"available": False, "reason": f"M-phi failed: {e}"}
         if not mp.get("available", False):
             mp = {"available": False, "reason": mp.get("reason", "")}
-        mp_u = _mphi_at_mu(inputs, demand, m) if mp.get("available") else {}
+        mp_u = _mphi_at_mu(demand, mphi) if mp.get("available") and run.get("ieff_at_mu", True) else {}
         parts = []
         calc = _calc_fields(res, rr, mp, demand, run["shearCapacityMethod"], parts)
         ieff_u = (mp_u.get("service") or {}).get("Ieff")
@@ -126,14 +144,12 @@ def _run_section(sec, units, run):
     return out
 
 
-def _mphi_at_mu(inputs, demand, m) -> dict:
-    """Secant stiffness at the factored demand (Mu with Pu); {} when Mu = 0."""
+def _mphi_at_mu(demand, mphi) -> dict:
+    """Secant stiffness at the factored demand (Mu with Pu); {} when Mu = 0. mphi(M, P) -> M-phi result."""
     if not demand["Mu"]:
         return {}
     try:
-        r = mphi_engine.moment_curvature_section(
-            inputs, Ms=demand["Mu"], Ps=demand["Pu"], model=m["model"],
-            expected_concrete=m["expected_concrete"], expected_steel=m["expected_steel"])
+        r = mphi(demand["Mu"], demand["Pu"])
     except Exception as e:
         return {"error": f"M-phi at Mu failed: {e}"}
     if not r.get("available", False):

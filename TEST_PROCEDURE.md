@@ -167,7 +167,8 @@ batch" buttons, plain .xlsx built by `batch/xlsx_io.py`):
   run by `tests/batch_parity_harness.js` under Node (skipped without `node`).
 - `test_batch_runner.py`: whole runs (result columns, errors per row, project file). The strict xfail
   `test_row_and_active_flexure_mr_agree` pins engine finding BT2 (OPEN_VERIFICATION_ITEMS.md).
-- `test_batch_xlsx.py`: .xlsx template, read, run and Results sheet (same results as the TSV route).
+- `test_batch_xlsx.py`: .xlsx template, read, run and Results sheet (same results as the TSV route); circular
+  sections via 'Circular' (definitions) + 'Frame Map' + 'CSI Forces' (frame ends, envelope P min / P max, notes).
 - `test_project_run_options.py`: the app saves / restores `project.runOptions` (shear method, M-phi options).
 - `test_build_inputs_from_state.py`: `buildInputsFromState(state)` (Project Summary D/C, optimiser) builds the same
   engine inputs as `gatherInputs()` for every case and unit system, including a state saved in other units.
