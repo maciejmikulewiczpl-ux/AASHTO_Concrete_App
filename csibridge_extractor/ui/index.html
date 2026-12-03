@@ -48,7 +48,7 @@
       <li><b>Connection:</b> pick the model in the list (Refresh if you just opened it) and click Connect.</li>
       <li><b>Targets:</b> pick one or more groups, and/or type frame / joint labels or ranges (e.g. 1201-1210). A group alone is enough: its frames go to Frame forces, its joints to Joint reactions and Joint displacements.</li>
       <li><b>Cases:</b> tick the load cases / combinations. Greyed ones have no results (not analysed).</li>
-      <li><b>Tables:</b> choose Envelope, Correspondence or Both. Joint reactions and joint displacements (U1-U3, R1-R3) are off by default.</li>
+      <li><b>Tables:</b> tick Envelope, Correspondence and/or Multiple values, if possible (step-by-step results of multi-step static cases). Joint reactions and joint displacements (U1-U3, R1-R3) are off by default.</li>
       <li><b>Output:</b> leave the folder empty to save next to the model file. Choose Excel, or CSV for big extractions (much faster; one file per table, ready for Power Query: Data &gt; Get Data &gt; From Folder). Then click <b>Run</b>.</li>
     </ol>
     <ul class="mute">
@@ -115,23 +115,21 @@
 <section id="s-tables">
   <h2>4. Tables</h2>
   <table class="t">
-    <tr><th></th><th>Envelope</th><th>Correspondence</th><th>Both</th></tr>
+    <tr><th></th><th>Envelope</th><th>Correspondence</th><th>Multiple values, if possible</th></tr>
     <tr><td>Frame forces</td>
-      <td><label><input type="radio" name="frame" value="envelope" checked> </label></td>
-      <td><label><input type="radio" name="frame" value="correspondence"> </label></td>
-      <td><label><input type="radio" name="frame" value="both"> </label></td>
-      <td><label><input type="radio" name="frame" value="off"> off</label></td></tr>
+      <td><label><input type="checkbox" name="frame" value="envelope" checked> </label></td>
+      <td><label><input type="checkbox" name="frame" value="correspondence"> </label></td>
+      <td><label><input type="checkbox" name="frame" value="multiple"> </label></td></tr>
     <tr><td>Joint reactions</td>
-      <td><label><input type="radio" name="joint" value="envelope"> </label></td>
-      <td><label><input type="radio" name="joint" value="correspondence"> </label></td>
-      <td><label><input type="radio" name="joint" value="both"> </label></td>
-      <td><label><input type="radio" name="joint" value="off" checked> off</label></td></tr>
+      <td><label><input type="checkbox" name="joint" value="envelope"> </label></td>
+      <td><label><input type="checkbox" name="joint" value="correspondence"> </label></td>
+      <td><label><input type="checkbox" name="joint" value="multiple"> </label></td></tr>
     <tr><td>Joint displacements <span class="mute">(U1-U3, R1-R3)</span></td>
-      <td><label><input type="radio" name="disp" value="envelope"> </label></td>
-      <td><label><input type="radio" name="disp" value="correspondence"> </label></td>
-      <td><label><input type="radio" name="disp" value="both"> </label></td>
-      <td><label><input type="radio" name="disp" value="off" checked> off</label></td></tr>
+      <td><label><input type="checkbox" name="disp" value="envelope"> </label></td>
+      <td><label><input type="checkbox" name="disp" value="correspondence"> </label></td>
+      <td><label><input type="checkbox" name="disp" value="multiple"> </label></td></tr>
   </table>
+  <div class="mute" style="margin-top:4px">Untick all three to skip a table. Multiple values = step-by-step results of multi-step static / nonlinear static cases and of combinations that contain them (adds StepNum and StepLabel columns).</div>
 </section>
 
 <section id="s-output">
@@ -205,17 +203,15 @@
   }
 
   function modes(name) {
-    var v = document.querySelector('input[name="' + name + '"]:checked').value;
-    if (v === "off") return { enabled: false, modes: ["envelope"] };
-    return { enabled: true, modes: v === "both" ? ["envelope", "correspondence"] : [v] };
+    var m = Array.prototype.map.call(
+      document.querySelectorAll('input[name="' + name + '"]:checked'), function (el) { return el.value; });
+    return m.length ? { enabled: true, modes: m } : { enabled: false, modes: ["envelope"] };
   }
   function setModes(name, spec) {
-    var v = "off";
-    if (spec && spec.enabled) {
-      var m = spec.modes || [];
-      v = m.length > 1 ? "both" : (m[0] || "envelope");
-    }
-    document.querySelector('input[name="' + name + '"][value="' + v + '"]').checked = true;
+    var on = spec && spec.enabled ? (spec.modes || []) : [];
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="' + name + '"]'), function (el) {
+      el.checked = on.indexOf(el.value) >= 0;
+    });
   }
   // state.groups / state.ticked are the source of truth (independent of the DOM and of the model).
   function syncGroupsFromDom() {

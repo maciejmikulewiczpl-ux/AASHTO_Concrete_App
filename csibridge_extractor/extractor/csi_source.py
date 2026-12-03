@@ -7,6 +7,8 @@ different joint maxima for joint 5073, so it is not used.
 Table output option "Combo": 1 = envelope (Max/Min), 3 = correspondence (Max P, Min M3, ...). On "Structure A_v2.1"
 joint reactions came back as Max/Min for every Combo value, but other models return joint reaction and displacement
 correspondence (user, 2026-10-27), so it is requested and a note is added when only Max/Min rows come back.
+Mode "multiple": Combo = 2 ("Multiple Values If Possible") plus MultistepStatic = NonlinearStatic = 2 (Step-by-step),
+values per the CSiBridge 27 OAPI help, SetTableOutputOptionsForDisplay. Step rows carry StepNum / StepLabel.
 Speed: ~0.5 s filtered by a group, 8-40+ s unfiltered (whole model), so the smallest existing group that contains
 every requested object is used as the filter. The model is never modified (no temporary groups: editing a locked,
 analysed model would delete its results).
@@ -18,14 +20,16 @@ import subprocess
 from types import SimpleNamespace
 from typing import Iterator
 
-from .source import MODES, TABLE_COLUMNS, CaseInfo, ModelInfo, SourceError
+from .source import MODES, STEP_COLUMNS, TABLE_COLUMNS, CaseInfo, ModelInfo, SourceError, columns
 from .targets import ModelLists
 
 TABLE_KEYS = {"frame": "Element Forces - Frames", "joint": "Joint Reactions", "disp": "Joint Displacements"}
-COMBO_OPTION = {"envelope": 1, "correspondence": 3}
-NUMERIC = {"frame": {"Station", "P", "V2", "V3", "T", "M2", "M3", "ElemStation"},
-           "joint": {"F1", "F2", "F3", "M1", "M2", "M3"},
-           "disp": {"U1", "U2", "U3", "R1", "R2", "R3"}}
+COMBO_OPTION = {"envelope": 1, "correspondence": 3, "multiple": 2}
+# Other table options forced per mode (anything not listed keeps the user's CSiBridge setting).
+MODE_OPTIONS = {"multiple": {"MultistepStatic": 2, "NonlinearStatic": 2}}
+NUMERIC = {"frame": {"Station", "P", "V2", "V3", "T", "M2", "M3", "ElemStation", "StepNum"},
+           "joint": {"F1", "F2", "F3", "M1", "M2", "M3", "StepNum"},
+           "disp": {"U1", "U2", "U3", "R1", "R2", "R3", "StepNum"}}
 CASE_FINISHED = 4  # Analyze.GetCaseStatus value of an analysed case (probe: analysed cases = 4)
 COMBO_TYPES = {0: "Linear Add", 1: "Envelope", 2: "Absolute Add", 3: "SRSS", 4: "Range Add"}
 OBJ_POINT, OBJ_FRAME = 1, 2  # GroupDef.GetAssignments ObjectType (probe: joint 5073 -> 1, frame 5417 -> 2)
@@ -291,24 +295,35 @@ class CsiSource:
         # Whole-model reads go one case at a time so CSiBridge never builds the full table at once.
         chunks = [[c] for c in cases] if whole else [list(cases)]
         env_only = set()
+        no_steps = set()
+        cols = columns(table, mode)
+        case_i = cols.index("OutputCase")
+        step_i = cols.index("StepNum") if mode == "multiple" else None
         for chunk in chunks:
-            for row in self._rows(table, objects, *self._fetch(
+            for row in self._rows(table, mode, objects, *self._fetch(
                     table, mode, [c for c in chunk if kinds.get(c) == "case"],
                     [c for c in chunk if kinds.get(c) == "combo"], group)):
                 if mode == "correspondence" and table != "frame" and row[3] in ("Max", "Min"):
                     env_only.add(row[1])
+                if step_i is not None and row[step_i] in (None, ""):
+                    no_steps.add(row[case_i])
                 yield row
         if env_only:
             what = "joint reactions" if table == "joint" else "joint displacements"
             self._notes.append(f"{what}, Correspondence: CSiBridge returned envelope (Max/Min) rows for "
                                + ", ".join(sorted(env_only)) + "; those rows are envelope values, not "
                                "corresponding sets.")
+        if no_steps:
+            self._notes.append(f"{table}s, Multiple values: CSiBridge returned no step number for "
+                               + ", ".join(sorted(no_steps)) + "; those cases have no step-by-step results "
+                               "and their rows are written as CSiBridge lists them.")
 
-    def _rows(self, table, objects, fields, data):
+    def _rows(self, table, mode, objects, fields, data):
         w = len(fields)
         if not w:
             return
-        idx = [fields.index(c) if c in fields else None for c in TABLE_COLUMNS[table]]
+        cols = columns(table, mode)
+        idx = [fields.index(c) if c in fields else None for c in cols]
         num = NUMERIC[table]
         want = set(objects)
         for i in range(0, len(data) - w + 1, w):
@@ -316,8 +331,10 @@ class CsiSource:
             if idx[0] is None or str(raw[idx[0]]) not in want:
                 continue
             row = []
-            for col, j in zip(TABLE_COLUMNS[table], idx):
-                v = None if j is None else str(raw[j])
+            for col, j in zip(cols, idx):
+                v = None if j is None or raw[j] is None else str(raw[j])
+                if col in STEP_COLUMNS and v is not None and v.strip() in ("", "None"):
+                    v = None  # CSiBridge returns null for rows without steps: empty cell, not text "None"
                 if v is not None and col in num:
                     try:
                         v = float(v)
@@ -338,7 +355,8 @@ class CsiSource:
             names = [k for k, _ in opts]
             if "Combo" not in names:
                 raise SourceError("table output option 'Combo' not found")
-            values = [COMBO_OPTION[mode] if k == "Combo" else v for k, v in opts]
+            forced = dict(MODE_OPTIONS.get(mode, {}), Combo=COMBO_OPTION[mode])
+            values = [forced.get(k, v) for k, v in opts]
             api.set_selection(case_list, combo_list)
             api.set_options(values)
             return api.table(TABLE_KEYS[table], group)

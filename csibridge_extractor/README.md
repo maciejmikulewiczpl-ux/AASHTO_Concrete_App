@@ -1,7 +1,8 @@
 # CSiBridge Results Extractor
 
 Pulls frame forces, joint reactions and joint displacements out of an analysed CSiBridge v27.1 model into an Excel workbook,
-for chosen frames / joints / groups and load cases / combinations, as envelope, correspondence, or both.
+for chosen frames / joints / groups and load cases / combinations, as envelope, correspondence and/or multiple values
+(step-by-step).
 Self-contained: it shares no code with the concrete-section app. Units are whatever the model is in (written to the
 sheet's units row and to Run info).
 
@@ -22,7 +23,7 @@ run.bat --fake tests\fixtures\fake_model.json
 ```
 
 In the window: Connect, enter frames / joints (labels or ranges like `1201-1210`) and/or pick groups, tick cases,
-choose Envelope / Correspondence / Both per table, set the output folder (empty = next to the model file) and the
+tick Envelope / Correspondence / Multiple values, if possible per table (none ticked = table off), set the output folder (empty = next to the model file) and the
 name pattern (`{model}`, `{stamp}`), then Run. Cases without results are greyed out and cannot be ticked.
 Cancel stops the run; the workbook is kept but marked INCOMPLETE.
 
@@ -37,6 +38,20 @@ With CSiBridge:
 - Joint reactions and joint displacements (U1-U3, R1-R3): correspondence is requested from CSiBridge like frame
   forces; if CSiBridge returns only Max/Min rows for a case, the Run info tab says so.
   Joints can come from typed labels or from groups (a group's joints feed both joint tables).
+- Multiple values, if possible (job mode `multiple`): sets the CSiBridge table options Load Combinations = Multiple
+  Values If Possible, Multistep Static = Step-by-step and Nonlinear Static = Step-by-step (all restored after the
+  read). Use it for multi-step static cases and combinations that contain them. The tabs get two extra columns after
+  StepType, `StepNum` and `StepLabel`. Cases without step results come back as CSiBridge lists them, with an empty
+  StepNum, and the Run info tab notes them.
+- What CSiBridge reports for a combination of a moving-load case and a multi-step static case (checked 2026-12-02 on
+  a live model, every row rebuilt from the two cases within the 0.001 table rounding):
+  - Envelope: Max = (max over the steps) + moving-load max, per force component (components not concurrent).
+  - Correspondence (`Max M3`, `Min P`, ...): the step with the extreme of that force, all six forces from that one
+    step, plus the moving-load corresponding set for the same force. The governing step differs per force.
+  - Multiple values: `Max Step n` / `Min Step n` for every step n = step n + moving-load envelope max / min, per
+    component (the moving-load part is an envelope, not a corresponding set).
+  - The moving-load case on its own always comes back as corresponding sets (12 rows per station) whatever the
+    option; the Multistep Static option changes the multi-step case on its own, not the combination.
 
 ## CSV output (big extractions, Power Query)
 
@@ -63,8 +78,9 @@ Exit code 0 = complete, 2 = complete with warnings, 1 = failed or incomplete.
 
 ## Workbook layout
 
-One tab per table and mode: `Frame Forces – Envelope`, `Frame Forces – Corresp.`, `Joint Reactions – Envelope`,
-`Joint Reactions – Corresp.`, `Joint Displacements – Envelope` (long tables continue on numbered tabs), each with a header row and a units row, then
+One tab per table and mode: `Frame Forces – Envelope`, `Frame Forces – Corresp.`, `Frame Forces – Multiple`,
+`Joint Reactions – Envelope`, `Joint Reactions – Corresp.`, `Joint Reactions – Multiple`,
+`Joint Displacements – Envelope`, `Joint Displ. – Corresp.`, `Joint Displ. – Multiple` (long tables continue on numbered tabs), each with a header row and a units row, then
 data rows. The last tab, `Run info`, records status (COMPLETE / INCOMPLETE), model file and version, units, the job,
 resolved counts, cases extracted, rows per tab, timing, every warning and note. Check Run info before using the data.
 The frame tab can be copy-pasted into the concrete app's Column on Shaft paste box.

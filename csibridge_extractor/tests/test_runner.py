@@ -401,3 +401,25 @@ def test_joint_displacements_csv(tmp_path):
     assert names == ["Joint Displacements - Envelope.csv", "Run info.csv"]
     head = (Path(res.path) / "Joint Displacements - Envelope.csv").read_text(encoding="utf-8-sig").splitlines()[0]
     assert head == "Joint,OutputCase,CaseType,StepType,U1 [ft],U2 [ft],U3 [ft],R1 [Radians],R2 [Radians],R3 [Radians]"
+
+
+def test_multiple_values_tab_with_step_columns(tmp_path):
+    from csibridge_extractor.extractor.jobs import load_job
+    d = json.loads(FIX.read_text(encoding="utf-8"))
+    d["tables"]["frame"]["multiple"] = [
+        ["1227", 0.0, "Str-I1", "Combination", "Max", 1.0, "Step 1", -1.0, 2.0, 3.0, 4.0, 5.0, 6.0, "1227-1", 0.0],
+        ["1227", 0.0, "Str-I1", "Combination", "Max", 2.0, "Step 2", -2.0, 2.0, 3.0, 4.0, 5.0, 6.0, "1227-1", 0.0],
+    ]
+    fix = tmp_path / "fix.json"
+    fix.write_text(json.dumps(d), encoding="utf-8")
+    save_job(_job(tables={"frame": {"enabled": True, "modes": ["envelope", "multiple"]},
+                          "joint": {"enabled": False, "modes": ["envelope"]}}), tmp_path / "j.json")
+    job = load_job(tmp_path / "j.json")
+    assert job.tables["frame"]["modes"] == ["envelope", "multiple"]
+    res = run_job(job, FakeSource(fix), str(tmp_path / "o.xlsx"))
+    tab = f"Frame Forces {EN} Multiple"
+    assert res.complete and res.rows[tab] == 2 and not res.warnings
+    rows = list(openpyxl.load_workbook(res.path)[tab].iter_rows(values_only=True))
+    assert list(rows[0][:8]) == ["Frame", "Station", "OutputCase", "CaseType", "StepType", "StepNum", "StepLabel", "P"]
+    assert list(rows[1][:8]) == ["Text", "ft", "Text", "Text", "Text", "", "", "Kip"]
+    assert rows[3][5:7] == (2, "Step 2")

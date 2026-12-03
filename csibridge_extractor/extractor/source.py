@@ -16,7 +16,27 @@ TABLE_COLUMNS = {
 }
 # index of the OutputCase column per table
 _CASE_COL = {"frame": 2, "joint": 1, "disp": 1}
-MODES = ("envelope", "correspondence")
+# "multiple" = CSiBridge "Multiple Values If Possible" (step-by-step results of multi-step cases / combos)
+MODES = ("envelope", "correspondence", "multiple")
+# Extra columns of the "multiple" mode, inserted after StepType (unitless in CSiBridge).
+STEP_COLUMNS = ["StepNum", "StepLabel"]
+
+
+def columns(table: str, mode: str) -> list[str]:
+    cols = list(TABLE_COLUMNS[table])
+    if mode == "multiple":
+        i = cols.index("StepType") + 1
+        cols[i:i] = STEP_COLUMNS
+    return cols
+
+
+def mode_units(table: str, mode: str, units: list[str]) -> list[str]:
+    """Expand a units row of TABLE_COLUMNS[table] to columns(table, mode)."""
+    units = list(units)
+    if mode == "multiple" and len(units) == len(TABLE_COLUMNS[table]):
+        i = TABLE_COLUMNS[table].index("StepType") + 1
+        units[i:i] = [""] * len(STEP_COLUMNS)
+    return units
 
 
 class SourceError(Exception):
@@ -47,6 +67,7 @@ class ResultSource(Protocol):
     def list_cases(self) -> list[CaseInfo]: ...
     def model_lists(self) -> ModelLists: ...
     def units_row(self, table: str) -> list[str]: ...
+    # rows follow columns(table, mode)
     def iter_rows(self, table: str, mode: str, cases: list[str], objects: list[str]) -> Iterator[tuple]: ...
     def notes(self) -> list[str]: ...
     def close(self) -> None: ...
@@ -84,7 +105,7 @@ class FakeSource:
             raise SourceError(f"unknown mode {mode!r}")
         case_set, obj_set = set(cases), set(objects)
         ci = _CASE_COL[table]
-        for row in self._d["tables"][table][mode]:
+        for row in self._d["tables"][table].get(mode, []):
             if row[ci] in case_set and row[0] in obj_set:
                 yield tuple(row)
 

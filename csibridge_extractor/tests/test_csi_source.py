@@ -221,3 +221,36 @@ def test_joint_displacements_table_and_correspondence():
     src2 = CsiSource(api=DispApi(joint_cor=False))
     assert list(src2.iter_rows("disp", "correspondence", ["X Str-I1"], ["5073"]))[0][3] == "Max"
     assert any(n.startswith("joint displacements") and "Max/Min" in n for n in src2.notes())
+
+
+def test_multiple_values_sets_step_options_maps_steps_and_restores():
+    step_fields = FRAME_FIELDS[:5] + ["StepNum", "StepLabel"] + FRAME_FIELDS[5:]
+    opts = [("Combo", 1), ("NonlinearStatic", 1), ("MultistepStatic", 3), ("BridgeDesign", 1)]
+    step_rows = [
+        ["5417", "0", "MS1", "LinMultiStepStatic", "", "1", "Stage 1", "-10", "1", "2", "3", "4", "5", "5417-1", "0"],
+        ["5417", "0", "MS1", "LinMultiStepStatic", "", "2", "Stage 2", "-20", "1", "2", "3", "4", "6", "5417-1", "0"],
+        ["5417", "0", "X Str-I1", "Combination", "Max", None, None, "-531.497", "1", "2", "3", "4", "5", "5417-1", "0"],
+    ]
+
+    class StepApi(FakeApi):
+        def case_names(self): return ["DC", "LL", "WIND", "MS1"]
+        def case_status(self): return {"DC": 4, "LL": 4, "WIND": 1, "MS1": 4}
+
+        def table(self, key, group):
+            o = dict(self.opts)
+            self.calls.append(("table", key, group, o, self.sel))
+            return step_fields, [x for r in step_rows for x in r]
+
+    api = StepApi()
+    api.opts = list(opts)
+    src = CsiSource(api=api)
+    rows = list(src.iter_rows("frame", "multiple", ["MS1", "X Str-I1"], ["5417"]))
+    seen = [c for c in api.calls if c[0] == "table"][0][3]
+    assert seen == {"Combo": 2, "NonlinearStatic": 2, "MultistepStatic": 2, "BridgeDesign": 1}
+    assert api.opts == opts  # restored
+    assert rows[1][:7] == ("5417", 0.0, "MS1", "LinMultiStepStatic", "", 2.0, "Stage 2") and rows[1][7] == -20.0
+    assert rows[2][5] is None and rows[2][6] is None and len(rows[2]) == len(TABLE_COLUMNS["frame"]) + 2
+    assert any("Multiple values" in n and "X Str-I1" in n and "MS1" not in n for n in src.notes())
+    # envelope mode leaves the user's multistep setting alone
+    list(src.iter_rows("frame", "envelope", ["MS1"], ["5417"]))
+    assert [c for c in api.calls if c[0] == "table"][-1][3]["MultistepStatic"] == 3

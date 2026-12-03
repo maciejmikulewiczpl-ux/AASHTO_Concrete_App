@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 from .jobs import Job, TABLE_KEYS, validate
-from .source import MODES, TABLE_COLUMNS, ResultSource, SourceError
+from .source import MODES, ResultSource, SourceError, columns, mode_units
 from .targets import resolve
 from .writer import CsvWriter, WorkbookWriter
 
@@ -19,10 +19,13 @@ PROGRESS_EVERY = 1000
 TAB_BASE = {
     ("frame", "envelope"): "Frame Forces – Envelope",
     ("frame", "correspondence"): "Frame Forces – Corresp.",
+    ("frame", "multiple"): "Frame Forces – Multiple",
     ("joint", "envelope"): "Joint Reactions – Envelope",
     ("joint", "correspondence"): "Joint Reactions – Corresp.",
+    ("joint", "multiple"): "Joint Reactions – Multiple",
     ("disp", "envelope"): "Joint Displacements – Envelope",
     ("disp", "correspondence"): "Joint Displ. – Corresp.",
+    ("disp", "multiple"): "Joint Displ. – Multiple",
 }
 
 
@@ -149,12 +152,13 @@ def _run(job, source, writer, progress, cancel, t0, started, pre) -> RunResult:
                 break
             objects = res.frames if table == "frame" else res.joints
             base = TAB_BASE[(table, mode)]
-            ncols = len(TABLE_COLUMNS[table])
+            cols = columns(table, mode)
+            ncols = len(cols)
             t_tab = time.monotonic()
-            units = source.units_row(table)
+            units = mode_units(table, mode, source.units_row(table))
             if len(units) != ncols:
                 warnings.append(f"{base}: units row has {len(units)} cells, expected {ncols}")
-            handle = writer.open_table(base, TABLE_COLUMNS[table], units)
+            handle = writer.open_table(base, cols, units)
             if not objects:
                 warnings.append(f"{base}: no {table}s resolved, tab is empty")
             size = bsize if bsize and bsize > 0 else max(len(objects), 1)
