@@ -164,17 +164,20 @@ def test_results_in_original_row_order_with_blank_rows(tmp_path):
     assert [out[i][col("calc.section_id")] for i in (0, 2, 3)] == ["B1", "C1", "B1"]
 
 
-def test_units_ft_results_converted(tmp_path):
-    inp, st, res = write_job(tmp_path, [row(**dict(RECT, b_flange=16 / 12, h_total=2.5, cover=2 / 12,
-                                                    shear_s=0.5, Mu=250, fc=720))],
-                             {"unit_length": "ft"})
+def test_results_units_do_not_change_inputs(tmp_path):
+    """Settings length = ft changes only the Results display: the same inputs (inches) give the same
+    section (D/C identical), with moments shown in kip-ft and forces unchanged."""
+    inp, st, res = write_job(tmp_path, [row(**dict(RECT, Mu=3000))], {"unit_length": "ft"})
     run_batch(inp, st, res)
     r_ft = results(res)[0]
-    inp2, st2, res2 = write_job(tmp_path, [row(**dict(RECT, h_total=30, Mu=3000))])
+    inp2, st2, res2 = write_job(tmp_path, [row(**dict(RECT, Mu=3000))])
     run_batch(inp2, st2, res2)
     r_in = results(res2)[0]
     assert num(r_ft[col("row.Mr")]) == pytest.approx(num(r_in[col("row.Mr")]) / 12, rel=1e-6)
+    assert num(r_ft[col("calc.Mu")]) == pytest.approx(3000 / 12, rel=1e-9)
     assert num(r_ft[col("res.shear.dv")]) == pytest.approx(num(r_in[col("res.shear.dv")]) / 12, rel=1e-6)
+    assert num(r_ft[col("calc.Vr")]) == pytest.approx(num(r_in[col("calc.Vr")]), rel=1e-9)
+    assert num(r_ft[col("calc.dc_M")]) == pytest.approx(num(r_in[col("calc.dc_M")]), rel=1e-9)
 
 
 def test_no_al_tors_columns():

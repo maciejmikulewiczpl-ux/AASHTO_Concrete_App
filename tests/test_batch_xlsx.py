@@ -120,7 +120,49 @@ def test_template_sheets_and_headers(tmp_path):
     type_dv = [dv for dv in wb[xlsx_io.SHEET_RI].data_validations.dataValidation if "B4" in str(dv.sqref)]
     assert type_dv, "section-type dropdown missing"
     labels = [wb["Settings"].cell(r, 1).value for r in range(C.SETTINGS_FIRST_ROW, wb["Settings"].max_row + 1)]
-    assert "Engine exe" not in labels and "Force unit" in labels and "Shear capacity for D/C" in labels
+    assert "Engine exe" not in labels and "Results force unit" in labels and "Shear capacity for D/C" in labels
+    hr = C.INPUT_HEADER_ROW
+    ri = wb[xlsx_io.SHEET_RI]
+    units_row = {ri.cell(hr, c).value: ri.cell(hr + 1, c).value for c in range(1, ri.max_column + 1)}
+    assert units_row["Cover"] == "in" and units_row["Mu"] == "kip-in" and units_row["f'c"] == "ksi"
+
+
+def _settings_dropdowns(wb):
+    """{setting label: allowed values} from the Settings sheet's list validations (named lists resolved)."""
+    ws = wb["Settings"]
+    out = {}
+    for dv in ws.data_validations.dataValidation:
+        f = dv.formula1
+        if f.startswith('"'):
+            vals = f.strip('"').split(",")
+        else:
+            assert f in wb.defined_names, f"dropdown {f} must be a defined name (survives the run's re-save)"
+            sheet, rng = next(wb.defined_names[f].destinations)
+            vals = [c[0].value for c in wb[sheet][rng.replace("$", "")]]
+        for cell_rng in str(dv.sqref).split():
+            out[ws[cell_rng].offset(0, -1).value] = vals
+    return out
+
+
+def test_settings_dropdowns_on_every_choice_and_restored_by_run(tmp_path):
+    p = str(tmp_path / "t.xlsx")
+    xlsx_io.build_template(p)
+    want = {s.header: [str(c) for c in s.choices] if s.choices else ["TRUE", "FALSE"]
+            for s in C.SETTINGS_ROWS if s.choices or s.kind == "bool"}
+    got = _settings_dropdowns(load_workbook(p))
+    assert got == want
+    assert got["Code edition"] == ["CA", "FED"] and got["Shear capacity for D/C"] == ["gp", "simp", "b5"]
+    # A workbook whose list dropdowns were lost (Excel x14 extension dropped on re-save) gets them back on a run
+    wb = load_workbook(p)
+    for s in xlsx_io.DROPDOWN_SHEETS:
+        wb[s].data_validations.dataValidation = []
+    wb.save(p)
+    _fill(p, ROWS[:1])
+    xlsx_io.run_workbook(p)
+    wb = load_workbook(p)
+    assert _settings_dropdowns(wb) == want
+    ri = wb[xlsx_io.SHEET_RI].data_validations.dataValidation
+    assert any("B4" in str(dv.sqref) for dv in ri), "section-type dropdown not restored"
 
 
 def test_blank_template_reads_as_no_rows(tmp_path):
@@ -170,9 +212,9 @@ def test_rerun_replaces_results(ran):
 def test_results_sheet_has_reduced_columns(ran):
     _, wb, _ = ran
     assert RH == ["Section ID", "Bent", "Frame", "Location", "Load case", "Input row", "Status", "Message",
-                  "Mr", "Mn", "φf", "D/C flexure",
-                  "Vc", "Vs", "Vr (selected)", "D/C shear",
-                  "D/C torsion", "Ieff (M-φ, at Ms)", "Ieff/Ig (M-φ, at Ms)",
+                  "Pu", "Mu", "φ at Pu", "Mn at Pu", "Mr", "D/C flexure",
+                  "Vu", "Vc", "Vs", "Vr (selected)", "D/C shear",
+                  "Tu", "Tr", "D/C torsion", "Ieff (M-φ, at Ms)", "Ieff/Ig (M-φ, at Ms)",
                   "Ieff (M-φ, at Mu)", "Ieff/Ig (M-φ, at Mu)"]
     ws = load_workbook(wb)["Results"]
     assert ws.cell(C.RESULTS_HEADER_ROW, len(RH) + 1).value is None
@@ -180,6 +222,29 @@ def test_results_sheet_has_reduced_columns(ran):
     vals = [r["Ieff (M-φ, at Ms)"] for r in _results(wb).values()]
     # RUN_ORDER row 2 carries a service moment Ms; the secant Ieff is taken at Ms
     assert isinstance(vals[1], float) and vals[1] > 0
+
+
+def test_results_rows_are_hand_checkable(ran):
+    """Each Results row shows what its D/C is made of: Mr = φ·Mn at Pu, D/C = |Mu|/Mr, |Vu|/Vr, |Tu|/Tr."""
+    _, wb, _ = ran
+    res = list(_results(wb).values())
+    for r, want in zip(res, RUN_ORDER):
+        assert r["Pu"] == pytest.approx(want.get("Pu", 0)) and r["Mu"] == pytest.approx(want["Mu"])
+        assert r["Vu"] == pytest.approx(want.get("Vu", 0)) and r["Tu"] == pytest.approx(want.get("Tu", 0))
+        assert 0.65 <= r["φ at Pu"] <= 0.9
+        assert r["φ at Pu"] * r["Mn at Pu"] == pytest.approx(r["Mr"], rel=1e-9)
+        if r["Mr"]:
+            assert r["D/C flexure"] == pytest.approx(abs(r["Mu"]) / r["Mr"], rel=1e-9)
+        assert r["D/C shear"] == pytest.approx(abs(r["Vu"]) / r["Vr (selected)"], rel=1e-9)
+        if r["Tu"]:
+            assert r["D/C torsion"] == pytest.approx(abs(r["Tu"]) / r["Tr"], rel=1e-9)
+    # Circular row under compression (Pu = -900): Mr is taken at Pu, not the pure-bending φ·Mn
+    c1 = res[3]
+    pure = inputs_from_form(sheet_io_section("C1").form, KIP_IN)
+    import calc_engine
+    fl0 = calc_engine.calculate_all(pure, [dict(Pu=0, Mu=5000, Vu=30, Tu=0, Ps=0, Ms=0, Vp=0, x=None, dp=None,
+                                                fpe=None, load_case="service_I_full")], 0)["flexure"]
+    assert c1["Mr"] != pytest.approx(fl0["phi_f"] * fl0["Mn"], rel=1e-3)
 
 
 def test_ieff_at_mu_matches_direct_mphi_call(ran):
@@ -228,6 +293,39 @@ def test_blank_row_skipped_and_settings_units(tmp_path):
     ws = load_workbook(p)["Results"]
     mr = RH.index("Mr") + 1
     assert ws.cell(C.RESULTS_HEADER_ROW + 1, mr).value == "kip-ft"
+
+
+def test_older_workbook_upgraded_and_ft_does_not_scale_inputs(tmp_path, ran):
+    """Older layout: 'Length unit' label, units rows as formulas. Setting ft must not turn a 2 in cover into
+    2 ft: same Mr as the kip / in run (shown in kip-ft), labels and units rows upgraded, note written."""
+    p = str(tmp_path / "old.xlsx")
+    xlsx_io.build_template(p)
+    _fill(p, ROWS, {"unit_length": "ft"})
+    wb = load_workbook(p)
+    ws = wb["Settings"]
+    for r in range(1, ws.max_row + 1):
+        if ws.cell(r, 1).value == "Results length unit":
+            ws.cell(r, 1).value = "Length unit"
+        if ws.cell(r, 1).value == "Results force unit":
+            ws.cell(r, 1).value = "Force unit"
+    ri = wb[xlsx_io.SHEET_RI]
+    for c in range(1, ri.max_column + 1):
+        if ri.cell(C.INPUT_HEADER_ROW + 1, c).value:
+            ri.cell(C.INPUT_HEADER_ROW + 1, c).value = "=UnitLength"
+    wb.save(p)
+    xlsx_io.run_workbook(p)
+    got, base = _results(p), _results(ran[1])
+    for (_, g), (_, b) in zip(sorted(got.items()), sorted(base.items())):
+        assert g["Mr"] == pytest.approx(b["Mr"] / 12, rel=1e-9) and g["D/C flexure"] == pytest.approx(b["D/C flexure"])
+    wb = load_workbook(p)
+    labels = [wb["Settings"].cell(r, 1).value for r in range(1, wb["Settings"].max_row + 1)]
+    assert "Results length unit" in labels and "Length unit" not in labels
+    ri = wb[xlsx_io.SHEET_RI]
+    units_row = {ri.cell(C.INPUT_HEADER_ROW, c).value: ri.cell(C.INPUT_HEADER_ROW + 1, c).value
+                 for c in range(1, ri.max_column + 1)}
+    assert units_row["Cover"] == "in" and units_row["Mu"] == "kip-in"
+    notes = [r[0].value for r in wb["Results"].iter_rows(min_col=1, max_col=1)]
+    assert any(isinstance(n, str) and "Length unit = ft" in n for n in notes)
 
 
 def test_validation_error_row(tmp_path):

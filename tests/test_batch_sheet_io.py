@@ -170,10 +170,16 @@ def test_sections_are_non_prestressed():
     assert all(s.form["n_strands"] == "0" and s.form["strand_area"] == "0" for s in secs)
 
 
-def test_settings_unit_defaults_follow_units():
+def test_settings_unit_defaults_stay_in_input_units():
     lab = {c.key: c.header for c in C.SETTINGS_ROWS}
     form, units, _ = parse_settings([["Setting", "Value"], [lab["unit_force"], "lbf"]])
-    assert float(form["Es"]) == pytest.approx(29000 * 1000) and float(form["ag"]) == pytest.approx(0.75)
+    assert units["force"] == "lbf"  # Results only
+    assert float(form["Es"]) == pytest.approx(29000) and float(form["ag"]) == pytest.approx(0.75)
+
+
+def test_legacy_unit_labels_still_read():
+    form, units, _ = parse_settings([["Setting", "Value"], ["Length unit", "ft"], ["Force unit", "lbf"]])
+    assert units == {"force": "lbf", "length": "ft"}
 
 
 def test_blank_unit_cells_use_converted_base_form():

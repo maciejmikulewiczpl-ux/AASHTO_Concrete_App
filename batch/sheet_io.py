@@ -8,10 +8,14 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from batch.columns import (ASTM_FY, DEMAND_KEYS, INPUT_COLUMNS, INPUT_FIRST_DATA_ROW, RUN_KEYS,
-                           SETTINGS_ROWS, Col)
+from batch.columns import (ASTM_FY, DEMAND_KEYS, INPUT_COLUMNS, INPUT_FIRST_DATA_ROW, LEGACY_SETTING_LABELS,
+                           RUN_KEYS, SETTINGS_ROWS, Col)
 from batch.form import (DEFAULT_UNITS, apply_section_class, form_defaults_for, from_engine, js_num_str,
                         to_engine)
+
+# Every input (section sheets, Settings values, hand-typed demands) is in these units; the Settings
+# unit choices only change how the Results are shown (user decision 2026-12-03).
+INPUT_UNITS = dict(DEFAULT_UNITS)
 
 NUMERIC_KINDS = {"length", "stress", "force", "moment", "dimensionless", "unit_weight"}
 UNIT_KINDS = NUMERIC_KINDS - {"dimensionless"}
@@ -105,23 +109,22 @@ def _same(a, b) -> bool:
 
 
 def parse_settings(rows: list[list[str]]) -> tuple[dict, dict, dict]:
-    """(form overrides, units, run options) from the Settings TSV (Setting | Value ...).
-    Blank values take the column default. Raises ValueError naming the setting on a bad value."""
+    """(form overrides, results units, run options) from the Settings TSV (Setting | Value ...).
+    Blank values take the column default (unit-bearing ones in INPUT_UNITS). Raises ValueError naming the
+    setting on a bad value."""
     by_label = {}
+    legacy = {k.lower(): v for k, v in LEGACY_SETTING_LABELS.items()}
+    headers = {c.key: c.header.lower() for c in SETTINGS_ROWS}
     for r in rows[1:]:
         if r and r[0].strip():
-            by_label[r[0].strip().lower()] = r[1] if len(r) > 1 else ""
+            label = r[0].strip().lower()
+            label = headers.get(legacy.get(label), label)
+            by_label[label] = r[1] if len(r) > 1 else ""
     vals = {}
-    unit_cols = [c for c in SETTINGS_ROWS if c.key in ("unit_force", "unit_length")]
-    rest = [c for c in SETTINGS_ROWS if c not in unit_cols]
-    for col in unit_cols + rest:  # units first: blank unit-bearing defaults are converted to them
+    for col in SETTINGS_ROWS:
         raw = by_label.get(col.header.lower(), "")
         if str(raw).strip() == "":
-            if col.kind in UNIT_KINDS and col.default not in ("", None):
-                u = {"force": vals["unit_force"], "length": vals["unit_length"]}
-                vals[col.key] = js_num_str(from_engine(float(col.default), col.kind, u))
-            else:
-                vals[col.key] = col.default
+            vals[col.key] = col.default
             continue
         try:
             vals[col.key] = parse_cell(col, raw)

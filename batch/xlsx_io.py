@@ -23,7 +23,7 @@ import csi_import
 from batch import columns as C
 from batch.form import from_engine
 from batch.runner import run_rows
-from batch.sheet_io import parse_settings
+from batch.sheet_io import INPUT_UNITS, parse_settings
 
 COMBOS = ("kip|in", "kip|ft", "lbf|in", "lbf|ft")
 SHEET_RI, SHEET_CIRC = "Rect & I", "Circular"
@@ -37,19 +37,20 @@ MAP_COLUMNS = (("Frame", "CSI frame label", 14), ("Section ID", "from 'Circular'
 XLSX_RESULT_SOURCES = (
     "calc.section_id", "meta.bent", "meta.frame", "meta.location", "meta.case",
     "calc.input_row", "calc.status", "calc.message",
-    "row.Mr", "res.flexure.Mn", "res.flexure.phi_f", "calc.dc_M",
-    "calc.Vc", "calc.Vs", "calc.Vr", "calc.dc_V",
-    "calc.dc_T",
+    "calc.Pu", "calc.Mu", "calc.phi_Pu", "calc.Mn_Pu", "row.Mr", "calc.dc_M",
+    "calc.Vu", "calc.Vc", "calc.Vs", "calc.Vr", "calc.dc_V",
+    "calc.Tu", "calc.Tr", "calc.dc_T",
     "mphi.service.Ieff", "calc.mphi_Ieff_Ig_service", "mphi_u.service.Ieff", "calc.mphi_Ieff_Ig_Mu",
 )
 _META_HEADERS = {"meta.bent": "Bent", "meta.frame": "Frame", "meta.location": "Location",
                  "meta.case": "Load case"}
+_XLSX_HEADERS = {"calc.Tr": "Tr"}  # the TSV route keeps the full header
 _RC_INDEX = {c.source: i for i, c in enumerate(C.RESULT_COLUMNS)}
 XLSX_RESULT_IDX = [_RC_INDEX.get(s) for s in XLSX_RESULT_SOURCES]
 XLSX_RESULT_COLUMNS = [
     C.RCol(_META_HEADERS[s], s, "text", "Row") if i is None
     else C.RESULT_COLUMNS[i]._replace(group="Effective stiffness") if "mphi" in s
-    else C.RESULT_COLUMNS[i]
+    else C.RESULT_COLUMNS[i]._replace(header=_XLSX_HEADERS.get(s, C.RESULT_COLUMNS[i].header))
     for s, i in zip(XLSX_RESULT_SOURCES, XLSX_RESULT_IDX)]
 N_DATA_ROWS = 1000
 UNIT_KINDS = tuple(C.UNIT_LABELS)
@@ -68,7 +69,8 @@ MPHI_NOTE = ("Moment-curvature values (SGS preset, AdSec-style secant EI) are pe
 INSTRUCTIONS = [
     "AASHTO concrete section batch",
     "",
-    "1. Settings sheet: pick the force and length units first - every input and result uses them.",
+    "1. Settings sheet: every input is in kip, in, ksi (CSI Forces: the paste's own units row). The Results",
+    "   force / length units there change only how the Results are shown (e.g. ft for moments in kip-ft).",
     "   Other AASHTO factors keep the app defaults unless you change them there.",
     "2. 'Rect & I' sheet: rectangular / I sections (pick the type in the Section type dropdown; greyed cells do",
     "   not apply to that type). One row per load case. Rows with the same Section ID are load cases of one",
@@ -90,7 +92,9 @@ INSTRUCTIONS = [
     "   next to it and opens those sections in the app.",
     "",
     "Notes",
-    "- Flexure Mr and its D/C are the app's demand-table (row) values, as shown in the app.",
+    "- Flexure: Mr = φ·Mn at the row's axial load Pu (from the P-M interaction curve, as the app's demand",
+    "  table shows); D/C flexure = |Mu| / Mr. Mn at Pu = Mr / φ. Pu: compression negative. D/C shear = |Vu| / Vr,",
+    "  D/C torsion = |Tu| / Tr.",
     "- " + MPHI_NOTE,
 ]
 
@@ -110,12 +114,12 @@ def sheet_columns(sheet: str) -> list:
 
 
 def _unit_formula(kind: str) -> str:
+    """Units-row text of an INPUT cell: fixed kip / in / ksi (the Settings units apply to Results only)."""
     if kind.startswith("fixed:"):
         return kind[6:]
     if kind not in UNIT_KINDS:
         return ""
-    combo = 'IF(UnitForce="","kip",UnitForce)&"|"&IF(UnitLength="","in",UnitLength)'
-    return f'=IFERROR(INDEX(UnitTable,MATCH("{kind}",UnitKinds,0),MATCH({combo},UnitCombos,0)),"")'
+    return C.unit_label(kind, INPUT_UNITS)
 
 
 def _default_text(col) -> str:
@@ -127,6 +131,103 @@ def _default_text(col) -> str:
 
 def _name(wb, name: str, ref: str) -> None:
     wb.defined_names[name] = DefinedName(name, attr_text=ref)
+
+
+LISTS_FIRST_COL = 7  # '_Lists' columns A-E hold the unit table; dropdown lists start at G
+DROPDOWN_SHEETS = ("Settings", SHEET_RI, SHEET_CIRC)
+
+
+def _upgrade_layout(wb) -> None:
+    """Older workbooks: the Settings units used to apply to the inputs too, and the units rows were
+    formulas following them. Rename the unit settings and write the fixed input units."""
+    if "Settings" in wb.sheetnames:
+        ws = wb["Settings"]
+        by_key = {s.key: s for s in C.SETTINGS_ROWS}
+        by_label = {s.header: s for s in C.SETTINGS_ROWS}
+        for r in range(C.SETTINGS_FIRST_ROW, ws.max_row + 1):
+            label = ws.cell(r, 1).value
+            if label in C.LEGACY_SETTING_LABELS:
+                s = by_key[C.LEGACY_SETTING_LABELS[label]]
+                ws.cell(r, 1).value = s.header
+                ws.cell(r, 4).value = s.note
+            elif label in by_label and by_label[label].kind in UNIT_KINDS:
+                ws.cell(r, 3).value = _unit_formula(by_label[label].kind)
+    for sheet in (SHEET_RI, SHEET_CIRC):
+        if sheet not in wb.sheetnames:
+            continue
+        ws = wb[sheet]
+        by_header = {c.header: c for c in sheet_columns(sheet)}
+        for n in range(1, ws.max_column + 1):
+            col = by_header.get(ws.cell(C.INPUT_HEADER_ROW, n).value)
+            if col is not None and (col.kind in UNIT_KINDS or col.kind.startswith("fixed:")):
+                ws.cell(C.INPUT_HEADER_ROW + 1, n).value = _unit_formula(col.kind) or None
+
+
+def _apply_dropdowns(wb) -> None:
+    """(Re)create every choice / TRUE-FALSE dropdown on Settings, 'Rect & I' and 'Circular'.
+
+    Lists point at defined names (ChoiceList1, ...), not at '_Lists'!$G$1:... directly: Excel saves a
+    direct cross-sheet list reference in an x14 extension that openpyxl drops when the run rewrites the
+    workbook (the dropdowns vanished after the first run). Named lists stay in the standard block, like
+    CircSectionIDs. Called by the template and by every run, so older workbooks get their dropdowns back."""
+    if "_Lists" in wb.sheetnames:
+        lists = wb["_Lists"]
+    else:
+        lists = wb.create_sheet("_Lists")
+        lists.sheet_state = "hidden"
+    for row in lists.iter_rows(min_col=LISTS_FIRST_COL):
+        for cell in row:
+            cell.value = None
+    for name in [n for n in wb.defined_names if n.startswith("ChoiceList")]:
+        del wb.defined_names[name]
+    refs: dict[tuple, str] = {}
+
+    def formula(col) -> str | None:
+        if col.choices:
+            key = tuple(str(c) for c in col.choices)
+            if key not in refs:
+                n = len(refs)
+                L = get_column_letter(LISTS_FIRST_COL + n)
+                for i, v in enumerate(key, 1):
+                    lists.cell(i, LISTS_FIRST_COL + n, v).number_format = "@"
+                refs[key] = f"ChoiceList{n + 1}"
+                _name(wb, refs[key], f"'_Lists'!${L}$1:${L}${len(key)}")
+            return refs[key]
+        if col.kind == "bool":
+            return '"TRUE,FALSE"'
+        return None
+
+    targets: dict[str, list] = {s: [] for s in DROPDOWN_SHEETS if s in wb.sheetnames}
+    if "Settings" in targets:
+        ws = wb["Settings"]
+        by_label = {s.header: s for s in C.SETTINGS_ROWS}
+        for r in range(C.SETTINGS_FIRST_ROW, ws.max_row + 1):
+            s = by_label.get(ws.cell(r, 1).value)
+            if s is not None:
+                targets["Settings"].append((f"B{r}", s))
+                if s.note and s.kind == "choice" and not ws.cell(r, 4).value:
+                    ws.cell(r, 4, s.note)  # older workbooks: explain the choices
+    lr = C.INPUT_FIRST_DATA_ROW + N_DATA_ROWS - 1
+    for sheet in (SHEET_RI, SHEET_CIRC):
+        if sheet not in targets:
+            continue
+        ws = wb[sheet]
+        by_header = {c.header: c for c in sheet_columns(sheet)}
+        for n in range(1, ws.max_column + 1):
+            col = by_header.get(ws.cell(C.INPUT_HEADER_ROW, n).value)
+            if col is not None:
+                L = get_column_letter(n)
+                targets[sheet].append((f"{L}{C.INPUT_FIRST_DATA_ROW}:{L}{lr}", col))
+    for sheet, items in targets.items():
+        ws = wb[sheet]
+        ws.data_validations.dataValidation = [
+            dv for dv in ws.data_validations.dataValidation if dv.type != "list"]
+        for rng, col in items:
+            f = formula(col)
+            if f:
+                dv = DataValidation(type="list", formula1=f, allow_blank=True)
+                ws.add_data_validation(dv)
+                dv.add(rng)
 
 
 def _fill(color: str) -> PatternFill:
@@ -206,27 +307,6 @@ def build_template(path: str) -> str:
     _name(wb, "UnitKinds", f"'_Lists'!$A$2:$A${last}")
     _name(wb, "UnitCombos", "'_Lists'!$B$1:$E$1")
     _name(wb, "UnitTable", f"'_Lists'!$B$2:$E${last}")
-    list_refs: dict[tuple, str] = {}
-
-    def list_ref(choices) -> str:
-        key = tuple(str(c) for c in choices)
-        if key not in list_refs:
-            col = 7 + len(list_refs)
-            for i, v in enumerate(key, 1):
-                lists.cell(i, col, v).number_format = "@"
-            L = get_column_letter(col)
-            list_refs[key] = f"'_Lists'!${L}$1:${L}${len(key)}"
-        return list_refs[key]
-
-    def validate(ws, rng: str, col) -> None:
-        if col.choices:
-            dv = DataValidation(type="list", formula1=list_ref(col.choices), allow_blank=True)
-        elif col.kind == "bool":
-            dv = DataValidation(type="list", formula1='"TRUE,FALSE"', allow_blank=True)
-        else:
-            return
-        ws.add_data_validation(dv)
-        dv.add(rng)
 
     # Settings: read back by label (column A -> value in column B), so the group heading rows
     # (label only, no value) are ignored by parse_settings.
@@ -251,13 +331,12 @@ def build_template(path: str) -> str:
         if s.kind == "bool":
             cell.value = bool(s.default)
         elif s.kind in UNIT_KINDS:
-            # Left blank on purpose: a pre-filled number would change meaning when the units change.
+            # Left blank on purpose: the default shows in the note and is used when the cell is blank.
             if _default_text(s):
-                note = f"Blank = {s.default} in kip / in units (converted to the chosen units). {note}".strip()
+                note = f"Blank = {s.default}. {note}".strip()
         elif _default_text(s):
             cell.number_format = "@"
             cell.value = _default_text(s)
-        validate(settings, cell.coordinate, s)
         if s.key == "unit_force":
             _name(wb, "UnitForce", f"Settings!$B${r}")
         if s.key == "unit_length":
@@ -307,7 +386,6 @@ def build_template(path: str) -> str:
             if tip:
                 h.comment = Comment("\n".join(tip), "AASHTO app")
             rng = f"{L}{fr}:{L}{lr}"
-            validate(inputs, rng, col)
             if col.kind == "text":
                 for row in range(fr, lr + 1):
                     inputs.cell(row, n).number_format = "@"
@@ -350,6 +428,7 @@ def build_template(path: str) -> str:
 
     _results_header(results, None)
     lists.sheet_state = "hidden"
+    _apply_dropdowns(wb)
     for name, color in TAB_COLORS.items():
         wb[name].sheet_properties.tabColor = color
     wb.save(path)
@@ -495,6 +574,12 @@ def _read(path: str) -> _Job:
         settings = [[_text(v) for v in row] for row in ws.iter_rows(
             min_row=C.SETTINGS_FIRST_ROW - 1, max_col=2, values_only=True)]
         units = parse_settings(settings)[1]
+        for row in settings:
+            lab, val = (row + ["", ""])[:2]
+            if lab.strip() in C.LEGACY_SETTING_LABELS and val.strip().lower() not in ("", "kip", "in"):
+                notes.append(f"Settings '{lab.strip()} = {val.strip()}' (older workbook) used to apply to the inputs "
+                             "too. Inputs are now always read as kip, in, ksi - check the section inputs; the "
+                             "setting now changes only the Results units (renamed 'Results ...').")
 
         for r, vals in _sheet_rows(wb[SHEET_RI], SHEET_RI):
             add([vals.get(h.lower(), "") for h in full], f"{SHEET_RI} row {r}", {})
@@ -566,7 +651,7 @@ def _read(path: str) -> _Job:
                     started.add(sid)
                 for k, kind in (("Pu", "force"), ("Mu", "moment"), ("Vu", "force"), ("Tu", "moment")):
                     out[full.index(next(c.header for c in C.INPUT_COLUMNS if c.key == k))] = \
-                        _num_text(from_engine(d[k], kind, units))
+                        _num_text(from_engine(d[k], kind, INPUT_UNITS))
                 add(out, f"{SHEET_CIRC} row {def_row}", {"bent": bent, "frame": frame, "location": loc,
                                                         "case": case})
         for sid, (r, _) in defs.items():
@@ -679,6 +764,8 @@ def write_results(path: str, lines: list[list[str]], meta: list | None = None, n
         for r, n in map_counts.items():
             fm.cell(r, col, n)
     _write_summary(wb, lines)
+    _upgrade_layout(wb)
+    _apply_dropdowns(wb)
     try:
         wb.save(path)
     except PermissionError:

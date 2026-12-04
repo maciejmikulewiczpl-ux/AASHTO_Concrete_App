@@ -17,7 +17,7 @@ from batch.columns import INPUT_COLUMNS, INPUT_FIRST_DATA_ROW, RESULT_COLUMNS, u
 from batch.form import from_engine
 from batch.inputs import inputs_from_form
 from batch.project import build_project, state_from_form, write_project
-from batch.sheet_io import default_base_form, group_rows, parse_settings, read_tsv
+from batch.sheet_io import INPUT_UNITS, default_base_form, group_rows, parse_settings, read_tsv
 
 _METHOD_K = {"simp": 1, "gp": 2, "b5": 3}
 
@@ -66,7 +66,15 @@ def _calc_fields(res, rr, mp, demand, method, status_parts):
             "long_dc": rr.get(f"long_dc_{k}"), "long_ok": rr.get(f"long_ok_{k}"),
             "dc_M": _dc(demand["Mu"], abs(rr["Mr"]) if rr.get("Mr") is not None else None),
             "dc_V": _dc(demand["Vu"], vr),
-            "dc_T": _dc(demand["Tu"], rr.get("Tr"))}
+            "dc_T": _dc(demand["Tu"], rr.get("Tr")),
+            "Pu": demand["Pu"], "Mu": demand["Mu"], "Vu": demand["Vu"], "Tu": demand["Tu"], "Tr": rr.get("Tr")}
+    # φ at Pu from the P-M state at Pu; Mn at Pu = Mr/φ so that Mr = φ·Mn holds exactly on the sheet
+    # (φ and Mn interpolated separately differ from the interpolated Mr by up to ~0.02% in the transition zone).
+    eq = (res.get("flexure") or {}).get("pm_eq") or {}
+    phi = eq.get("phi")
+    if isinstance(phi, (int, float)) and phi > 0 and rr.get("Mr") is not None:
+        calc["phi_Pu"] = phi
+        calc["Mn_Pu"] = abs(rr["Mr"]) / phi
     notes = []
     if not mp.get("available", False):
         notes.append(mp.get("reason", "M-phi not available"))
@@ -181,8 +189,8 @@ def run_rows(rows: list[list[str]], settings_rows: list[list[str]], progress_pat
              default_project_path: str | None = None) -> tuple[list[list[str]], dict]:
     """Inputs rows (header + data, as strings) and Settings rows -> (Results lines, summary).
     Results lines: header, units, then one line per input data row (blank rows stay blank)."""
-    settings_form, units, run = parse_settings(settings_rows)
-    sections, errors = group_rows(rows, default_base_form(settings_form, units), units)
+    settings_form, units, run = parse_settings(settings_rows)  # units: Results display only
+    sections, errors = group_rows(rows, default_base_form(settings_form, INPUT_UNITS), INPUT_UNITS)
 
     by_row: dict[int, dict] = {}
     row_errors: dict[int, list[str]] = {}
@@ -196,7 +204,7 @@ def run_rows(rows: list[list[str]], settings_rows: list[list[str]], progress_pat
     for n, sec in enumerate(sections, 1):
         _write_progress(progress_path, f"{n}/{len(sections)} {sec.id}")
         try:
-            ctxs = _run_section(sec, units, run)
+            ctxs = _run_section(sec, INPUT_UNITS, run)
         except Exception as e:
             msg = f"engine error: {e}"
             bad_ids.setdefault(sec.id, []).append(msg)
@@ -204,7 +212,7 @@ def run_rows(rows: list[list[str]], settings_rows: list[list[str]], progress_pat
             continue
         for row_no, ctx in zip(sec.row_numbers, ctxs):
             by_row[row_no] = ctx
-        states[sec.id] = state_from_form(sec.form, sec.demands, units)
+        states[sec.id] = state_from_form(sec.form, sec.demands, INPUT_UNITS)
 
     # Output: one line per input data row, same order; blank lines stay blank.
     id_idx = next((i for i, h in enumerate(rows[0]) if h.strip().lower() ==
@@ -234,7 +242,7 @@ def run_rows(rows: list[list[str]], settings_rows: list[list[str]], progress_pat
     if states and project_path:
         run_opts = {"shearCapacityMethod": run["shearCapacityMethod"], "mphi": run["mphi"]}
         try:
-            summary["project"] = write_project(project_path, build_project(states, units, run_opts),
+            summary["project"] = write_project(project_path, build_project(states, INPUT_UNITS, run_opts),
                                                run["overwrite_project"])
         except (OSError, FileExistsError) as e:
             summary["project_error"] = f"Project file not written: {e}" if not isinstance(

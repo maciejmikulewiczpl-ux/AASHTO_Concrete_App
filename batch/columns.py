@@ -99,9 +99,12 @@ INPUT_COLUMNS: list[Col] = [
 ]
 
 SETTINGS_ROWS: list[Col] = [
-    _c("Force unit", "unit_force", "choice", ALL, False, ("kip", "lbf"), "kip", group="Units"),
-    _c("Length unit", "unit_length", "choice", ALL, False, ("in", "ft"), "in", group="Units"),
-    _c("Code edition", "codeEdition", "choice", ALL, False, ("CA", "FED"), "CA", group="Code"),
+    _c("Results force unit", "unit_force", "choice", ALL, False, ("kip", "lbf"), "kip", group="Results units",
+       note="Results display only. Inputs are always kip, in, ksi; CSI Forces use their own units row."),
+    _c("Results length unit", "unit_length", "choice", ALL, False, ("in", "ft"), "in", group="Results units",
+       note="Results display only (ft gives moments in kip-ft). Inputs are always kip, in, ksi."),
+    _c("Code edition", "codeEdition", "choice", ALL, False, ("CA", "FED"), "CA", group="Code",
+       note="CA = California Amendments, FED = Federal AASHTO (as the app's Code edition selector)"),
     _c("Longitudinal reinforcement ASTM", "astm_spec", "choice", ALL, False,
        ("A615_60", "A615_75", "A615_80", "A706_60", "A706_80", "A1035_100"), "A615_60", group="Materials",
        note="Sets fy / fy,trans where the Inputs cells are blank"),
@@ -114,8 +117,10 @@ SETTINGS_ROWS: list[Col] = [
     _c("Unit weight wc", "wc", "unit_weight", ALL, False, default="0.145", group="Materials",
        note="Used only when the override is TRUE"),
     _c("φ for shear (φv)", "phi_v", "dimensionless", ALL, False, default="0.9", group="Factors"),
-    _c("Exposure factor γe", "gamma_e", "choice", ALL, False, ("1.00", "0.75"), "0.75", group="Factors"),
-    _c("Crack-control mode", "crack_mode", "choice", ALL, False, ("capped", "actual"), "capped", group="Service"),
+    _c("Exposure factor γe", "gamma_e", "choice", ALL, False, ("1.00", "0.75"), "0.75", group="Factors",
+       note="1.00 = Class 1 exposure, 0.75 = Class 2 exposure"),
+    _c("Crack-control mode", "crack_mode", "choice", ALL, False, ("capped", "actual"), "capped", group="Service",
+       note="capped = fss capped at 0.6·fy (conservative shortcut), actual = fss from cracked-section analysis"),
 ]
 _FACTOR_LABELS = {"phi_v_f": "φv", "phi_f_f": "φf", "phi_c_f": "φc", "gamma_e_f": "γe", "lambda_f": "λ",
                   "lambda_duct_f": "λduct", "gamma1_f": "γ1", "gamma2_f": "γ2", "gamma3_f": "γ3",
@@ -129,7 +134,8 @@ SETTINGS_ROWS += [
     _c("Shear capacity for D/C", "shear_method", "choice", ALL, False, ("gp", "simp", "b5"), "gp", group="Run",
        note="gp = General Procedure, simp = Simplified, b5 = Appendix B5 (as the app's D/C selector)"),
     _c("M-φ concrete model", "mphi_model", "choice", ALL, False, ("service", "confined", "sgs"), "service",
-       group="Run", note="sgs = AASHTO Seismic preset (values unverified, OPEN_VERIFICATION_ITEMS MP2)"),
+       group="Run", note="service = unconfined, tension to fr; confined = Mander confined core; "
+                         "sgs = AASHTO Seismic preset (values unverified, OPEN_VERIFICATION_ITEMS MP2)"),
     _c("M-φ expected concrete", "mphi_exp_c", "bool", ALL, False, default=False, group="Run"),
     _c("M-φ expected steel", "mphi_exp_s", "bool", ALL, False, default=False, group="Run"),
     _c("Ieff at Mu", "ieff_at_mu", "bool", ALL, False, default=True, group="Run",
@@ -142,6 +148,8 @@ SETTINGS_ROWS += [
 
 RUN_KEYS = ("shear_method", "mphi_model", "mphi_exp_c", "mphi_exp_s", "ieff_at_mu", "project_path", "overwrite_project",
             "unit_force", "unit_length")
+# Settings labels of older workbooks (before 2026-12-03 the units also applied to the inputs)
+LEGACY_SETTING_LABELS = {"Force unit": "unit_force", "Length unit": "unit_length"}
 
 class RCol(NamedTuple):
     header: str
@@ -158,6 +166,8 @@ RESULT_COLUMNS: list[RCol] = (
     _r("Row", ("Section ID", "calc.section_id", "text"), ("Input row", "calc.input_row", "text"),
        ("Status", "calc.status", "text"), ("Message", "calc.message", "text"))
     + _r("Flexure",
+         ("Pu", "calc.Pu", "force"), ("Mu", "calc.Mu", "moment"),
+         ("φ at Pu", "calc.phi_Pu", "dimensionless"), ("Mn at Pu", "calc.Mn_Pu", "moment"),
          ("Mr", "row.Mr", "moment"), ("Mn", "res.flexure.Mn", "moment"), ("φf", "res.flexure.phi_f", "dimensionless"),
          ("c", "res.flexure.c", "length"), ("a", "res.flexure.a", "length"), ("ds", "res.flexure.ds", "length"),
          ("dt", "res.flexure.dt", "length"), ("εt", "res.flexure.eps_t", "dimensionless"),
@@ -166,6 +176,7 @@ RESULT_COLUMNS: list[RCol] = (
          ("Mr at Pu", "res.flexure.Mr_atPu", "moment"), ("D/C flexure", "calc.dc_M", "dimensionless"),
          ("Flexure status", "row.flexStatus", "text"))
     + _r("Shear",
+         ("Vu", "calc.Vu", "force"),
          ("Shear method", "calc.shear_method", "text"), ("Vr (selected)", "calc.Vr", "force"),
          ("Vr simplified", "row.Vr1", "force"), ("Vr general", "row.Vr2", "force"), ("Vr B5", "row.Vr3", "force"),
          ("dv", "res.shear.dv", "length"), ("bv", "res.shear.bv", "length"),
@@ -182,7 +193,9 @@ RESULT_COLUMNS: list[RCol] = (
          ("At/s design", "res.torsion.At_s_design", "area_per_length"),
          ("Long. V+T demand","res.torsion.long_dem_comb", "force"),
          ("Long. V+T capacity", "res.torsion.long_cap_val", "force"),
-         ("Long. V+T OK", "res.torsion.long_comb_ok", "text"), ("D/C torsion", "calc.dc_T", "dimensionless"))
+         ("Long. V+T OK", "res.torsion.long_comb_ok", "text"),
+         ("Tu", "calc.Tu", "moment"), ("Tr (row)", "calc.Tr", "moment"),
+         ("D/C torsion", "calc.dc_T", "dimensionless"))
     + _r("Crack control / service",
          ("fss", "res.flexure.fss_used", "stress"), ("s,max crack", "res.flexure.s_crack", "length"),
          ("s actual", "res.flexure.s_crack_actual", "length"), ("Crack status", "row.crackStatus", "text"),
