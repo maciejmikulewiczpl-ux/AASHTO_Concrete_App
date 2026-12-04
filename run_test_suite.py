@@ -33,7 +33,7 @@ PYTEST_STAGES = [
     ("Pytest:  existing test_pt.py",     ["test_pt.py"]),
     ("Pytest:  circular section",        ["tests/test_circular.py"]),
     ("Pytest:  rect/I golden baseline",  ["tests/test_rect_i_unchanged.py"]),
-    ("Pytest:  review fixes (F3-F6,M1-2)", ["tests/test_review_fixes.py"]),
+    ("Pytest:  review fixes (F3-F6,M1-2)", ["tests/test_review_fixes.py", "tests/test_pm_sign.py"]),
     ("Pytest:  AASHTO Ch.5 verified (F1,F2,M3,M4)", ["tests/test_aashto_ch5_verified.py"]),
     ("Pytest:  seismic port",           ["tests/test_seismic_port.py"]),
     ("Pytest:  column on shaft",         ["tests/test_csi_import.py",

@@ -64,7 +64,8 @@ def _calc_fields(res, rr, mp, demand, method, status_parts):
             "beta": sh.get(f"bt{k}"), "theta": sh.get(f"th{k}"),
             "Vc": sh.get(f"Vc{k}"), "Vs": sh.get(f"Vs{k}"),
             "long_dc": rr.get(f"long_dc_{k}"), "long_ok": rr.get(f"long_ok_{k}"),
-            "dc_M": _dc(demand["Mu"], abs(rr["Mr"]) if rr.get("Mr") is not None else None),
+            "dc_M": "inf" if rr.get("pmOutside") else
+                    _dc(demand["Mu"], abs(rr["Mr"]) if rr.get("Mr") is not None else None),
             "dc_V": _dc(demand["Vu"], vr),
             "dc_T": _dc(demand["Tu"], rr.get("Tr")),
             "Pu": demand["Pu"], "Mu": demand["Mu"], "Vu": demand["Vu"], "Tu": demand["Tu"], "Tr": rr.get("Tr")}
@@ -89,7 +90,9 @@ def _calc_fields(res, rr, mp, demand, method, status_parts):
         v = calc[key]
         if v == "inf" or (isinstance(v, float) and v > 1.0):
             status_parts.append(key)
-    if rr.get("flexStatus") in ("NG", "MIN"):
+    if rr.get("pmOutside"):
+        status_parts.append("flexure NG: (Pu, Mu) beyond the opposite side of the P-M diagram")
+    elif rr.get("flexStatus") in ("NG", "MIN"):
         status_parts.append("flexure " + rr["flexStatus"])
     if rr.get("crackStatus") == "NG":
         status_parts.append("crack control")

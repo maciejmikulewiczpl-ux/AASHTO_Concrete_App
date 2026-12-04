@@ -1355,9 +1355,49 @@ def build_pm_curve_display(I, comp_face="top"):
     return pts
 
 
-def get_mr_at_pu(pm_curve, Pu):
-    """Interpolate Mr from factored P-M curve at given Pu.
-    Returns the maximum |Mr| at the given Pu level (always positive)."""
+def pm_signed_at_pu(pm_curve, Pu, direction):
+    """Signed capacity of one P-M branch at Pu, measured in `direction` (+1 sagging curve, -1 hogging
+    curve): max over the segments crossing Pu of direction·Mr_interp. Negative = the branch has crossed
+    to the opposite moment sign (e.g. lightly reinforced face under axial tension: no capacity in that
+    direction). None when no segment crosses Pu."""
+    best = None
+    for i in range(len(pm_curve) - 1):
+        p1, p2 = pm_curve[i], pm_curve[i + 1]
+        lo = min(p1["Pr"], p2["Pr"])
+        hi = max(p1["Pr"], p2["Pr"])
+        if Pu >= lo and Pu <= hi:
+            if abs(p2["Pr"] - p1["Pr"]) < 1e-10:
+                v = max(direction * p1["Mr"], direction * p2["Mr"])
+            else:
+                t = (Pu - p1["Pr"]) / (p2["Pr"] - p1["Pr"])
+                v = direction * (p1["Mr"] + t * (p2["Mr"] - p1["Mr"]))
+            best = v if best is None else max(best, v)
+    return best
+
+
+def pm_opposite_side_ng(pm_sag, pm_hog, Pu, Mu):
+    """True when (Pu, Mu) lies beyond the OPPOSITE branch of the P-M diagram (PM1). Under axial tension
+    an asymmetric section's two boundaries can both lie on one moment side (e.g. bottom bars only,
+    P = +100 kip: admissible M from about -200 to -80 kip-ft, AdSec), so a small - even zero - moment in
+    the other sense is outside the diagram although the capacity in its own direction is large."""
+    if Mu >= 0:
+        curve, other = pm_hog, pm_signed_at_pu(pm_hog, Pu, -1)
+    else:
+        curve, other = pm_sag, pm_signed_at_pu(pm_sag, Pu, 1)
+    if other is None or not curve:
+        return False
+    tol = 1e-6 * max(1.0, max(abs(p["Mr"]) for p in curve))
+    return other < -tol and abs(Mu) < -other
+
+
+def get_mr_at_pu(pm_curve, Pu, direction=None):
+    """Interpolate Mr from factored P-M curve at given Pu (always >= 0).
+    direction (+1 sagging curve / -1 hogging curve): capacity in the demand direction, 0 where the curve
+    has crossed to the opposite sign (OPEN_VERIFICATION_ITEMS PM1). direction=None: legacy max |Mr|
+    (sign ignored) — only for symmetric sections (column-on-shaft envelope)."""
+    if direction is not None:
+        v = pm_signed_at_pu(pm_curve, Pu, direction)
+        return v if v is not None and v > 0 else 0.0
     max_mr = 0
     for i in range(len(pm_curve) - 1):
         p1, p2 = pm_curve[i], pm_curve[i + 1]
@@ -1373,11 +1413,13 @@ def get_mr_at_pu(pm_curve, Pu):
     return max_mr
 
 
-def get_pm_equilibrium_at_pu(pm_data, Pu):
-    """Find the P-M display point closest to Pr = Pu and interpolate c, strains, stresses."""
+def get_pm_equilibrium_at_pu(pm_data, Pu, direction=None):
+    """Find the P-M display point closest to Pr = Pu and interpolate c, strains, stresses.
+    direction (+1 / -1): pick the crossing with the largest capacity in that direction (signed),
+    as get_mr_at_pu; None: largest |Mr| (legacy)."""
     # Find the segment where Pr crosses Pu with maximum |Mr| (capacity side)
     best = None
-    best_mr = 0
+    best_mr = 0 if direction is None else -math.inf
     for i in range(len(pm_data) - 1):
         p1, p2 = pm_data[i], pm_data[i + 1]
         lo = min(p1.get("Pr", 0), p2.get("Pr", 0))
@@ -1390,8 +1432,9 @@ def get_pm_equilibrium_at_pu(pm_data, Pu):
                 t = (Pu - p1["Pr"]) / dPr
             t = max(0, min(1, t))
             mr_interp = p1["Mr"] + t * (p2["Mr"] - p1["Mr"])
-            if abs(mr_interp) >= best_mr:
-                best_mr = abs(mr_interp)
+            score = abs(mr_interp) if direction is None else direction * mr_interp
+            if score >= best_mr:
+                best_mr = score
                 result = {}
                 for key in ["c", "a", "eps_t", "phi", "Pn", "Mn", "Pr", "Mr",
                             "es_tens", "fs_tens", "F_tens", "es_comp", "fs_comp", "F_comp",
@@ -1738,8 +1781,9 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
     pm_curve_sag = build_pm_curve(I, "top")
     pm_curve_hog = build_pm_curve(I, "bottom")
     pm_key_points = compute_pm_key_points(I, pm_curve, comp_face, Pu)
-    Mr_atPu = get_mr_at_pu(pm_curve, Pu)
-    pm_eq = get_pm_equilibrium_at_pu(pm_curve, Pu)
+    pm_dir = 1 if comp_face == "top" else -1  # sagging curve Mr > 0, hogging Mr < 0 (PM1)
+    Mr_atPu = get_mr_at_pu(pm_curve, Pu, pm_dir)
+    pm_eq = get_pm_equilibrium_at_pu(pm_curve, Pu, pm_dir)
 
     # ── Minimum flexure reinforcement (5.6.3.3) ──
     fo = I.get("factor_overrides", {})
@@ -3162,9 +3206,10 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
 
     bv = b if is_rect else bw
 
-    # Mr from P-M (use correct curve based on Mu sign)
+    # Mr from P-M (use correct curve based on Mu sign); signed in the demand direction (PM1)
     pm_curve = pm_curve_sag if Mu >= 0 else pm_curve_hog
-    Mr = get_mr_at_pu(pm_curve, Pu)
+    Mr = get_mr_at_pu(pm_curve, Pu, 1 if Mu >= 0 else -1)
+    pm_outside = pm_opposite_side_ng(pm_curve_sag, pm_curve_hog, Pu, Mu)
 
     # c, Mn, dv for shear calcs
     # Step 1: Solve as rectangular
@@ -3504,7 +3549,7 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
     min_flex_ok_c = Mr >= Mcond_c
     flex_cap_ok = Mr >= abs(Mu)
     pu_in_range = (pm_curve and Pu >= pm_curve[0]["Pr"] and Pu <= pm_curve[-1]["Pr"]) if pm_curve else True
-    if not pu_in_range or not flex_cap_ok:
+    if not pu_in_range or not flex_cap_ok or pm_outside:
         flex_status = "NG"
     elif not min_flex_ok_c:
         flex_status = "MIN"
@@ -3583,7 +3628,7 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
         "Vn1_uncapped": Vn1_uncapped, "Vn1_capped": Vn1_capped,
         "Vn2_uncapped": Vn2_uncapped, "Vn2_capped": Vn2_capped,
         "Vn3_uncapped": Vn3_uncapped, "Vn3_capped": Vn3_capped,
-        "crackStatus": crack_status, "flexStatus": flex_status, "shearStatus": shear_status,
+        "crackStatus": crack_status, "flexStatus": flex_status, "pmOutside": pm_outside, "shearStatus": shear_status,
         "ptStressStatus": pt_stress_status,
         "ptStressFtop": pt_stress_ftop, "ptStressFbot": pt_stress_fbot,
         "pt_stress": pt_stress_result,

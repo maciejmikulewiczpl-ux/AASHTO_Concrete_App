@@ -199,8 +199,9 @@ def verify_flexure(res, raw, dem):
     if fl.get("pm_curve"):
         pm = fl["pm_curve"]
         ok(len(pm) >= 10, f"pm_curve should have ≥10 points, got {len(pm)}")
-        # Check that Mr_atPu matches interpolation
-        Mr_atPu_check = get_mr_at_pu(pm, Pu)
+        # Check that Mr_atPu matches interpolation (signed in the demand direction, PM1)
+        pm_dir = 1 if fl.get("comp_face", "top") == "top" else -1
+        Mr_atPu_check = get_mr_at_pu(pm, Pu, pm_dir)
         ok(near(fl["Mr_atPu"], Mr_atPu_check, tol=0.02),
            f"Mr_atPu ({fl['Mr_atPu']:.1f}) should match get_mr_at_pu ({Mr_atPu_check:.1f})")
 

@@ -70,7 +70,7 @@ App code = `calc_engine.py`, `pt_engine.py`, `api.py`, `app.py`, `index.html`, a
 The engine uses several intentional sign conventions. Do **not** "fix" them.
 
 - `row_results[i].Mr` is signed by demand moment direction: `Mr_signed = -Mr if Mu < 0 else Mr` (see `calc_engine.py:2842`). Compare magnitudes (`abs(...)`) in tests.
-- P-M curve points use Mn>0 for `comp_face='top'` (sagging) and Mn<0 for `comp_face='bottom'` (hogging). `get_mr_at_pu()` applies `abs()` when interpolating, so external callers see magnitudes only.
+- P-M curve points use Mn>0 for `comp_face='top'` (sagging) and Mn<0 for `comp_face='bottom'` (hogging). `get_mr_at_pu(curve, Pu, direction)` returns the capacity in the demand direction (+1 sagging curve, -1 hogging curve), always >= 0, and 0 where that branch has crossed to the opposite moment sign under axial tension (PM1, 2026-12-03); rows also flag `pmOutside` when (Pu, Mu) lies beyond the opposite branch. `direction=None` is the legacy `abs()` lookup, kept only for the symmetric column-on-shaft envelope.
 - `Pn` in the P-M curve: compression is **negative**, tension is positive. `Pn_max` (compression capacity) is therefore `min(p["Pn"] for p in pm)`.
 
 ## Tests

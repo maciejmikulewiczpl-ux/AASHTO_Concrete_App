@@ -660,8 +660,9 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
         pm_sag, pm_hog = pm
         pm_curve = pm_sag if comp_face == "top" else pm_hog
         pm_key_points = []
-    Mr_atPu = ce.get_mr_at_pu(pm_curve, Pu)
-    pm_eq = ce.get_pm_equilibrium_at_pu(pm_curve, Pu)
+    pm_dir = 1 if comp_face == "top" else -1  # PM1: capacity signed in the demand direction
+    Mr_atPu = ce.get_mr_at_pu(pm_curve, Pu, pm_dir)
+    pm_eq = ce.get_pm_equilibrium_at_pu(pm_curve, Pu, pm_dir)
 
     # ── Minimum flexural reinforcement (same γ factors as rect/I) ──
     gamma1 = fo.get("gamma1_f", 1.6)
@@ -912,7 +913,8 @@ def compute_row_capacities_circ(I, pm_sag, pm_hog, Pu, Mu, Vu, Tu, Vp, Ms, Ps, d
     fy, phi_v, fc = I["fy_long"], I["phi_v"], I["fc"]
     Aps = I["Aps"]
     pm_curve = pm_sag if Mu >= 0 else pm_hog
-    Mr = ce.get_mr_at_pu(pm_curve, Pu)
+    Mr = ce.get_mr_at_pu(pm_curve, Pu, 1 if Mu >= 0 else -1)
+    pm_outside = ce.pm_opposite_side_ng(pm_sag, pm_hog, Pu, Mu)
 
     fl = do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=(pm_sag, pm_hog))
     tors = ce.compute_torsion_threshold(I, Tu)
@@ -939,7 +941,7 @@ def compute_row_capacities_circ(I, pm_sag, pm_hog, Pu, Mu, Vu, Tu, Vp, Ms, Ps, d
     flex_cap_ok = Mr >= abs(Mu)
     pu_in_range = (Pu >= pm_curve[0]["Pr"] and Pu <= pm_curve[-1]["Pr"]) if pm_curve else True
     min_ok = Mr >= min(1.33 * abs(Mu), fl["Mcr"])
-    flex_status = "NG" if (not pu_in_range or not flex_cap_ok) else ("MIN" if not min_ok else "OK")
+    flex_status = "NG" if (not pu_in_range or not flex_cap_ok or pm_outside) else ("MIN" if not min_ok else "OK")
 
     sh_reqd = sh["sh_reqd"]
     if sh["Vr2"] < abs(Vu):
@@ -961,7 +963,7 @@ def compute_row_capacities_circ(I, pm_sag, pm_hog, Pu, Mu, Vu, Tu, Vp, Ms, Ps, d
         "Vn1_uncapped": sh["Vn1_uncapped"], "Vn1_capped": sh["Vn1_capped"],
         "Vn2_uncapped": sh["Vn2_uncapped"], "Vn2_capped": sh["Vn2_capped"],
         "Vn3_uncapped": sh["Vn3_uncapped"], "Vn3_capped": sh["Vn3_capped"],
-        "crackStatus": crack_status, "flexStatus": flex_status, "shearStatus": shear_status,
+        "crackStatus": crack_status, "flexStatus": flex_status, "pmOutside": pm_outside, "shearStatus": shear_status,
         "ptStressStatus": pt_stress_status, "ptStressFtop": ftop, "ptStressFbot": fbot,
         "pt_stress": pt_stress_result,
         "torsionConsider": tors["consider"],

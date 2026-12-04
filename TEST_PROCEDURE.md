@@ -184,9 +184,10 @@ verification cleanup:
   Tests should compare `abs(r["Mr"])`.
 - **`pm_curve` Mn/Mr are signed by `comp_face`** — points on the
   hog branch (`comp_face="bottom"`) have negative Mn/Mr.
-  `get_mr_at_pu()` applies `abs()` when interpolating, so callers see
-  unsigned magnitudes. Tests that walk the curve directly should
-  compare magnitudes.
+  `get_mr_at_pu(curve, Pu, direction)` returns the capacity in the demand
+  direction (>= 0; 0 where the branch crossed to the opposite sign, PM1);
+  `direction=None` is the legacy `abs()` lookup. Tests that walk the curve
+  directly should compare magnitudes.
 
 ## File layout
 

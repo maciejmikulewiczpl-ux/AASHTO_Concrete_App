@@ -245,8 +245,8 @@ def audit_pm(res, raw, dem):
         ok(near(pm_curve[mid]["Mr"], pm_ref[mid]["Mr"], tol=0.01),
            f"PM curve matches direct build_pm_curve(comp_face='{comp_face}') at midpoint")
 
-    # Check that Mr_atPu is correctly interpolated
-    Mr_atPu_check = get_mr_at_pu(pm_curve, Pu) if pm_curve else 0
+    # Check that Mr_atPu is correctly interpolated (signed in the demand direction, PM1)
+    Mr_atPu_check = get_mr_at_pu(pm_curve, Pu, 1 if comp_face == "top" else -1) if pm_curve else 0
     ok(near(fl["Mr_atPu"], Mr_atPu_check, tol=0.02),
        f"Mr_atPu ({fl['Mr_atPu']:.1f}) vs get_mr_at_pu ({Mr_atPu_check:.1f})")
 
@@ -753,8 +753,9 @@ def audit_isection_pm():
 
         # Verify Mr values have the expected sign for this comp_face.
         # Engine convention: PM curve uses Mn>0 for comp_face=top (sagging)
-        # and Mn<0 for comp_face=bottom (hogging) -- get_mr_at_pu() applies
-        # abs() when interpolating, so this sign is internal-only.
+        # and Mn<0 for comp_face=bottom (hogging). get_mr_at_pu(curve, Pu, direction)
+        # returns the capacity in the demand direction (0 where the branch has crossed
+        # to the opposite sign, PM1); direction=None is the legacy |Mr| lookup.
         expected_sign = 1 if comp_face_name == "top" else -1
         for i, p in enumerate(pm):
             mr = p["Mr"]

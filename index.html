@@ -3939,7 +3939,7 @@ async function computeDCsCirc(state){
     const c=rows[i]; if(!c) return;
     const MrAbs=Math.abs(c.Mr);
     let dcM=null;
-    if(c.flexStatus==='NG' && MrAbs<1e-9 && (Math.abs(d.Mu)>1e-9 || Math.abs(d.Pu)>1e-9)) dcM=Infinity;
+    if((c.flexStatus==='NG' && MrAbs<1e-9 && (Math.abs(d.Mu)>1e-9 || Math.abs(d.Pu)>1e-9)) || c.pmOutside) dcM=Infinity;
     else if(MrAbs>0 && Math.abs(d.Mu)>1e-9) dcM=Math.abs(d.Mu)/MrAbs;
     if(dcM!=null){ if(d.Mu>=0){ if(dcM>wMsag) wMsag=dcM; } else { if(dcM>wMhog) wMhog=dcM; } }
     const Vcap = shearCapacityMethod==='simp'?c.Vr1 : (shearCapacityMethod==='b5'?c.Vr3 : c.Vr2);
@@ -5019,6 +5019,7 @@ function runAllCalculations(){
           setCapVr('cap_Vr3_'+n,cap.Vr3,cap.Vn3_capped,cap.Vn3_uncapped);
           document.getElementById('cap_Tr_'+n).textContent=F(fromEngine(cap.Tr,'moment'),0);
           setDC(n,'M',demandRows[i].Mu,cap.Mr);
+          { const dcM=document.getElementById('dc_M_'+n); if(dcM){ dcM.title=cap.pmOutside?'(Pu, Mu) lies beyond the opposite side of the P-M diagram (e.g. axial tension with unequal top / bottom steel): not resisted even with a smaller moment.':''; if(cap.pmOutside){ dcM.textContent='\u221E'; dcM.classList.remove('dc-pass','dc-ok','dc-na','dc-warn'); dcM.classList.add('dc-fail'); } } }
           setDCShear(n,demandRows[i].Vu,cap.Vr1,cap.Vr2,cap.Vr3);
           setDC(n,'T',demandRows[i].Tu,cap.Tr);
           const stCrack=document.getElementById('st_crack_'+n);
@@ -5091,6 +5092,7 @@ function runAllCalculations(){
             });
           }
           stFlex.textContent=cap.flexStatus; stFlex.classList.remove('dc-ok','dc-fail','dc-na','dc-warn');stFlex.classList.add(cap.flexStatus==='OK'?'dc-ok':'dc-fail');
+          stFlex.title=cap.pmOutside?'NG: (Pu, Mu) beyond the opposite side of the P-M diagram':'';
           stShear.textContent=cap.shearStatus==='NR'?'N/R':cap.shearStatus;
           stShear.classList.remove('dc-ok','dc-fail','dc-na','dc-warn');stShear.classList.add(cap.shearStatus==='OK'||cap.shearStatus==='NR'?'dc-ok':'dc-fail');
           // Over-reinforced indicator for the SELECTED shear method

@@ -99,14 +99,15 @@ def test_row_and_active_blocks_agree(two_sections):
         assert rr["Tr"] == pytest.approx(res["torsion"]["Tr"], rel=1e-9)
 
 
-@pytest.mark.xfail(strict=True, reason="ENGINE FINDING (reported to the user, not fixed - engine change "
-                   "needs approval): row_results[i].Mr (demand-table D/C) differs from flexure.Mr of the "
-                   "same active row - 5434.8 vs 5437.0 sagging; 239 vs 0 hogging with no top bars")
-def test_row_and_active_flexure_mr_agree():
+def test_row_mr_follows_curve_and_single_section_clamps_without_tension_steel():
+    """BT2 (user decision 2026-12-03): the row Mr (D/C) follows the P-M curve; the single-section
+    flexure value keeps its clamp Mn = 0 when the tension face has no steel (conservative)."""
     b1 = [row(**RECT), row(section_id="B1", Mu=-2000, Vu=40, Ps=-20, Ms=-900)]
-    for i in (0, 1):
-        res, _ = _direct(b1, None, i)
-        assert abs(res["row_results"][i]["Mr"]) == pytest.approx(res["flexure"]["Mr"], rel=1e-9)
+    sag, _ = _direct(b1, None, 0)
+    assert abs(sag["row_results"][0]["Mr"]) == pytest.approx(sag["flexure"]["Mr"], rel=1e-3)  # chord interp.
+    hog, _ = _direct(b1, None, 1)
+    assert hog["flexure"]["Mr"] == 0
+    assert abs(hog["row_results"][1]["Mr"]) == pytest.approx(239.1, abs=0.5)  # real curve value at Pu = 0
 
 
 @pytest.mark.parametrize("method,k", [("simp", 1), ("gp", 2), ("b5", 3)])
