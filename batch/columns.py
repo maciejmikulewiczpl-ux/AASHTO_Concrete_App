@@ -121,6 +121,9 @@ SETTINGS_ROWS: list[Col] = [
        note="1.00 = Class 1 exposure, 0.75 = Class 2 exposure"),
     _c("Crack-control mode", "crack_mode", "choice", ALL, False, ("capped", "actual"), "capped", group="Service",
        note="capped = fss capped at 0.6·fy (conservative shortcut), actual = fss from cracked-section analysis"),
+    _c("Vp (prestress shear component)", "vp_mode", "choice", ALL, False, ("beneficial", "ignore"), "beneficial",
+       group="Factors", note="beneficial = row Vp used as resisting (AASHTO 5.7.3.3); ignore = Vp = 0. "
+                             "Enter a negative Vp where the tendon slope adds to the shear"),
 ]
 _FACTOR_LABELS = {"phi_v_f": "φv", "phi_f_f": "φf", "phi_c_f": "φc", "gamma_e_f": "γe", "lambda_f": "λ",
                   "lambda_duct_f": "λduct", "gamma1_f": "γ1", "gamma2_f": "γ2", "gamma3_f": "γ3",
@@ -133,9 +136,9 @@ for _k, _lab in _FACTOR_LABELS.items():
 SETTINGS_ROWS += [
     _c("Shear capacity for D/C", "shear_method", "choice", ALL, False, ("gp", "simp", "b5"), "gp", group="Run",
        note="gp = General Procedure, simp = Simplified, b5 = Appendix B5 (as the app's D/C selector)"),
-    _c("M-φ concrete model", "mphi_model", "choice", ALL, False, ("service", "confined", "sgs"), "service",
+    _c("M-φ concrete model", "mphi_model", "choice", ALL, False, ("service", "confined", "sgs", "sdc"), "service",
        group="Run", note="service = unconfined, tension to fr; confined = Mander confined core; "
-                         "sgs = AASHTO Seismic preset (values unverified, OPEN_VERIFICATION_ITEMS MP2)"),
+                         "sgs = AASHTO SGS 3rd Ed. seismic preset; sdc = Caltrans SDC 2.1 seismic preset"),
     _c("M-φ expected concrete", "mphi_exp_c", "bool", ALL, False, default=False, group="Run"),
     _c("M-φ expected steel", "mphi_exp_s", "bool", ALL, False, default=False, group="Run"),
     _c("Ieff at Mu", "ieff_at_mu", "bool", ALL, False, default=True, group="Run",

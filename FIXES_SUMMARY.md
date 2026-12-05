@@ -2,6 +2,105 @@
 
 ---
 
+## Crack control: actual bar spacing vs Eq. 5.6.7-1, 0.8 fr scope, single bar — 2026-12-04 (F5b, D-C1)
+
+The crack-control status never compared the actual spacing of the layer closest to the tension face with the
+Eq. 5.6.7-1 limit (rect/I single section and rows; circular showed it as information only). Now, for all sections:
+5.6.7 applies where the gross-section service tension exceeds 0.8 fr (with Ps and prestress); then NG if
+s > s_crack (selected fss mode, rows included), fss > 0.6 fy or s_crack ≤ 0. Layer and dc are taken on the Ms side
+(rows mixed the Mu-side bar with the Ms-side stress); multi-row uses the row nearest the tension face; one bar →
+s = width of the tension face (judgement). `calc_engine.crack_layer`, `crack_applies`. Golden: 60 row statuses
+OK → NG, 35 dc corrections. Pinned `tests/test_crack_mode.py`.
+
+---
+
+## Vp option and vu sign fix — 2026-12-04 (M7)
+
+New project option `vp_mode` (Inputs → Checks; Excel batch Settings): "Considered — resisting (beneficial)" (default, as
+before) or "Ignored (Vp = 0)" in every shear check (`calc_engine.vp_effective`, rect/I and circular, active section and
+rows). AASHTO 5.7.3.3: Vp is positive if resisting; a detrimental Vp must be entered as a negative value in that row
+("Ignored" is not enough there). Fixed vu = |Vu − φVp|/(φ bv dv) to use |Vu| (CB5.2), was signed Vu (s_max threshold,
+Method 3 vu/f'c). Golden values unchanged. Pinned `tests/test_shear_methods.py::test_m7_*`.
+
+---
+
+## Seismic M–φ presets per code: AASHTO SGS 3rd Ed. and Caltrans SDC 2.1 — 2026-12-04 (MP2)
+
+`mphi_engine` now has two seismic presets selectable in the M–φ tab / Excel batch (`sgs`, `sdc`), each with the
+expected materials of its code (SGS Table 8.4.2-1 incl. A615 Gr 60; SDC Table 3.3.3-1 incl. A706 Gr 80, Table 3.3.6-1
+f′ce ≥ 5 ksi and Ec Eq. 3.3.6-1). Both idealise through FIRST REINFORCING BAR YIELD with equal areas BEYOND it
+(SGS 8.5 / SDC 5.3.6.3) and take εsuR from the extreme tension bar. Service and generic confined models unchanged.
+Open points in OPEN_VERIFICATION_ITEMS MP4.
+
+---
+
+## Appendix B5: below-range values use the first row/column — 2026-12-04 (B5-LB)
+
+Reverses the lower-bound part of D19 (user decision). Tables B5.2-1/-2 label the first row/column "≤ 0.075",
+"≤ −0.20", "≤ 5" and CB5.2 applies a cell over a range of values, so `lookup_b5` now uses the first
+row/column below the printed range (with a `note`, shear key `b5_table_note`). Values above the tables
+still make Method 3 "not applicable". Golden: 37 active sections and 580 rows gain a Method 3 result;
+no status changed. Pinned `tests/test_shear_methods.py::test_b5lb_*`. Do not restore the D19 lower bounds.
+
+---
+
+## Circular PT flexure by strain compatibility — 2026-12-04 (C10)
+
+`circ_engine._flex_state` replaced fps = fpu(1 − k·c/dp) (§5.6.3.1.1, rectangular/flanged only) with strain
+compatibility (§5.6.3.2.4), the same tendon model as the circular P-M curve: εp = fpe/Ep + 0.003(dp − c)/c,
+fps = min(|εp|·Ep, fpy). A tendon above the NA now stays in the equilibrium (it was dropped, which was
+unconservative: D = 36 in, dp = 6 in: Mr 9818 → 9591 kip-in). Single-section Mr = P-M curve at P = 0 (≤ 0.2 %).
+fpe must be entered: with fpe = 0 the tendon stress comes from the flexural strain only. Removed from
+`CIRC_UNVERIFIED`. Pinned `tests/test_circular.py::test_c10_*`.
+
+---
+
+## Effective moment of inertia: BDS-10 Table 5.6.3.5.2a-1 — 2026-12-04 (IE1, IE2)
+
+- **IE1:** Service I<sub>eff</sub> now follows BDS-10 Table 5.6.3.5.2a-1 (Bischoff & Scanlon; table image supplied by
+  the user) instead of Branson's cubic: I<sub>e</sub> = I<sub>g</sub> for M<sub>a</sub> ≤ (2/3)M<sub>cr</sub>, else
+  I<sub>e</sub> = I<sub>cr</sub> / [1 − ((2/3)M<sub>cr</sub>/M<sub>a</sub>)²(1 − I<sub>cr</sub>/I<sub>g</sub>)], M<sub>cr</sub> = f<sub>r</sub>I<sub>g</sub>/y<sub>t</sub>
+  (Eq. 5.6.3.5.2a-1). `calc_engine.ieff_table`, used by rect/I and `circ_engine`. Panels and report §13.3 relabelled;
+  the report no longer cites the non-existent "Eq. 5.6.3.5.2-1". Golden: only 20 `flexure.Ieff` values changed, all
+  lower (0.38–0.95×); baseline regenerated after review.
+- **IE2:** prestressed sections — I<sub>eff</sub> = I<sub>g</sub> when the Service III tension check passes
+  (Art. 5.6.3.5.2a: "may be calculated based on I<sub>g</sub>"), else `None` shown as "n/a — cracked-section analysis
+  needed". `calc_engine.ieff_with_prestress`, new flexure keys `Ieff_basis` / `Ieff_srv3`. Golden values unchanged
+  (all 60 PT cases pass Service III); baseline regenerated for the new keys.
+- Pinned `tests/test_aashto_ch5_verified.py::test_ie1_*`, `test_ie2_*`.
+
+---
+
+## Display units ≠ kip/in: PT path and saved-state demand rows — 2026-12-04 (BT3)
+
+Only affected the app when the display units were not kip/in. BT3 as first logged (f<sub>pe</sub> /
+f′<sub>ci</sub> sent raw) was not a defect: `fpe_input`, `pt_fci`, `pt_fci_chk` are fixed-ksi fields
+(never unit-switched). The defects found and fixed in `index.html`:
+
+- `pt_H` (humidity, %) was listed in `INPUT_FIELD_KINDS` as a length → 70 % became 5.83 "ft" and was
+  sent to `pt_engine` as H. Removed from the map (and from the batch mirror `batch/form.py`).
+- `runPtCalc` sent h, b, E<sub>p</sub>, f′c, w<sub>c</sub>, f<sub>pj</sub> in display units (now `VE()`);
+  `syncApsToTab` built A<sub>ps</sub> (fixed in²) from the display strand area; PT parabola defaults and the
+  tendon chart used the display depth (`_secDepthUI` now returns in).
+- `pushPtToRow` wrote the profile's d<sub>p</sub> (in), f<sub>pe</sub> (ksi), V<sub>p</sub> (kip) into display-unit
+  demand cells / `dp_input` unconverted, and looked up the profile at the raw x. User decision: x stays
+  in the display length unit and is converted to ft for the profile lookup (also in the PT results table).
+- Saved section states keep demand rows in display units; `computeDCsForState`, `computeDCsCirc` and the
+  Project Summary sent them to the engine raw. New `_stateDemandRowsToEngine(state)`.
+- Service-subtab headers (x, y<sub>p</sub>, f<sub>pe</sub>, V<sub>p</sub>, P<sub>s</sub>, M<sub>s</sub>) were hard-coded
+  ft / in / ksi / kip / k-in; they now follow the display units like the Strength subtab.
+- Report "Additional A<sub>s</sub> needed" and the torsion stirrup spacing used f<sub>y</sub> / s in display units.
+
+Behaviour note: before the fix the Service subtab labelled x in ft while the Strength subtab labelled it in
+the display length (in by default) and the PT lookup used the raw number as ft. Projects that entered x in
+ft with in display units now need x in in (x × 12).
+
+Pinned: `tests/test_section_units_contract.py` (5 new tests; all fail on the old file). Browser check
+(lbf/ft vs kip/in): the `calculate_pt` payload is identical apart from the existing 4-decimal rounding
+of unit-switched fields (see U1 in OPEN_VERIFICATION_ITEMS.md).
+
+---
+
 ## Column on Shaft tab — 2026-10-19 (feature, branch `feature/column-on-shaft`)
 
 New tab: paste CSiBridge "Element Forces - Frames" output, design the column and shaft cages with the
@@ -67,7 +166,7 @@ verification scripts) PASSES.
 | D3/D4 | `fr = 0.24·λ·√fc'` (per AASHTO 5.4.2.6). λ multiplier was missing. | Lightweight concrete: lower Mcr, lower service stress threshold, slightly different εs. NW unchanged. |
 | D15 | `Av_min` and `min_trans = 0.0316·λ·√fc'·bv·s/fy` (per 5.7.2.5-1). λ missing. 3 sites. | Lightweight: easier to satisfy min transverse. NW unchanged. |
 | D17 | I-section torsion: `Tcr` uses full Acp/pc; `Ao` uses web-only sub-section (Acp_web=bw·h, pc_web=2(bw+h), be_web=Acp_web/pc_web, Ao=(bw−be_web)·(h−be_web)). 3 sites. Drops the previous `max(...)` heuristic. | I-section with torsion considered: lower Ao → lower Tn → higher torsion utilization (more conservative). Rectangular unchanged. |
-| D19 | `lookup_b5` invalidates Method 3 for ANY out-of-bounds input (vu/fc, sxe, εx<−0.20) instead of silently clamping; reason string surfaces in the report. | Method 3 may now be flagged "not applicable" in cases that previously got an extrapolated edge-value answer. Methods 1 and 2 unchanged. |
+| D19 | `lookup_b5` invalidates Method 3 for ANY out-of-bounds input (vu/fc, sxe, εx<−0.20) instead of silently clamping; reason string surfaces in the report. **Lower bounds reversed 2026-12-04 (B5-LB):** below-range values use the first row/column; upper bounds still invalidate. | Method 3 may now be flagged "not applicable" in cases that previously got an extrapolated edge-value answer. Methods 1 and 2 unchanged. |
 
 **Display/UI changes:**
 

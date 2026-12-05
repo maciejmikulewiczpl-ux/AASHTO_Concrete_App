@@ -109,3 +109,49 @@ def test_m3_method1_scope_flag(sec, dem, ok, reason):
     _, res = _run(sec, dem)
     assert res["shear"]["m1_applicable"] is ok
     assert reason in res["shear"]["m1_na_reason"]
+
+# IE1 (2026-12-04): BDS-10 Table 5.6.3.5.2a-1 (user-supplied table image) replaces Branson.
+def test_ie1_table_5_6_3_5_2a_1_hand_values():
+    from calc_engine import ieff_table
+    Ig, Icr, Mcr = 1000.0, 200.0, 300.0
+    assert ieff_table(150.0, Mcr, Ig, Icr) == Ig                 # Ma < (2/3)Mcr
+    assert ieff_table(200.0, Mcr, Ig, Icr) == Ig                 # Ma = (2/3)Mcr (boundary -> Ig)
+    # Ma = 400: Icr / [1 - (200/400)^2 (1 - 0.2)] = 200 / 0.8 = 250 (Branson would give 537.5)
+    assert ieff_table(400.0, Mcr, Ig, Icr) == pytest.approx(250.0)
+    assert ieff_table(-400.0, Mcr, Ig, Icr) == pytest.approx(250.0)  # hogging: magnitude
+    assert ieff_table(1e9, Mcr, Ig, Icr) == pytest.approx(Icr, rel=1e-6)
+
+
+def test_ie1_engine_uses_table_with_eq_5_6_3_5_2a_1_mcr():
+    import math
+    for Ms in (100.0, 1500.0, 3000.0, 9000.0):
+        I, res = _run(RECT, demand(Mu=3000, Vu=80, Ms=Ms))
+        fl = res["flexure"]
+        Mcr = 0.24 * math.sqrt(I["fc"]) * fl["Ig"] / (I["h"] / 2)   # fr*Ig/yt, rectangular yt = h/2
+        if Ms <= 2 / 3 * Mcr:
+            expect = fl["Ig"]
+        else:
+            expect = fl["Icr"] / (1 - (2 / 3 * Mcr / Ms) ** 2 * (1 - fl["Icr"] / fl["Ig"]))
+        assert fl["Ieff"] == pytest.approx(expect, rel=1e-9), Ms
+
+
+# IE2 (2026-12-04, user decision): prestressed -> Ig when the Service III tension check passes
+# (Art. 5.6.3.5.2a last paragraph), else no table value (cracked-section analysis needed).
+@pytest.mark.parametrize("Ms", [0.0, 3000.0, 8000.0, -3000.0])
+def test_ie2_prestressed_ieff_follows_service_iii_tension(Ms):
+    _, res = _run(dict(RECT, **PT), demand(Mu=3000, Vu=80, Ms=Ms, load_case="service_III"))
+    fl, row = res["flexure"], res["row_results"][0]
+    assert row["ptStressStatus"] in ("OK", "NG", "NOT_ALLOWED")
+    assert fl["Ieff_srv3"] == row["ptStressStatus"]          # same check as the row's Service III
+    if row["ptStressStatus"] == "OK":
+        assert fl["Ieff_basis"] == "pt_uncracked" and fl["Ieff"] == fl["Ig"]
+    else:
+        assert fl["Ieff_basis"] == "pt_cracked" and fl["Ieff"] is None
+
+
+def test_ie2_both_outcomes_occur_and_nonprestressed_uses_table():
+    ok = _run(dict(RECT, **PT), demand(Mu=3000, Vu=80, Ms=3000))[1]["flexure"]
+    ng = _run(dict(RECT, **PT), demand(Mu=3000, Vu=80, Ms=8000))[1]["flexure"]
+    assert (ok["Ieff_basis"], ng["Ieff_basis"]) == ("pt_uncracked", "pt_cracked")
+    np_ = _run(RECT, demand(Mu=3000, Vu=80, Ms=3000))[1]["flexure"]
+    assert np_["Ieff_basis"] == "table" and np_["Ieff_srv3"] is None

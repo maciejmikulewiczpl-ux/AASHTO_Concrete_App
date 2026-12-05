@@ -35,6 +35,8 @@ FORM_DEFAULTS: dict[str, str | bool] = {
     "pt_srv3_tens_case": "moderate", "pt_phi_w": "1.00", "pt_fci_chk": "4.0", "pt_fci": "4.0",
     # Service
     "crack_mode": "capped",
+    # Shear: Vp (prestress shear component) mode, M7
+    "vp_mode": "beneficial",
 }
 
 # data-factor names of the .factor-ovr-cb checkboxes, in page order (index.html ~510-540).
@@ -57,7 +59,7 @@ FIELD_KINDS: dict[str, str] = {
     "wc": "unit_weight",
     "shear_s": "length", "s_torsion": "length", "at_add_s": "length", "duct_dia": "length",
     "pt_fpj": "stress", "pt_fpe": "stress",
-    "delta_set": "length", "pt_H": "length",
+    "delta_set": "length",
     "pt_M_sw": "moment",
     "strand_area": "area",
     "dp_input": "length",

@@ -136,25 +136,24 @@ def lookup_b5(has_min_av, ex, vufc, sxe):
     """Look up θ and β from AASHTO LRFD 10th Ed Appendix B5 tables.
 
     Returns dict with either:
-      {'valid': True, 'theta': float, 'beta': float}  — input in-bounds
-      {'valid': False, 'reason': str}                  — input out-of-bounds
+      {'valid': True, 'theta': float, 'beta': float, 'note': str}  — inside or below the table range
+      {'valid': False, 'reason': str}                              — above the table range
 
-    Per audit 2026-05-14 (D19): ANY out-of-bounds input invalidates Method 3.
-    The previous behavior silently clamped vu/fc, sxe, and εx<−0.20 to the
-    table edges; only εx>max_ex was flagged. Silent clamping for vu/fc above
-    the upper bound was the most dangerous case (under-predicted θ).
+    D19 (2026-05-14) made ANY out-of-bounds input invalid. B5-LB (2026-12-04, user decision) reverses the
+    lower bounds: the printed Tables B5.2-1/-2 label the first row/column "≤ 0.075", "≤ −0.20", "≤ 5" and
+    CB5.2 applies a cell over a range of values, so values below them use the first row/column (interp_b5
+    clamps). Upper bounds (vu/f'c > 0.250, εx above the last column, sxe > 80 in) stay invalid.
     """
     ex1000 = ex * 1000
+    notes = []
     if ex1000 < -0.20:
-        return {'valid': False,
-                'reason': f'εx·1000 = {ex1000:.3f} below table min (−0.20)'}
+        notes.append(f'εx·1000 = {ex1000:.3f} ≤ −0.20 → first column')
     if has_min_av:
         if ex1000 > 1.00:
             return {'valid': False,
                     'reason': f'εx·1000 = {ex1000:.3f} above Table B5.2-1 max (+1.00)'}
         if vufc < 0.075:
-            return {'valid': False,
-                    'reason': f'vu/fc = {vufc:.3f} below Table B5.2-1 min (0.075)'}
+            notes.append(f'vu/fc = {vufc:.3f} ≤ 0.075 → first row of Table B5.2-1')
         if vufc > 0.250:
             return {'valid': False,
                     'reason': f'vu/fc = {vufc:.3f} above Table B5.2-1 max (0.250) — section likely overstressed'}
@@ -164,13 +163,13 @@ def lookup_b5(has_min_av, ex, vufc, sxe):
             return {'valid': False,
                     'reason': f'εx·1000 = {ex1000:.3f} above Table B5.2-2 max (+2.00)'}
         if sxe < 5:
-            return {'valid': False,
-                    'reason': f'sxe = {sxe:.2f} in below Table B5.2-2 min (5 in)'}
+            notes.append(f'sxe = {sxe:.2f} in ≤ 5 in → first row of Table B5.2-2')
         if sxe > 80:
             return {'valid': False,
                     'reason': f'sxe = {sxe:.2f} in above Table B5.2-2 max (80 in)'}
         result = interp_b5(B5_T2_SXE_ROWS, B5_T2_EX_COLS, B5_T2_THETA, B5_T2_BETA, sxe, ex1000)
     result['valid'] = True
+    result['note'] = '; '.join(notes)
     return result
 
 
@@ -233,6 +232,46 @@ def phi_flex_overrides(I):
     return fo.get("phi_c_f"), fo.get("phi_f_f")
 
 
+def vp_effective(I, Vp):
+    """M7 (2026-12-04, user decision): vp_mode "beneficial" (default) uses the row Vp as entered (positive =
+    resisting, Art. 5.7.3.3; a negative entry stays detrimental); "ignore" takes Vp = 0."""
+    return 0.0 if (I.get("vp_mode") or "beneficial") == "ignore" else (Vp or 0.0)
+
+
+def crack_layer(I, side):
+    """Art. 5.6.7: "the spacing, s, of nonprestressed reinforcement in the layer closest to the tension face".
+    side 'bot' | 'top' (service tension face) -> (n, db, s, note). Multi-row: the row nearest that face.
+    s = entered spacing (spacing mode) or c/c over the clear width b - 2·cover - 2·d_stirrup - db.
+    One bar: s = width of the tension face (F5b, user decision 2026-12-04; judgement - the ACI 318
+    convention, no AASHTO rule)."""
+    rows = [r for r in (I.get(f"mr_rows_{side}") or []) if r.get("n")]
+    s_in = None
+    if rows:
+        r = max(rows, key=lambda r: r["d"]) if side == "bot" else min(rows, key=lambda r: r["d"])
+        n, db, s_in = int(r["n"]), r.get("db") or I[f"bar_d_{side}"], r.get("s")
+    else:
+        n, db, s_in = int(round(I.get(f"nBars_{side}") or 0)), I[f"bar_d_{side}"], I.get(f"s_bar_{side}")
+    if s_in and s_in > 0:
+        return n, db, s_in, "entered spacing"
+    if n > 1:
+        dst = I["shBar_d"] if I.get("Av", 0) > 0 else 0
+        return n, db, (I["b"] - 2 * I["cover"] - 2 * dst - db) / (n - 1), ""
+    return n, db, I["b"], "single bar: s = width of the tension face (judgement, not AASHTO text)"
+
+
+def crack_applies(I, Ms, Ps, fr):
+    """Art. 5.6.7 scope: "tension in the cross-section exceeds 80 percent of the modulus of rupture ... at the
+    applicable service limit state" -> (f_t, applies). Gross-section extreme-fibre stress on the Ms tension
+    face (tension +) with Ps and the effective prestress fpe·Aps at the row's dp."""
+    h, yb_c = I["h"], I["yb_centroid"]
+    P = (I.get("fpe", 0) or 0) * I.get("Aps", 0) if I.get("hasPT") else 0.0
+    dp = I.get("dp", 0) or 0
+    e = (dp - yb_c) if (P > 0 and dp > 0) else 0.0
+    f_top, f_bot = _pt_fiber_stress(P, Ms, I["Ag"], I["Ig"], e, yb_c, h - yb_c, Ps_kip=Ps)
+    f_t = f_bot if Ms >= 0 else f_top
+    return f_t, f_t > 0.8 * fr
+
+
 def phi_cc_of(I):
     """Compression-controlled φ: 0.75 (5.5.4.2) unless overridden (phi_c_f)."""
     pc = phi_flex_overrides(I)[0]
@@ -244,6 +283,33 @@ def phi_cc_of(I):
 def _ec_aashto(fc, K1=1.0, wc=0.145):
     """AASHTO LRFD 5.4.2.4-1: Ec = 120000 * K1 * wc^2 * f'c^0.33  (ksi; wc in kcf)."""
     return 120000.0 * K1 * (wc ** 2) * (fc ** 0.33)
+
+
+def ieff_table(Ma, Mcr, Ig, Icr):
+    """BDS-10 Table 5.6.3.5.2a-1 (Bischoff & Scanlon 2008; user-supplied table image 2026-12-04):
+    Ma <= (2/3)Mcr -> Ie = Ig;  else Ie = Icr / [1 - ((2/3)Mcr/Ma)^2 * (1 - Icr/Ig)], capped at Ig."""
+    Ma = abs(Ma)
+    if Ig <= 0 or Ma <= (2.0 / 3.0) * Mcr:
+        return Ig
+    den = 1.0 - ((2.0 / 3.0) * Mcr / Ma) ** 2 * (1.0 - Icr / Ig)
+    return min(Icr / den, Ig) if den > 0 else Ig
+
+
+def ieff_with_prestress(I, Ms, Ps, Ig, Ieff_tab):
+    """I_eff basis (IE2, user decision 2026-12-04). Table 5.6.3.5.2a-1 is stated "For nonprestressed
+    members"; Art. 5.6.3.5.2a: "For prestressed members meeting the tensile stress limits of Article
+    5.9.2.3.2b, instantaneous deflections may be calculated based on Ig."  Prestressed: Service III
+    tension check (gross section, row Ms / Ps / fpe / dp) OK -> Ig; else None (cracked-section analysis
+    needed; the table's Mcr = fr*Ig/yt ignores prestress).  Returns (Ieff, basis, srv3_status)."""
+    Aps = I.get("Aps", 0) or 0
+    if not (Aps > 0 and I.get("hasPT")):
+        return Ieff_tab, "table", None
+    fpe = I.get("fpe", 0) or 0
+    chk = _pt_row_service_check(I, "service_III", 0.0, fpe * Aps, Ms, I.get("dp", 0) or 0,
+                                Ps_kip=Ps, fpe_used=fpe, Aps_used=Aps)
+    if chk["status"] == "OK":
+        return Ig, "pt_uncracked", chk["status"]
+    return None, "pt_cracked", chk["status"]
 
 
 def derive_constants(I):
@@ -1852,8 +1918,10 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
     min_flex_ok = Mr >= Mcond
 
     # ── Crack control (5.6.7) ──
+    # Service tension face (Ms side) layer closest to it (F5b/D-C1 2026-12-04; was the Mu-side bar).
     # dc to the bar centre: cover is clear to the stirrup, as in the UI's auto d (M1)
-    dc = cover + (I["shBar_d"] if I["Av"] > 0 else 0) + bar_d_tens / 2
+    ck_n, ck_db, ck_s, ck_note = crack_layer(I, "bot" if Ms >= 0 else "top")
+    dc = cover + (I["shBar_d"] if I["Av"] > 0 else 0) + ck_db / 2
     beta_s = 1 + dc / (0.7 * (h - dc)) if (h - dc) > 0 else 1
     fss_simp = 0.6 * fy_long
     s_crack = (700 * gamma_e) / (beta_s * fss_simp) - 2 * dc if (beta_s * fss_simp) > 0 else 0
@@ -1955,11 +2023,14 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
         fss_used, s_crack = fss_actual, s_crack_actual
     else:
         fss_used, s_crack = fss_simp, s_crack_capped
+    crack_f_t, crack_applies_v = crack_applies(I, Ms, Ps, fr)
+    crack_ok = (not crack_applies_v) or (s_As <= 0) or (
+        s_crack > 0 and ck_s <= s_crack and fss_actual <= 0.6 * fy_long)
 
     # Full equation breakdown for the crack-control report
     breakdown_crack = EqBreakdown("Crack Control per AASHTO 5.6.7")
     breakdown_crack.add(
-        f"dc = cover + d_bar/2 = {fmt_num(cover, 2)} + {fmt_num(bar_d_tens, 3)}/2",
+        f"dc = cover + d_bar/2 = {fmt_num(cover, 2)} + {fmt_num(ck_db, 3)}/2",
         "distance from extreme tension fiber to centroid of outermost bar",
         dc, "in")
     breakdown_crack.add(
@@ -1988,6 +2059,15 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
         f"crack_mode = '{crack_mode}'",
         f"governing s_crack = {fmt_num(s_crack, 2)} in",
         s_crack, "in")
+    breakdown_crack.add(
+        "f_t (gross section, service tension face, incl. Ps and prestress) vs 0.8·fr",
+        f"0.8·fr = {fmt_num(0.8 * fr, 3)} ksi → {'5.6.7 applies' if crack_applies_v else '5.6.7 does not apply'}",
+        crack_f_t, "ksi")
+    breakdown_crack.add(
+        f"s (layer closest to the tension face, {ck_n} bar{'s' if ck_n != 1 else ''}"
+        + (f"; {ck_note}" if ck_note else "") + ")",
+        f"s {'≤' if ck_s <= s_crack else '>'} s_crack = {fmt_num(s_crack, 2)} in",
+        ck_s, "in")
 
     # Ig — gross moment of inertia (compute before Ieff)
     if is_rect:
@@ -2005,12 +2085,11 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
               + b * hf_bot ** 3 / 12 + A3 * (yb_g - y3) ** 2)
         yt_serv = max(yb_g, h - yb_g)
 
-    # Ieff — Branson's equation: Ie = (Mcr/Ma)^3 * Ig + [1-(Mcr/Ma)^3] * Icr
+    # Ieff — BDS-10 Table 5.6.3.5.2a-1 (Bischoff & Scanlon); Mcr = fr*Ig/yt, Eq. 5.6.3.5.2a-1
     Mcr_serv = fr * Ig / yt_serv if yt_serv > 0 else 0
     Ma = abs(M_total_serv) if abs(M_total_serv) > 0 else 1e-10
-    ratio = min(Mcr_serv / Ma, 1.0) if Ma > 0 else 1.0
-    Ieff = ratio ** 3 * Ig + (1 - ratio ** 3) * Icr
-    Ieff = min(Ieff, Ig)  # cannot exceed Ig
+    Ieff = ieff_table(Ma, Mcr_serv, Ig, Icr)
+    Ieff, Ieff_basis, Ieff_srv3 = ieff_with_prestress(I, Ms, Ps, Ig, Ieff)
 
     # ── Phi factor details ──
     if code_edition == "CA":
@@ -2073,11 +2152,13 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
         "breakdown_crack": breakdown_crack.to_dict(),
         # Spacing
         "s_min_ck": s_min_ck, "s_max_ck": s_max_ck,
+        "crack_s_bar": ck_s, "crack_n_bars": ck_n, "crack_s_note": ck_note,
+        "crack_f_t": crack_f_t, "crack_f_lim": 0.8 * fr, "crack_applies": crack_applies_v, "crack_ok": crack_ok,
         # Cracked section
         "n_mod": n_mod, "nAs": nAs, "n_pt": n_pt, "nAps": nAps,
         "c_cr": c_cr, "Icr": Icr,
         "M_serv": M_serv, "addlBM": addlBM, "fss": fss, "fps_serv": fps_serv,
-        "eps_rb": eps_rb, "curv": curv, "Ieff": Ieff, "Ig": Ig,
+        "eps_rb": eps_rb, "curv": curv, "Ieff": Ieff, "Ieff_basis": Ieff_basis, "Ieff_srv3": Ieff_srv3, "Ig": Ig,
         # Service sign (based on Ms, independent of Mu)
         "serv_comp_face": s_comp_face, "serv_ds": s_ds,
         "serv_d_s_comp": s_d_s_comp, "serv_As_comp": s_As_comp,
@@ -2600,7 +2681,7 @@ def do_shear(I, flex, Pu, Mu, Vu, Tu, Vp, tors_info=None):
     Vr2 = phi_v * Vn2
 
     # METHOD 3: Appendix B5 Iterative
-    vu_b5 = abs(Vu - phi_v * Vp) / (phi_v * bv * dv) if (phi_v * bv * dv) != 0 else 0
+    vu_b5 = abs(abs(Vu) - phi_v * Vp) / (phi_v * bv * dv) if (phi_v * bv * dv) != 0 else 0
     vufc = vu_b5 / fc if fc > 0 else 0
     # Act for B5: area on tension side (same logic as Act_gp)
     if is_rect:
@@ -2614,6 +2695,7 @@ def do_shear(I, flex, Pu, Mu, Vu, Tu, Vp, tors_info=None):
     b5_max_ex = 0.001 if has_min_av else 0.002
     th3, bt3, ex_b5, n_iter, b5_valid = 30, 2, 0, 0, True
     b5_invalid_reason = ""  # populated when b5_valid becomes False
+    b5_table_note = ""  # B5-LB: values below the printed range use the first row/column
     # B5 intermediate values (saved from final iteration for reporting)
     b5_ex_num = 0
     b5_denom_used = 0
@@ -2655,6 +2737,7 @@ def do_shear(I, flex, Pu, Mu, Vu, Tu, Vp, tors_info=None):
             b5_valid = False
             b5_invalid_reason = tbl['reason']
             break
+        b5_table_note = tbl.get('note', '')
         th_new, bt_new = tbl["theta"], tbl["beta"]
         if abs(th_new - th3) < 0.01 and abs(bt_new - bt3) < 0.001:
             th3, bt3 = th_new, bt_new
@@ -2774,7 +2857,7 @@ def do_shear(I, flex, Pu, Mu, Vu, Tu, Vp, tors_info=None):
     sh_reqd = abs(Vu) > 0.5 * phi_v * (Vc2 + Vp)
 
     # Max spacing (5.7.2.6)
-    vu = abs(Vu - phi_v * Vp) / (phi_v * bv * dv) if (phi_v * bv * dv) > 0 else 0
+    vu = abs(abs(Vu) - phi_v * Vp) / (phi_v * bv * dv) if (phi_v * bv * dv) > 0 else 0
     s_max_sh = min(0.8 * dv, 24) if vu < 0.125 * fc else min(0.4 * dv, 12)
 
     # Longitudinal reinforcement (5.7.3.5-1 without torsion, 5.7.3.6.3-1 with torsion)
@@ -2923,6 +3006,7 @@ def do_shear(I, flex, Pu, Mu, Vu, Tu, Vp, tors_info=None):
         # Method 3
         "th3": th3, "bt3": bt3, "ex_b5": ex_b5, "n_iter": n_iter, "b5_valid": b5_valid,
         "b5_invalid_reason": b5_invalid_reason,
+        "b5_table_note": b5_table_note,
         "vu_b5": vu_b5, "vufc": vufc, "Act": Act, "b5_max_ex": b5_max_ex,
         "b5_ex_num": b5_ex_num, "b5_denom_used": b5_denom_used,
         "b5_ex_neg_recalc": b5_ex_neg_recalc, "b5_Vterm": b5_Vterm, "b5_cot_th": b5_cot_th,
@@ -3346,7 +3430,7 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
     Vr2 = phi_v * min(Vn2_uncapped, Vnmax)
 
     # Method 3
-    vu_b5 = abs(Vu - phi_v * Vp) / (phi_v * bv * dv) if (phi_v * bv * dv) > 0 else 0
+    vu_b5 = abs(abs(Vu) - phi_v * Vp) / (phi_v * bv * dv) if (phi_v * bv * dv) > 0 else 0
     vufc = vu_b5 / fc if fc > 0 else 0
     if is_rect:
         Act = b * h / 2
@@ -3431,19 +3515,23 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
     Tn = 2 * Ao * (At_s_avail_row + At_s_additional) * fy_trans * cott * lambda_duct if (At_s_avail_row + At_s_additional) > 0 else 0
     Tr = phi_v * Tn
 
-    # Crack status — use Ms sign for service steel assignment
+    # Crack status — Ms side throughout (F5b/D-C1, 2026-12-04): layer closest to the service tension face,
+    # 5.6.7 applicability (gross tension > 0.8 fr), spacing s vs Eq. 5.6.7-1 with the selected fss mode.
     if Ms >= 0:
         s_As_r = As_bot; s_ds_r = d_bot
         s_dp_r = dp_orig
     else:
         s_As_r = As_top; s_ds_r = h - d_top
         s_dp_r = h - dp_orig if dp_orig > 0 else 0
-    dc = cover + (I["shBar_d"] if I["Av"] > 0 else 0) + bar_d_tens / 2
+    ck_n_r, ck_db_r, ck_s_r, _ck_note_r = crack_layer(I, "bot" if Ms >= 0 else "top")
+    dc = cover + (I["shBar_d"] if I["Av"] > 0 else 0) + ck_db_r / 2
     beta_s_val = 1 + dc / (0.7 * (h - dc)) if (h - dc) > 0 else 1
     fss_simp = 0.6 * fy_long
     s_crack_val = (700 * gamma_e) / (beta_s_val * fss_simp) - 2 * dc if (beta_s_val * fss_simp) > 0 else 0
+    fr_ck = 0.24 * I.get("lam", 1.0) * math.sqrt(fc) if fc > 0 else 0
+    crack_f_t_r, crack_applies_r = crack_applies(I, Ms, Ps, fr_ck)
     crack_status = "OK"
-    if s_As_r > 0 and nBars > 1:
+    if s_As_r > 0 and crack_applies_r:
         nAs_c = s_As_r * n_mod
         n_pt_c = Ept / Ec if Aps > 0 and Ec > 0 else 0
         nAps_c = Aps * n_pt_c
@@ -3479,7 +3567,9 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
                        + Ps / (nAs_c + nAps_c + A_conc_c) * n_mod)
         if fss_act > 0.6 * fy_long:
             crack_status = "NG"
-        if s_crack_val <= 0:
+        if (I.get("crack_mode") or "capped") == "actual":
+            s_crack_val = ((700 * gamma_e) / (beta_s_val * fss_act) - 2 * dc) if fss_act > 0 else s_crack_val
+        if s_crack_val <= 0 or ck_s_r > s_crack_val:
             crack_status = "NG"
 
     # Per-row PT service-stress check (AASHTO LRFD 10th Ed. §5.9.2.3).
@@ -3628,7 +3718,8 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
         "Vn1_uncapped": Vn1_uncapped, "Vn1_capped": Vn1_capped,
         "Vn2_uncapped": Vn2_uncapped, "Vn2_capped": Vn2_capped,
         "Vn3_uncapped": Vn3_uncapped, "Vn3_capped": Vn3_capped,
-        "crackStatus": crack_status, "flexStatus": flex_status, "pmOutside": pm_outside, "shearStatus": shear_status,
+        "crackStatus": crack_status, "crackS": ck_s_r, "crackSlim": s_crack_val, "crackApplies": crack_applies_r,
+        "flexStatus": flex_status, "pmOutside": pm_outside, "shearStatus": shear_status,
         "ptStressStatus": pt_stress_status,
         "ptStressFtop": pt_stress_ftop, "ptStressFbot": pt_stress_fbot,
         "pt_stress": pt_stress_result,
@@ -3664,7 +3755,7 @@ def calculate_all(raw_inputs, demand_rows, active_row_idx):
     Mu = dr.get("Mu", 0)
     Vu = dr.get("Vu", 0)
     Tu = dr.get("Tu", 0)
-    Vp = dr.get("Vp", 0)
+    Vp = vp_effective(raw_inputs, dr.get("Vp", 0))
     Ms = dr.get("Ms", 0)
     Ps = dr.get("Ps", 0)
 
@@ -3730,7 +3821,7 @@ def calculate_all(raw_inputs, demand_rows, active_row_idx):
         cap = compute_row_capacities(
             I, row_pm_sag, row_pm_hog,
             dr_row.get("Pu", 0), dr_row.get("Mu", 0), dr_row.get("Vu", 0),
-            dr_row.get("Tu", 0), dr_row.get("Vp", 0),
+            dr_row.get("Tu", 0), vp_effective(raw_inputs, dr_row.get("Vp", 0)),
             dr_row.get("Ms", 0), dr_row.get("Ps", 0),
             dr_row=dr_row,
         )
@@ -3752,7 +3843,7 @@ def calculate_all(raw_inputs, demand_rows, active_row_idx):
             "bar_d_top": I["bar_d_top"], "bar_d_bot": I["bar_d_bot"],
             "Aps": I["Aps"],
             "isRect": I["isRect"], "bw": I["bw"],
-            "hasPT": I["hasPT"],
+            "hasPT": I["hasPT"], "vp_mode": I.get("vp_mode") or "beneficial",
             "ecl": I["ecl"], "etl": I["etl"], "alpha1": I["alpha1"], "beta1": I["beta1"],
             "kc": I["alpha1"],  # kc per Eq. 5.6.4.4-3 (same formula as α₁)
             "phi_v": I["phi_v"], "gamma_e": I["gamma_e"], "lam": I["lam"],

@@ -42,7 +42,7 @@ class Api:
 
     def moment_curvature(self, payload_json):
         """JS: pywebview.api.moment_curvature(JSON.stringify({inputs, demandRows, activeRow, options}))
-        options: model 'service' | 'confined' | 'sgs', expected_concrete, expected_steel (default nominal),
+        options: model 'service' | 'confined' | 'sgs' | 'sdc', expected_concrete, expected_steel (default nominal),
         P_override (kip, + tension; blank/None = active row Ps).
         Uses Ms / Ps of the active demand row."""
         try:

@@ -15,6 +15,8 @@ wording); no AASHTO equation is implemented here. Concrete model:
              (approximation, OPEN_VERIFICATION_ITEMS MP1).
 Strengths are nominal by default; expected_concrete -> f'ce = 1.3 f'c, expected_steel -> A706 fye = 68/60 fy,
 fue = 95/60 fy (nominal fu = 1.5 fy).
+Seismic code presets 'sgs' (AASHTO SGS 3rd Ed.) and 'sdc' (Caltrans SDC 2.1): confined model with each code's
+expected materials (SEISMIC_CODES / seismic_steel_props), first reinforcing bar yield and equal areas beyond it.
 Prestressed sections are not supported.
 """
 from __future__ import annotations
@@ -38,6 +40,76 @@ MPA_TO_KSI = 1.0 / 6.894757
 EB_STEP = 1e-5      # strain step for the energy-balance integration
 EB_MAX = 0.1        # search limit for eps_cu
 EPS_SPALL = 0.005   # unconfined spalling strain eps_sp (SGS 3rd Ed. 8.4.4; SDC 2.1 Eq. 3.3.6-6)
+
+# ── Seismic code presets (MP2, 2026-12-04; user: "make the switch so user can choose the model per each
+# code"). Values read from the documents on 2026-12-04:
+#   'sgs' - AASHTO Guide Spec. for LRFD Seismic Bridge Design, 3rd Ed. (2023): Table 8.4.2-1 (A706 and
+#           A615 Grade 60), Eq. 8.4.4-1 f'ce >= 1.3 f'c, 8.4.4 eps_co / eps_sp / Mander eps_cu, 8.5.
+#   'sdc' - Caltrans Seismic Design Criteria 2.1 (January 2025): Table 3.3.3-1 (A706 Grades 60 and 80,
+#           "ASTM A706 reinforcing steel shall be used for seismic applications"), Table 3.3.6-1
+#           (Eq. 3.3.6-1 Ec = 33 w^1.5 sqrt(f'ce) psi, Eq. 3.3.6-4 f'ce = 1.3 f'c >= 5000 psi), 5.3.6.3.
+# Both: elastic line through FIRST REINFORCING BAR YIELD and equal areas BEYOND that point
+# (SGS 8.5, SDC 5.3.6.3); phi_u at eps_cu (extreme confined fibre) or eps_su^R (extreme tension bar).
+SEISMIC_CODES = {
+    "sgs": {"label": "AASHTO SGS 3rd Ed. (2023)", "fce_min": 0.0},
+    "sdc": {"label": "Caltrans SDC 2.1 (Jan 2025)", "fce_min": 5.0},
+}
+_EPS_SH_GR60 = ((8, 0.0150), (9, 0.0125), (11, 0.0115), (14, 0.0075), (99, 0.0050))  # bar no. upper bound
+
+
+def _eps_sh_gr60(bar_no):
+    return next(v for n, v in _EPS_SH_GR60 if bar_no <= n)
+
+
+def seismic_steel_props(code, astm_spec, bar_no, fy):
+    """Expected steel properties for a seismic preset -> (dict(fye, fue, eps_sh, eps_su, eps_su_r), note)."""
+    small = bar_no <= 10
+    astm = astm_spec or "A615_60"
+    gr60 = dict(fye=68.0, fue=95.0, eps_sh=_eps_sh_gr60(bar_no))
+    a706_60 = dict(gr60, eps_su=0.120 if small else 0.090, eps_su_r=0.090 if small else 0.060)
+    if code == "sdc":
+        if astm == "A706_80" or (not astm.startswith("A706") and fy >= 80):
+            props = dict(fye=85.0, fue=112.0, eps_sh=0.0074, eps_su=0.095, eps_su_r=0.07 if small else 0.060)
+        else:
+            props = a706_60
+        note = "" if astm in ("A706_60", "A706_80") else (
+            f"SDC 2.1 §3.3.3 requires ASTM A706 for seismic applications; {astm} selected — "
+            f"A706 Grade {'80' if props['fye'] == 85.0 else '60'} values of Table 3.3.3-1 used.")
+        return props, note
+    if astm == "A706_60":
+        return a706_60, ""
+    if astm == "A615_60":
+        return dict(gr60, eps_su=0.090 if small else 0.060, eps_su_r=0.060 if small else 0.040), ""
+    return (dict(a706_60, fye=68.0 / 60.0 * fy, fue=95.0 / 60.0 * fy),
+            f"SGS Table 8.4.2-1 covers Grade 60 only; {astm}: A706 Grade 60 strains with fye = 68/60·fy, "
+            f"fue = 95/60·fy (not code values).")
+
+
+def _seismic_steel(code, astm_spec, bar_no, fy, Es):
+    props, note = seismic_steel_props(code, astm_spec, bar_no, fy)
+    st = ReinforcingSteel(bar_no=bar_no if bar_no in (3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 18) else 10,
+                          fye=props["fye"], fue=props["fue"], Es=Es)
+    st.eps_sh, st.eps_su, st.eps_su_r = props["eps_sh"], props["eps_su"], props["eps_su_r"]
+    return st, note
+
+
+def _set_Ec(m, Ec):
+    """Replace a Mander model's Ec (and its shape factor r = Ec / (Ec - Esec))."""
+    Esec = getattr(m, "Esec", None) or (m.fcc / m.eps_cc)
+    m.Ec, m.r = Ec, Ec / (Ec - Esec)
+
+
+def _idealise_beyond_fy(phi, M, k_fy, M_fy, phi_u):
+    """Elasto-plastic idealisation per SGS 8.5 / SDC 5.3.6.3: elastic line through first bar yield
+    (k = M_fy/k_fy), Mp from balancing the areas BEYOND first yield:
+    int_{k_fy}^{phi_u} M dphi = k(phiY^2 - k_fy^2)/2 + Mp(phi_u - phiY), phiY = Mp/k  -> (Mp, phiY)."""
+    k = M_fy / k_fy
+    pts = [(k_fy, M_fy)] + [(p, m) for p, m in zip(phi, M) if k_fy < p <= phi_u]
+    area = math.fsum(0.5 * (pts[i][1] + pts[i + 1][1]) * (pts[i + 1][0] - pts[i][0])
+                     for i in range(len(pts) - 1))
+    c = area + 0.5 * M_fy * k_fy
+    Mp = k * (phi_u - math.sqrt(max(phi_u ** 2 - 2.0 * c / k, 0.0)))
+    return Mp, Mp / k
 
 
 def _steel_energy(st, n=4000):
@@ -265,12 +337,21 @@ class _Model:
         return ea, M
 
 
-def _materials(I, model, exp_c, exp_s, tension, linear):
+def _materials(I, model, exp_c, exp_s, tension, linear, code=None):
     fc, Es = I["fc"], I["Es"]
     fc_u = FCE_FACTOR * fc if exp_c else fc
+    if code:
+        fc_u = max(fc_u, SEISMIC_CODES[code]["fce_min"])
     fy_u = FYE_RATIO * I["fy_long"] if exp_s else I["fy_long"]
     fu_u = (FUE_RATIO if exp_s else FU_NOMINAL_RATIO) * I["fy_long"]
     fyh = FYE_RATIO * I["fy_trans"] if exp_s else I["fy_trans"]
+    code_notes = []
+    if code:
+        _p, _n = seismic_steel_props(code, I.get("astm_spec"), 8, I["fy_long"])
+        fy_u, fu_u = _p["fye"], _p["fue"]
+        fyh = seismic_steel_props(code, I.get("astm_spec"), int(I.get("shN") or 4), I["fy_trans"])[0]["fye"]
+        if _n:
+            code_notes.append(_n)
     base = {"fc_used": fc_u, "fy_used": fy_u, "expected_concrete": exp_c, "expected_steel": exp_s}
     if model == "confined":
         fce, fye, fue = fc_u, fy_u, fu_u
@@ -293,19 +374,32 @@ def _materials(I, model, exp_c, exp_s, tension, linear):
                     rho_y = I.get("shear_legs", 2) * a / (s * wc)  # vertical legs
                     rho_x = 2.0 * a / (s * hc)                     # horizontal legs of the closed tie
                     core_m = _NoTension(RectConfined(fce, rho_x, rho_y, fyh))
+        Ec = concrete_modulus(fce)
+        if code == "sdc":
+            w_pcf = 1000.0 * (I.get("wc") or 0.145)
+            Ec = 33.0 * w_pcf ** 1.5 * math.sqrt(1000.0 * fce) / 1000.0  # SDC 2.1 Eq. 3.3.6-1 (psi -> ksi)
+            _set_Ec(cover_m.m, Ec)
+            if core_m is not cover_m:
+                _set_Ec(core_m.m, Ec)
         cache = {}
 
         def steel(n):
             if n not in cache:
-                cache[n] = ReinforcingSteel(bar_no=n if n in (3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 18) else 10,
-                                            fye=fye, fue=fue, Es=Es)
+                if code:
+                    cache[n] = _seismic_steel(code, I.get("astm_spec"), n, I["fy_long"], Es)[0]
+                else:
+                    cache[n] = ReinforcingSteel(bar_no=n if n in (3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 18) else 10,
+                                                fye=fye, fue=fue, Es=Es)
             return cache[n]
         if core_m is not cover_m:
             # eps_cu per Mander (1988a) energy balance (SDC 2.1 C3.3.5, SGS 3rd Ed. 8.4.4), replacing the
             # 0.004 + 1.4 rho_s fyh eps_su / f'cc approximation the material classes compute.
             fuh = (FUE_RATIO if exp_s else FU_NOMINAL_RATIO) * I["fy_trans"]
-            hoop = ReinforcingSteel(bar_no=tr_bar if tr_bar in (3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 18) else 10,
-                                    fye=fyh, fue=fuh, Es=Es)
+            if code:
+                hoop = _seismic_steel(code, I.get("astm_spec"), tr_bar, I["fy_trans"], Es)[0]
+            else:
+                hoop = ReinforcingSteel(bar_no=tr_bar if tr_bar in (3, 4, 5, 6, 7, 8, 9, 10, 11, 14, 18) else 10,
+                                        fye=fyh, fue=fuh, Es=Es)
             if I.get("isCirc"):
                 rho_s = core_m.m.rho_s
             else:
@@ -316,10 +410,10 @@ def _materials(I, model, exp_c, exp_s, tension, linear):
             # never taken as worse than unconfined concrete, eps_sp = 0.005 (SGS 8.4.4, SDC Eq. 3.3.6-6).
             eps_cu = max(eps_cu, EPS_SPALL)
             core_m.eps_cu = core_m.m.eps_cu = eps_cu
-        Ec = concrete_modulus(fce)
         info = dict(base, fu_used=fue, Ec_used=Ec, confined=core_m is not cover_m,
                     fcc=getattr(getattr(core_m, "m", None), "fcc", None),
-                    eps_cu=getattr(core_m, "eps_cu", None))
+                    eps_cu=getattr(core_m, "eps_cu", None), code=code,
+                    code_label=SEISMIC_CODES[code]["label"] if code else None, code_notes=code_notes)
         return cover_m, core_m, steel, Ec, info
     lam = I.get("lam", 1.0)
     fr = 0.24 * lam * math.sqrt(fc_u)
@@ -346,8 +440,9 @@ def moment_curvature_section(raw_inputs, Ms=0.0, Ps=0.0, model="service", expect
                              n_kappa=N_KAPPA, materials=None):
     """M-phi curve and secant stiffnesses. Returns a JSON-ready dict.
 
-    model: 'service' (unconfined, tension to fr), 'confined' (Mander core, no tension) or
-           'sgs' (AASHTO Seismic preset = confined + expected concrete + expected steel).
+    model: 'service' (unconfined, tension to fr), 'confined' (Mander core, no tension),
+           'sgs' (AASHTO SGS 3rd Ed. seismic preset) or 'sdc' (Caltrans SDC 2.1 seismic preset); the
+           presets = confined + expected materials per the code, first-bar-yield idealisation (SEISMIC_CODES).
     materials: legacy alias - 'nominal' = service/nominal, 'expected' = confined with expected concrete+steel.
     """
     if materials is not None:
@@ -356,13 +451,12 @@ def moment_curvature_section(raw_inputs, Ms=0.0, Ps=0.0, model="service", expect
         if materials == "expected":
             model, expected_concrete, expected_steel = "confined", True, True
     preset = None
-    if model == "sgs":
-        # AASHTO Seismic (SGS) style preset: Mander confined core, expected concrete AND steel,
-        # curve ends at the ultimate strain, equal-area elasto-plastic idealisation.
-        # Material values come from seismic_port (Caltrans SDC 2.1 port) - OPEN_VERIFICATION_ITEMS MP2.
-        preset, model, expected_concrete, expected_steel = "sgs", "confined", True, True
+    if model in SEISMIC_CODES:
+        # Seismic code preset: Mander confined core, expected concrete AND steel per the selected code,
+        # curve to the ultimate strain, elasto-plastic idealisation through first bar yield (MP2).
+        preset, model, expected_concrete, expected_steel = model, "confined", True, True
     if model not in ("service", "confined"):
-        raise ValueError(f"model must be 'service', 'confined' or 'sgs', not {model!r}")
+        raise ValueError(f"model must be 'service', 'confined', 'sgs' or 'sdc', not {model!r}")
     I = _prepare(raw_inputs)
     if I.get("hasPT"):
         return {"available": False,
@@ -377,12 +471,14 @@ def moment_curvature_section(raw_inputs, Ms=0.0, Ps=0.0, model="service", expect
     if hog:
         strips, bars = _mirror(strips, bars, h)
         yref = h - yref
-    cover_m, core_m, steel_fn, Ec, info = _materials(I, model, expected_concrete, expected_steel, tension, linear)
+    cover_m, core_m, steel_fn, Ec, info = _materials(I, model, expected_concrete, expected_steel, tension, linear,
+                                                     code=preset)
     mdl = _Model(strips, bars, yref, cover_m, core_m, steel_fn)
     P = -Ps  # compression positive
-    notes = []
+    notes = list(info.get("code_notes") or [])
 
-    st0 = steel_fn(bars[0][2])
+    # Presets: eps_su^R / eps_y of the extreme tension bar (SGS 8.5 / SDC 5.3.6.2); otherwise the first bar.
+    st0 = steel_fn(max(bars, key=lambda b: b[0])[2] if preset else bars[0][2])
     eps_y = getattr(st0, "eps_y", None) or getattr(st0, "eps_ye")
     eps_su = getattr(st0, "eps_limit", None) or getattr(st0, "eps_su_r")
     eps_cu = core_m.eps_cu if confined and info["confined"] else (
@@ -459,10 +555,11 @@ def moment_curvature_section(raw_inputs, Ms=0.0, Ps=0.0, model="service", expect
         except RuntimeError:
             pass
 
-    # First yield: extreme tension steel at eps_y or extreme compression concrete at 0.002
+    # First yield: extreme tension steel at eps_y or extreme compression concrete at 0.002.
+    # Seismic presets: first reinforcing bar yield only (SGS 8.5, SDC 5.3.6.3).
     def fy_margin(k):
         e_c, e_s = limits(mdl.solve_ea(k, P), k)
-        return max(e_s - eps_y, e_c - 0.002)
+        return (e_s - eps_y) if preset else max(e_s - eps_y, e_c - 0.002)
     k_fy = None
     try:
         if fy_margin(phi_u) >= 0:
@@ -474,7 +571,10 @@ def moment_curvature_section(raw_inputs, Ms=0.0, Ps=0.0, model="service", expect
         notes.append("First yield could not be located.")
 
     if k_fy and phi_u > k_fy:
-        Mp, phi_y = _idealise(phi, M, k_fy, out["first_yield"]["M"], phi_u)
+        if preset:
+            Mp, phi_y = _idealise_beyond_fy(phi, M, k_fy, out["first_yield"]["M"], phi_u)
+        else:
+            Mp, phi_y = _idealise(phi, M, k_fy, out["first_yield"]["M"], phi_u)
         # Equal-area bilinear through first yield: Mp/phi_y = My/phi_y' (same EI as first yield).
         out["idealised"] = {"Mp": Mp, "phi_y": phi_y, "EI": Mp / phi_y if phi_y > 0 else None,
                             "Ieff": Mp / phi_y / Ec if phi_y > 0 else None,

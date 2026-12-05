@@ -348,3 +348,16 @@ def test_report_keys_present(trans):
 def test_unverified_list_is_exposed():
     _, res = run()
     assert res["flexure"]["circ"]["unverified"] == CIRC_UNVERIFIED
+
+
+# C10 (2026-12-04): circular PT flexure by strain compatibility (§5.6.3.2.4), same tendon model as the
+# P-M curve -> single-section Mr equals the curve at P = 0 for any tendon position / fpe.
+@pytest.mark.parametrize("dp", [30.0, 18.0, 6.0])
+@pytest.mark.parametrize("fpe", [170.0, 0.0])
+def test_c10_circular_pt_flexure_matches_pm_curve_at_zero_axial(dp, fpe):
+    from tests.fixtures import PT_STRAND_AREA
+    raw = circ_inputs(nStrands=6, strand_area=PT_STRAND_AREA, dp=dp, fpe=fpe, ductDia=3.0, sectionClass="CIP_PT")
+    res = calculate_all(raw, [demand(Mu=4000, Vu=50, Ms=100)], 0)
+    fl = res["flexure"]
+    assert fl["Mr"] == pytest.approx(abs(res["row_results"][0]["Mr"]), rel=0.005)
+    assert "fps = fpu·(1 − k·c/dp)" not in " ".join(CIRC_UNVERIFIED)

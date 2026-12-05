@@ -158,7 +158,7 @@ _B5_CIRC = dict(secType="CIRCULAR", h=36, b=36, D=36, circ_bar1=9, circ_n1=12,
 
 
 @pytest.mark.parametrize("raw_kw,dem,expect_valid,reason_part", [
-    (_B5_CIRC, dict(Mu=4000, Vu=100), False, "vu/fc"),
+    (_B5_CIRC, dict(Mu=4000, Vu=100), True, "vu/fc"),   # B5-LB: vu/f'c = 0.03 -> first table row
     (_B5_CIRC, dict(Mu=4000, Vu=300), False, "εx"),
     ({}, dict(Mu=2500, Vu=120), None, None),
     (dict(nStrands=4, strand_area=0.217, dp=30, fpe=170, sectionClass="CIP_PT"),
@@ -172,7 +172,7 @@ def test_b5_applicability_values_reproduce_engine(raw_kw, dem, expect_valid, rea
     sh, fl = res["shear"], res["flexure"]
     if expect_valid is not None:
         assert sh["b5_valid"] is expect_valid
-        assert reason_part in sh["b5_invalid_reason"]
+        assert reason_part in (sh["b5_table_note"] if expect_valid else sh["b5_invalid_reason"])
     phi, Vp = raw["phi_v"], 0.0
     assert sh["vu_b5"] == pytest.approx(abs(dem["Vu"] - phi * Vp) / (phi * sh["bv"] * sh["dv"]))
     assert sh["vufc"] == pytest.approx(sh["vu_b5"] / raw["fc"])
@@ -189,3 +189,60 @@ def test_b5_applicability_values_reproduce_engine(raw_kw, dem, expect_valid, rea
     assert sh["ex_b5"] == pytest.approx(dbl * sh["b5_ex_num"] / sh["b5_denom_used"])
     sxe_raw = sh["sx"] * 1.38 / (raw["ag"] + 0.63)
     assert sh["sxe"] == pytest.approx(min(max(sxe_raw, 12), 80))
+
+
+# B5-LB (2026-12-04, user decision): values below the printed table range use the first row/column
+# (tables labelled "≤ 0.075", "≤ −0.20", "≤ 5"); values above stay invalid (D19 upper bounds kept).
+def test_b5lb_below_range_uses_first_row_and_column():
+    from calc_engine import lookup_b5, B5_T1_THETA, B5_T1_BETA, B5_T2_THETA, B5_T2_BETA
+    t1 = lookup_b5(True, -0.0005, 0.03, 20)               # vu/f'c < 0.075 and εx·1000 < −0.20
+    assert t1["valid"] and t1["theta"] == pytest.approx(B5_T1_THETA[0][0]) and t1["beta"] == pytest.approx(B5_T1_BETA[0][0])
+    assert "vu/fc" in t1["note"] and "εx" in t1["note"]
+    t2 = lookup_b5(False, -0.0005, 0.03, 3)               # sxe < 5 in and εx·1000 < −0.20
+    assert t2["valid"] and t2["theta"] == pytest.approx(B5_T2_THETA[0][0]) and t2["beta"] == pytest.approx(B5_T2_BETA[0][0])
+    assert lookup_b5(True, 0.0, 0.10, 20)["note"] == ""     # inside the range: no note
+
+
+@pytest.mark.parametrize("args", [(True, 0.0, 0.26, 20), (True, 0.0011, 0.10, 20),
+                                  (False, 0.0021, 0.10, 20), (False, 0.0, 0.10, 81)])
+def test_b5lb_above_range_still_invalid(args):
+    from calc_engine import lookup_b5
+    assert lookup_b5(*args)["valid"] is False
+
+
+# M7 (2026-12-04, user decision): Vp considered as resisting (default) or ignored; vu uses |Vu| (CB5.2:
+# "take Mu and Vu as positive values", Vp positive if resisting, Art. 5.7.3.3).
+def _vp_run(sec, Vu, Vp, **kw):
+    raw = make_inputs(**dict(sec, **kw))
+    return calculate_all(raw, [demand(Mu=3000, Vu=Vu, Vp=Vp, Ms=100), demand(Mu=2500, Vu=-80, Vp=Vp, Ms=100)], 0)
+
+
+_PT_RECT = dict(nStrands=4, strand_area=0.217, dp=28, fpe=170, ductDia=2.0, sectionClass="CIP_PT",
+                h=36, b=18, barN_bot=9, nBars_bot=4, barN_top=5, nBars_top=2, shN=4, s_shear=8)
+
+
+@pytest.mark.parametrize("sec", [_PT_RECT, dict(_B5_CIRC, nStrands=4, strand_area=0.217, dp=28, fpe=170,
+                                                 sectionClass="CIP_PT")])
+def test_m7_vp_ignore_equals_zero_vp_and_default_keeps_entry(sec):
+    ign, zero = _vp_run(sec, 100, 30, vp_mode="ignore"), _vp_run(sec, 100, 0)
+    ben, dflt = _vp_run(sec, 100, 30, vp_mode="beneficial"), _vp_run(sec, 100, 30)
+    for k in ("Vr1", "Vr2", "Vnmax", "eps_s", "long_dem"):
+        assert ign["shear"][k] == pytest.approx(zero["shear"][k]), k
+        assert ben["shear"][k] == pytest.approx(dflt["shear"][k]), k
+    assert ign["demands"]["Vp"] == 0 and ign["inputs"]["vp_mode"] == "ignore"
+    for r_i, r_0 in zip(ign["row_results"], zero["row_results"]):
+        assert r_i["Vr2"] == pytest.approx(r_0["Vr2"]) and r_i["Vnmax"] == pytest.approx(r_0["Vnmax"])
+    assert ben["shear"]["Vr2"] > ign["shear"]["Vr2"]          # resisting Vp raises Vr
+
+
+def test_m7_vu_uses_magnitude_of_vu():
+    pos, neg = _vp_run(_PT_RECT, 100, 30), _vp_run(_PT_RECT, -100, 30)
+    assert neg["shear"]["vu_b5"] == pytest.approx(pos["shear"]["vu_b5"])
+    assert neg["shear"]["Vr2"] == pytest.approx(pos["shear"]["Vr2"])
+
+
+def test_m7_batch_form_passes_vp_mode():
+    from batch.form import FORM_DEFAULTS
+    from batch.inputs import inputs_from_form
+    assert inputs_from_form(dict(FORM_DEFAULTS), {"force": "kip", "length": "in"})["vp_mode"] == "beneficial"
+    assert inputs_from_form(dict(FORM_DEFAULTS, vp_mode="ignore"), {"force": "kip", "length": "in"})["vp_mode"] == "ignore"

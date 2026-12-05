@@ -31,8 +31,6 @@ CIRC_UNVERIFIED = [
     "'area of transverse reinforcement within s'; no circular-specific rule found",
     "Crack-control s = centre-to-centre arc spacing of the outer ring — §5.6.7 defines s for the layer "
     "closest to the tension face; no circular-specific rule (interpretation)",
-    "fps = fpu·(1 − k·c/dp) (§5.6.3.1.1, stated for rectangular/flanged sections) used with circular-segment c; "
-    "§5.6.3.2.4 asks for a 5.6.2-based analysis for other shapes (P-M curve already uses strain compatibility)",
 ]
 
 
@@ -484,13 +482,17 @@ def _flex_state(I, rows, c, dp_cf, with_pt):
         F_sum += F
         M += F * (r["d_cf"] - R)
         bars.append({"d_cf": r["d_cf"], "As": r["As"], "n": r["n"], "es": es, "fs": fs, "F": F})
-    Tp = fps = 0.0
+    Tp = fps = eps_p = 0.0
     if with_pt:
-        fps = I["fpu"] * (1 - I["k_pt"] * c / dp_cf)
+        # C10 (2026-12-04): strain compatibility (§5.6.3.2.4 / C5.6.3.1.1), same tendon model as _pm_point:
+        # εp = fpe/Ep + 0.003·(dp − c)/c, fps = sign·min(|εp|·Ep, fpy)
+        Ept = I["Ept"]
+        eps_p = (I.get("fpe", 0) or 0) / Ept + 0.003 * (dp_cf - c) / c if Ept > 0 else 0.0
+        fps = min(abs(eps_p) * Ept, I["fpy"]) * (1 if eps_p >= 0 else -1)
         Tp = I["Aps"] * fps
         M += Tp * (dp_cf - R)
     return {"c": c, "a": a, "A_comp": A, "y_cc": y_cf, "Cc": Cc, "bars": bars,
-            "F_steel": F_sum, "Tp": Tp, "fps": fps, "net": F_sum + Tp - Cc, "Mn": M}
+            "F_steel": F_sum, "Tp": Tp, "fps": fps, "eps_p": eps_p, "net": F_sum + Tp - Cc, "Mn": M}
 
 
 def _solve_c(I, rows, dp_cf, with_pt):
@@ -580,10 +582,10 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
         pt_in_compression = False
     else:
         c = _solve_c(I, rows, dp, with_pt)
+        # Tendon stays in the equilibrium (strain compatibility); above the NA it is not tension steel
+        # for dt / de / dv.
         pt_in_compression = with_pt and dp <= c
-        if pt_in_compression:
-            c = _solve_c(I, rows, dp, False)
-        st = _flex_state(I, rows, c, dp, with_pt and not pt_in_compression)
+        st = _flex_state(I, rows, c, dp, with_pt)
     Aps_tens = Aps if (with_pt and not pt_in_compression) else 0.0
     fps_calc = st["fps"] if Aps_tens > 0 else 0.0
     a = st["a"]
@@ -592,12 +594,15 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
     na_bd.add("Compression block: circular segment of depth a = β₁·c, Cc = α₁·f'c·A_seg(a)",
               f"a = {ce.fmt_num(beta1, 3)}·{ce.fmt_num(c, 3)} = {ce.fmt_num(a, 3)} in, "
               f"A_seg = {ce.fmt_num(st['A_comp'], 2)} in²", st["Cc"], "kip")
-    if Aps_tens > 0:
-        na_bd.add("fps = fpu·(1 − k·c/dp)",
-                  f"= {ce.fmt_num(fpu, 0)}·(1 − {ce.fmt_num(k_pt, 3)}·{ce.fmt_num(c, 3)}/{ce.fmt_num(dp, 2)})",
-                  fps_calc, "ksi")
+    if with_pt:
+        na_bd.add("Tendon (strain compatibility, §5.6.3.2.4): εp = fpe/Ep + 0.003·(dp − c)/c",
+                  f"= {ce.fmt_num(I.get('fpe', 0) or 0, 1)}/{ce.fmt_num(Ept, 0)} + 0.003·({ce.fmt_num(dp, 2)} − {ce.fmt_num(c, 3)})/{ce.fmt_num(c, 3)}",
+                  st["eps_p"], "")
+        na_bd.add("fps = min(|εp|·Ep, fpy)·sign(εp)",
+                  f"= min({ce.fmt_num(abs(st['eps_p']) * Ept, 1)}, {ce.fmt_num(I['fpy'], 1)})",
+                  st["fps"], "ksi")
     if pt_in_compression:
-        na_bd.add(f"dp = {ce.fmt_num(dp, 2)} ≤ c → PT in compression zone, excluded", "", 0, "")
+        na_bd.add(f"dp = {ce.fmt_num(dp, 2)} ≤ c → tendon above the NA: in equilibrium, not used for dt / de", "", 0, "")
     na_bd.add("Equilibrium: Cc = ΣAs·fs + Aps·fps  (solved for c by bisection)",
               f"Cc = {ce.fmt_num(st['Cc'], 1)}, ΣF_steel = {ce.fmt_num(st['F_steel'], 1)}, "
               f"Tps = {ce.fmt_num(st['Tp'], 1)} kip", c, "in")
@@ -607,7 +612,7 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
     mn_bd.add("Mn = Cc·(D/2 − ȳc) + ΣF·(d − D/2) + Tps·(dp − D/2)",
               f"= {ce.fmt_num(st['Cc'], 1)}·({ce.fmt_num(R, 2)} − {ce.fmt_num(st['y_cc'], 3)}) + "
               f"{ce.fmt_num(sum(b['F'] * (b['d_cf'] - R) for b in st['bars']), 1)}"
-              + (f" + {ce.fmt_num(st['Tp'], 1)}·({ce.fmt_num(dp, 2)} − {ce.fmt_num(R, 2)})" if Aps_tens > 0 else ""),
+              + (f" + {ce.fmt_num(st['Tp'], 1)}·({ce.fmt_num(dp, 2)} − {ce.fmt_num(R, 2)})" if with_pt else ""),
               Mn, "kip-in")
 
     # ── φ ──
@@ -733,8 +738,12 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
         fss_used, s_crack = fss_actual, s_crack_actual
     else:
         fss_used, s_crack = fss_simp, s_crack_capped
-    s_bar = outer["s_arc"]
-    crack_spacing_ok = s_bar <= s_crack if (s_crack > 0 and outer["n"] > 1) else s_crack > 0
+    # D-C1 / F5b (2026-12-04): the arc spacing of the outer ring now drives the crack status (was information);
+    # one bar -> s = D (width of the tension face, judgement). 5.6.7 applies where gross tension > 0.8 fr.
+    s_bar = outer["s_arc"] if outer["n"] > 1 else D
+    crack_spacing_ok = s_crack > 0 and s_bar <= s_crack
+    crack_f_t, crack_applies_v = ce.crack_applies(I, Ms, Ps, fr)
+    crack_ok = (not crack_applies_v) or (s_As <= 0) or (crack_spacing_ok and fss_actual <= 0.6 * fy)
     bd_crack = ce.EqBreakdown("Crack Control per AASHTO 5.6.7 (circular)")
     bd_crack.add(f"dc = D − d_ext = {ce.fmt_num(D, 2)} − {ce.fmt_num(d_ext, 3)}",
                  "extreme tension fibre to centre of closest bar", dc, "in")
@@ -749,15 +758,19 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
         bd_crack.add(f"s_actual = 700·γe/(βs·fss,actual) − 2·dc = 700·{ce.fmt_num(gamma_e, 2)}/({ce.fmt_num(beta_s, 3)}·{ce.fmt_num(fss_actual, 2)}) − 2·{ce.fmt_num(dc, 2)}",
                      "max bar spacing using actual fss (Eq. 5.6.7-1)", s_crack_actual, "in")
     bd_crack.add(f"crack_mode = '{crack_mode}'", f"governing s_crack = {ce.fmt_num(s_crack, 2)} in", s_crack, "in")
-    bd_crack.add(f"s (outer ring, centre-to-centre arc) = π·Dr/n = π·{ce.fmt_num(outer.get('Dr', 0), 2)}/{outer['n']}",
-                 f"information: s {'≤' if crack_spacing_ok else '>'} s_crack", s_bar, "in")
+    bd_crack.add(f"s (outer ring, centre-to-centre arc) = π·Dr/n = π·{ce.fmt_num(outer.get('Dr', 0), 2)}/{outer['n']}"
+                 + ("" if outer["n"] > 1 else "; single bar: s = D (judgement)"),
+                 f"s {'≤' if crack_spacing_ok else '>'} s_crack", s_bar, "in")
+    bd_crack.add("f_t (gross section, service tension face, incl. Ps and prestress) vs 0.8·fr",
+                 f"0.8·fr = {ce.fmt_num(0.8 * fr, 3)} ksi → {'5.6.7 applies' if crack_applies_v else '5.6.7 does not apply'}",
+                 crack_f_t, "ksi")
 
     # ── Gross / effective inertia ──
     Ig = I["Ig"]
     Mcr_serv = fr * Ig / R if R > 0 else 0
     Ma = abs(M_total_serv) if abs(M_total_serv) > 0 else 1e-10
-    ratio = min(Mcr_serv / Ma, 1.0)
-    Ieff = min(ratio ** 3 * Ig + (1 - ratio ** 3) * Icr, Ig)
+    Ieff = ce.ieff_table(Ma, Mcr_serv, Ig, Icr)  # BDS-10 Table 5.6.3.5.2a-1
+    Ieff, Ieff_basis, Ieff_srv3 = ce.ieff_with_prestress(I, Ms, Ps, Ig, Ieff)
 
     if code_edition == "CA":
         phi_cc = 0.75
@@ -823,10 +836,13 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
         "s_crack_capped": s_crack_capped, "s_crack_actual": s_crack_actual,
         "breakdown_crack": bd_crack.to_dict(),
         "s_min_ck": s_min_ck, "s_max_ck": s_max_ck,
+        "crack_s_bar": s_bar, "crack_n_bars": outer["n"],
+        "crack_s_note": "" if outer["n"] > 1 else "single bar: s = D (judgement, not AASHTO text)",
+        "crack_f_t": crack_f_t, "crack_f_lim": 0.8 * fr, "crack_applies": crack_applies_v, "crack_ok": crack_ok,
         "n_mod": n_mod, "nAs": nAs, "n_pt": n_pt, "nAps": nAps,
         "c_cr": c_cr, "Icr": Icr,
         "M_serv": M_serv, "addlBM": addlBM, "fss": fss, "fps_serv": fps_serv,
-        "eps_rb": eps_rb, "curv": curv, "Ieff": Ieff, "Ig": Ig,
+        "eps_rb": eps_rb, "curv": curv, "Ieff": Ieff, "Ieff_basis": Ieff_basis, "Ieff_srv3": Ieff_srv3, "Ig": Ig,
         "serv_comp_face": s_face, "serv_ds": s_ds,
         "serv_d_s_comp": s_d_comp, "serv_As_comp": I["circ_Ast"] - s_As,
         "serv_dp": s_dp, "serv_As": s_As,
@@ -921,11 +937,9 @@ def compute_row_capacities_circ(I, pm_sag, pm_hog, Pu, Mu, Vu, Tu, Vp, Ms, Ps, d
     sh = ce.do_shear(I, fl, Pu, Mu, Vu, Tu, Vp, tors)
     tor = ce.do_torsion(I, fl, sh, Pu, Mu, Vu, Tu, Vp)
 
-    # Crack status mirrors rect/I rows: service stress vs 0.6·fy and positive s_crack
-    crack_status = "OK"
-    if fl["serv_As"] > 0:
-        if fl["fss"] > 0.6 * fy or fl["s_crack_capped"] <= 0:
-            crack_status = "NG"
+    # Crack status (D-C1 / F5b, 2026-12-04): same rule as the single section - 5.6.7 applies where gross
+    # tension > 0.8 fr; then fss <= 0.6 fy and outer-ring spacing s <= s_crack (selected fss mode).
+    crack_status = "OK" if fl["crack_ok"] else "NG"
 
     pt_stress_status, pt_stress_result, ftop, fbot = "NA", None, 0.0, 0.0
     if Aps > 0 and I.get("hasPT"):
@@ -963,7 +977,9 @@ def compute_row_capacities_circ(I, pm_sag, pm_hog, Pu, Mu, Vu, Tu, Vp, Ms, Ps, d
         "Vn1_uncapped": sh["Vn1_uncapped"], "Vn1_capped": sh["Vn1_capped"],
         "Vn2_uncapped": sh["Vn2_uncapped"], "Vn2_capped": sh["Vn2_capped"],
         "Vn3_uncapped": sh["Vn3_uncapped"], "Vn3_capped": sh["Vn3_capped"],
-        "crackStatus": crack_status, "flexStatus": flex_status, "pmOutside": pm_outside, "shearStatus": shear_status,
+        "crackStatus": crack_status, "crackS": fl["crack_s_bar"], "crackSlim": fl["s_crack"],
+        "crackApplies": fl["crack_applies"],
+        "flexStatus": flex_status, "pmOutside": pm_outside, "shearStatus": shear_status,
         "ptStressStatus": pt_stress_status, "ptStressFtop": ftop, "ptStressFbot": fbot,
         "pt_stress": pt_stress_result,
         "torsionConsider": tors["consider"],
@@ -985,7 +1001,7 @@ def calculate_all_circ(raw_inputs, demand_rows, active_row_idx):
 
     dr = demand_rows[active_row_idx] if active_row_idx < len(demand_rows) else demand_rows[0]
     Pu, Mu, Vu = dr.get("Pu", 0), dr.get("Mu", 0), dr.get("Vu", 0)
-    Tu, Vp, Ms, Ps = dr.get("Tu", 0), dr.get("Vp", 0), dr.get("Ms", 0), dr.get("Ps", 0)
+    Tu, Vp, Ms, Ps = dr.get("Tu", 0), ce.vp_effective(raw_inputs, dr.get("Vp", 0)), dr.get("Ms", 0), dr.get("Ps", 0)
 
     dp_global, fpe_global = I["dp"], I.get("fpe", 0)
     if dr.get("dp") is not None:
@@ -1013,7 +1029,7 @@ def calculate_all_circ(raw_inputs, demand_rows, active_row_idx):
         row_results.append(compute_row_capacities_circ(
             I, r_sag, r_hog,
             dr_row.get("Pu", 0), dr_row.get("Mu", 0), dr_row.get("Vu", 0),
-            dr_row.get("Tu", 0), dr_row.get("Vp", 0), dr_row.get("Ms", 0), dr_row.get("Ps", 0),
+            dr_row.get("Tu", 0), ce.vp_effective(raw_inputs, dr_row.get("Vp", 0)), dr_row.get("Ms", 0), dr_row.get("Ps", 0),
             dr_row=dr_row))
     I["dp"], I["fpe"] = dp_global, fpe_global
 
@@ -1026,7 +1042,7 @@ def calculate_all_circ(raw_inputs, demand_rows, active_row_idx):
             "As_top": I["As_top"], "As_bot": I["As_bot"],
             "d_top": I["d_top"], "d_bot": I["d_bot"],
             "bar_d_top": I["bar_d_top"], "bar_d_bot": I["bar_d_bot"],
-            "Aps": I["Aps"], "isRect": False, "bw": I["bw"], "hasPT": I["hasPT"],
+            "Aps": I["Aps"], "isRect": False, "bw": I["bw"], "hasPT": I["hasPT"], "vp_mode": I.get("vp_mode") or "beneficial",
             "ecl": I["ecl"], "etl": I["etl"], "alpha1": I["alpha1"], "beta1": I["beta1"],
             "kc": I["alpha1"], "phi_v": I["phi_v"], "gamma_e": I["gamma_e"], "lam": I["lam"],
             "Ag": I["Ag"], "Ig": I["Ig"], "yb_centroid": I["yb_centroid"],

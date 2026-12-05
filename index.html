@@ -597,6 +597,14 @@ Addresses: the depth of the equivalent rectangle, so that its resultant sits whe
         <div class="form-row"><label><input type="checkbox" id="chk_method2" checked> Method 2 &mdash; General Procedure (5.7.3.4.2)</label></div>
         <div class="form-row"><label><input type="checkbox" id="chk_method3" checked> Method 3 &mdash; Appendix B5 Iterative</label></div>
         <div class="form-row"><label><input type="checkbox" id="chk_long_reinf" checked> Longitudinal Reinforcement Check (5.7.3.5)</label></div>
+        <div class="form-row" data-tip="Vp — component of the effective prestress force in the direction of the shear (AASHTO 5.7.3.3: positive if resisting the applied shear).
+Considered: each row's Vp is used as entered / pushed from the PT profile (always |P·sinθ|, i.e. resisting).
+Ignored: Vp = 0 in every check (conservative where Vp resists).
+Where the tendon slope ADDS to the shear (shear reversal, lateral / seismic loads), Vp is detrimental and must be counted as negative: enter a negative Vp in that row — 'Ignored' is not enough there."><label>V<sub>p</sub> (prestress shear component)</label>
+          <select id="vp_mode" class="wide" style="max-width:240px">
+            <option value="beneficial" selected>Considered &mdash; resisting (beneficial)</option>
+            <option value="ignore">Ignored (Vp = 0)</option>
+          </select></div>
       </div>
     </div>
 
@@ -962,7 +970,8 @@ Addresses: the depth of the equivalent rectangle, so that its resultant sits whe
         <select id="mphi_materials" class="wide" onchange="mphiModelChanged()">
           <option value="service" selected>Service &mdash; unconfined, tension to f<sub>r</sub>, zero after cracking</option>
           <option value="confined">Seismic &mdash; Mander confined core, steel strain hardening, no tension</option>
-          <option value="sgs">AASHTO Seismic (SGS) &mdash; Mander, expected materials, to ultimate, equal-area bilinear</option>
+          <option value="sgs">AASHTO Seismic (SGS 3rd Ed.) &mdash; Mander, expected materials (Table 8.4.2-1), to ultimate, bilinear through first bar yield</option>
+          <option value="sdc">Caltrans Seismic (SDC 2.1) &mdash; Mander, expected materials (Table 3.3.3-1 / 3.3.6-1), to ultimate, bilinear through first bar yield</option>
         </select>
         <label title="Leave blank to use Ps of the active demand row">Axial P <small>(+ tension, <span data-unit-kind="force">kip</span>)</small></label>
         <input type="number" id="mphi_P" placeholder="active row" style="width:90px" onchange="if(_mphiRes)runMphi()">
@@ -1835,7 +1844,7 @@ function applyRunOptions(ro){
   }
   const m=ro.mphi;
   if(m&&typeof m==='object'){
-    if(['service','confined','sgs'].includes(m.model)) document.getElementById('mphi_materials').value=m.model;
+    if(['service','confined','sgs','sdc'].includes(m.model)) document.getElementById('mphi_materials').value=m.model;
     if(typeof m.expected_concrete==='boolean') document.getElementById('mphi_exp_c').checked=m.expected_concrete;
     if(typeof m.expected_steel==='boolean') document.getElementById('mphi_exp_s').checked=m.expected_steel;
     mphiModelChanged();  // locks the expected boxes for SGS; re-runs only if an M-phi result is shown
@@ -2926,12 +2935,13 @@ function rebuildDemandThead(){
     }
     r1+=`<th colspan="1" class="grp-status">Status</th>`;
     r1+=`<th rowspan="2"></th>`;
-    r2+=`<th class="grp-demand" style="background:#2471a3">x<br><small>ft</small></th>`;
-    r2+=`<th class="grp-demand" style="background:#2471a3">y<sub>p</sub><br><small>in</small></th>`;
-    r2+=`<th class="grp-demand" style="background:#2471a3">f<sub>pe</sub><br><small>ksi</small></th>`;
-    r2+=`<th class="grp-demand" style="background:#2471a3">V<sub>p</sub><br><small>kip</small></th>`;
-    r2+=`<th class="grp-service">P<sub>s</sub><br><small>kip</small></th>`;
-    r2+=`<th class="grp-service">M<sub>s</sub><br><small>k-in</small></th>`;
+    // Same demand-row cells as the Strength subtab: labels follow the display units
+    r2+=`<th class="grp-demand" style="background:#2471a3">x<br><small data-unit-kind="length">${unitLabel('length')}</small></th>`;
+    r2+=`<th class="grp-demand" style="background:#2471a3">y<sub>p</sub><br><small data-unit-kind="length">${unitLabel('length')}</small></th>`;
+    r2+=`<th class="grp-demand" style="background:#2471a3">f<sub>pe</sub><br><small data-unit-kind="stress">${unitLabel('stress')}</small></th>`;
+    r2+=`<th class="grp-demand" style="background:#2471a3">V<sub>p</sub><br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
+    r2+=`<th class="grp-service">P<sub>s</sub><br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
+    r2+=`<th class="grp-service">M<sub>s</sub><br><small data-unit-kind="moment">${unitLabel('moment')}</small></th>`;
     if(_isPT) r2+=`<th class="grp-service" title="AASHTO LRFD 10th Ed. §5.9.2.3 load case">Load Case</th>`;
     if(_isPT){
       r2+=`<th class="grp-pt-stress" style="background:#95a5a6">&sigma;<sub>c</sub><br><small>ksi</small></th>`;
@@ -3191,6 +3201,23 @@ function _stateInputsToEngine(state){
   const K1=parseFloat(src.K1_val); out.K1_val=K1||1.0;  // as gatherInputs: V('K1')||1.0
   return out;
 }
+// Section state demand rows -> engine units (kip / in / ksi). saveCurrentSectionState stores them
+// in display units (state.units), like the inputs; same unit assumption as _stateInputsToEngine.
+const _STATE_DEMAND_CLS={Pu:'dr-Pu',Mu:'dr-Mu',Vu:'dr-Vu',Tu:'dr-Tu',Vp:'dr-Vp',Ps:'dr-Ps',Ms:'dr-Ms',x:'dr-x',dp:'dr-dp',fpe:'dr-fpe'};
+function _stateDemandRowsToEngine(state){
+  const saved=displayUnits;
+  displayUnits=state.units||{force:'kip',length:'in'};
+  try{
+    return (state.demandRows||[]).map(d=>{
+      const o={};
+      for(const [k,cls] of Object.entries(_STATE_DEMAND_CLS)){
+        const nullable=(k==='x'||k==='dp'||k==='fpe');
+        o[k]=(nullable&&d[k]==null)?null:toEngine(nullable?+d[k]:(+d[k]||0),DEMAND_ROW_KINDS[cls]);
+      }
+      return o;
+    });
+  } finally { displayUnits=saved; }
+}
 // Keys gatherInputs adds that buildInputsFromState did not. Factor overrides, crack mode, PT flags,
 // PT profile and f'ci are page-wide controls (not stored per section): read from the DOM exactly as
 // gatherInputs reads them.
@@ -3217,7 +3244,10 @@ function _buildInputsExtras(inp){
     at_add_bar_N,s_at_add:at_add_bar_N>0?num(inp.at_add_s,0):0,
     pt_flags:{bonded,temp_comp_case:pickSel('pt_temp_comp_case','general'),temp_tens_case:pickSel('pt_temp_tens_case','bonded'),
       srv3_tens_case:bonded?pickSel('pt_srv3_tens_case','moderate'):'none',phi_w:pickF('pt_phi_w',1.0)},
-    pt_profile:ptR&&ptR.profile?ptR.profile:null,pt_loss_summary:ptR&&ptR.loss_summary?ptR.loss_summary:null};
+    pt_profile:ptR&&ptR.profile?ptR.profile:null,pt_loss_summary:ptR&&ptR.loss_summary?ptR.loss_summary:null,
+    vp_mode:pickSel('vp_mode','beneficial'),
+    s_bar_top:inp.mode_top==='spacing'?num(inp.spacing_top,0)||null:null,
+    s_bar_bot:inp.mode_bot==='spacing'?num(inp.spacing_bot,0)||null:null};
 }
 function buildInputsFromState(state){
   const inp=_stateInputsToEngine(state);
@@ -3276,11 +3306,12 @@ function buildInputsFromState(state){
     if(!arr||!arr.length) return null;
     return arr.map(r=>{
       const bar=BARS[r.barN]||BARS[7];
-      if(isSlab&&r.mode==='spacing'&&r.val>0){
-        return {d:r.d, As:(b/r.val)*bar.a};
-      }
       const nBars=r.mode==='spacing'?(r.val>0?Math.max(Math.floor(clearW/r.val)+1,1):1):Math.max(Math.round(r.val),0);
-      return {d:r.d, As:nBars*bar.a};
+      const sIn=r.mode==='spacing'?r.val:null;
+      if(isSlab&&r.mode==='spacing'&&r.val>0){
+        return {d:r.d, As:(b/r.val)*bar.a, n:nBars, db:bar.d, s:sIn};
+      }
+      return {d:r.d, As:nBars*bar.a, n:nBars, db:bar.d, s:sIn};
     });
   }
   const mr_rows_top=resolveArr(mrArrs.top);
@@ -3594,7 +3625,7 @@ async function refreshProjectSummary(){
     for(let idx=0; idx<names.length; idx++){
       const name=names[idx];
       const state=sections[name];
-      const demandRows=(state.demandRows||[]).map(d=>({Pu:+d.Pu||0,Mu:+d.Mu||0,Vu:+d.Vu||0,Tu:+d.Tu||0,Vp:+d.Vp||0,Ps:+d.Ps||0,Ms:+d.Ms||0,x:d.x==null?null:+d.x,dp:d.dp==null?null:+d.dp,fpe:d.fpe==null?null:+d.fpe}));
+      const demandRows=_stateDemandRowsToEngine(state);
       if(demandRows.length===0){
         document.getElementById('ps-dcMsag-'+idx).innerHTML='&mdash;';
         document.getElementById('ps-dcMhog-'+idx).innerHTML='&mdash;';
@@ -3676,11 +3707,7 @@ function countMaxBarsInRow(b, cover, db_stirrup, db, minClear){
 async function computeDCsForState(state){
   const empty = {dcMsag:NaN, dcMhog:NaN, dcV:NaN, dcT:NaN};
   if(!(window.pywebview && window.pywebview.api)) return empty;
-  const demandRows=(state.demandRows||[]).map(d=>({
-    Pu:+d.Pu||0, Mu:+d.Mu||0, Vu:+d.Vu||0, Tu:+d.Tu||0, Vp:+d.Vp||0,
-    Ps:+d.Ps||0, Ms:+d.Ms||0,
-    x:d.x==null?null:+d.x, dp:d.dp==null?null:+d.dp, fpe:d.fpe==null?null:+d.fpe
-  }));
+  const demandRows=_stateDemandRowsToEngine(state);
   if(demandRows.length===0) return empty;
   let inputs;
   try{ inputs=buildInputsFromState(state); }catch(e){ return Object.assign({},empty,{error:e.message}); }
@@ -3922,11 +3949,7 @@ function applyShearToState(state, result){
 async function computeDCsCirc(state){
   const empty = {dcMsag:NaN, dcMhog:NaN, dcV:NaN, dcT:NaN};
   if(!(window.pywebview && window.pywebview.api)) return empty;
-  const demandRows=(state.demandRows||[]).map(d=>({
-    Pu:+d.Pu||0, Mu:+d.Mu||0, Vu:+d.Vu||0, Tu:+d.Tu||0, Vp:+d.Vp||0,
-    Ps:+d.Ps||0, Ms:+d.Ms||0,
-    x:d.x==null?null:+d.x, dp:d.dp==null?null:+d.dp, fpe:d.fpe==null?null:+d.fpe
-  }));
+  const demandRows=_stateDemandRowsToEngine(state);
   if(demandRows.length===0) return empty;
   let res;
   try{
@@ -4406,7 +4429,7 @@ const INPUT_FIELD_KINDS = {
   shear_s:'length', s_torsion:'length', at_add_s:'length', duct_dia:'length',
   // PT — stress / length / moment
   pt_fpj:'stress', pt_fpe:'stress',
-  delta_set:'length', pt_H:'length',
+  delta_set:'length',  // pt_H (humidity, %) is dimensionless: not listed
   pt_M_sw:'moment',
   // Strand area
   strand_area:'area',
@@ -4733,8 +4756,9 @@ function gatherInputs(){
   let mr_rows_bot=null, mr_rows_top=null;
   const mrBotArr=resolveMRRows('bot');
   const mrTopArr=resolveMRRows('top');
-  if(mrBotArr) mr_rows_bot=mrBotArr.map(r=>({d:r.d,As:r.As}));
-  if(mrTopArr) mr_rows_top=mrTopArr.map(r=>({d:r.d,As:r.As}));
+  // n / db / s (entered spacing) feed the 5.6.7 layer closest to the tension face (F5b/D-C1)
+  if(mrBotArr) mr_rows_bot=mrBotArr.map(r=>({d:r.d,As:r.As,n:r.nBars,db:r.bar.d,s:r.mode==='spacing'?r.val:null}));
+  if(mrTopArr) mr_rows_top=mrTopArr.map(r=>({d:r.d,As:r.As,n:r.nBars,db:r.bar.d,s:r.mode==='spacing'?r.val:null}));
   const astm_spec=document.getElementById('astm_spec').value;
   // Factor overrides
   const factor_overrides={};
@@ -4776,7 +4800,8 @@ function gatherInputs(){
     astm_spec,factor_overrides,
     b,h,bw_input,hf_top,hf_bot,cover,barN_top,nBars_top,d_top,barN_bot,nBars_bot,d_bot,nStrands,strand_area,dp,fpe,ductDia:ductDia,
     shN:(shN===0)?4:shN,shear_legs,s_shear,tN,s_torsion,at_add_bar_N,s_at_add,As_top_ovr,As_bot_ovr,mr_rows_bot,mr_rows_top,
-    crack_mode, pt_flags, pt_profile, pt_loss_summary}, secType==='CIRCULAR'?circPayload(circParamsFromDOM()):{});
+    crack_mode, pt_flags, pt_profile, pt_loss_summary, vp_mode:pickSel('vp_mode','beneficial'),
+    s_bar_top:_modeTop==='spacing'?V('n_bars_top'):null, s_bar_bot:_modeBot==='spacing'?V('n_bars_bot'):null}, secType==='CIRCULAR'?circPayload(circParamsFromDOM()):{});
 }
 
 /* ─── Moment–curvature secant stiffness (Service Stress tab) ─── */
@@ -4799,8 +4824,8 @@ function runMphi(){
   });
 }
 function mphiModelChanged(){
-  // SGS preset = expected concrete + expected steel; lock the boxes while it is selected
-  const sgs=document.getElementById('mphi_materials').value==='sgs';
+  // Seismic code presets (SGS / SDC) = expected concrete + expected steel per the code; lock the boxes while selected
+  const sgs=['sgs','sdc'].includes(document.getElementById('mphi_materials').value);
   ['mphi_exp_c','mphi_exp_s'].forEach(id=>{ const el=document.getElementById(id); if(sgs) el.checked=true; el.disabled=sgs; });
   if(sgs) document.getElementById('mphi_point').value='idealised';
   if(_mphiRes) runMphi();
@@ -4819,7 +4844,7 @@ function renderMphi(r){
   o+=R('Direction',r.direction==='hogging'?'Hogging (bottom in compression)':'Sagging (top in compression)');
   o+=R('M<sub>s</sub> (active row)',F(r.Ms,1),'kip-in');
   o+=R('P<sub>s</sub> ('+(r.Ps_source==='override'?'entered':'active row')+', + tension)',F(r.Ps,1),'kip');
-  if(r.model==='sgs') o+='<div style="font-size:0.8em;color:#b54708;margin:2px 4px">&#9888; AASHTO Seismic preset: material values come from the ported column-on-shaft models (Caltrans SDC 2.1 basis); not yet checked against the SGS text (OPEN_VERIFICATION_ITEMS MP2).</div>';
+  if(inf.code_label){ o+='<div style="font-size:0.8em;color:#555;margin:2px 4px">Seismic preset: '+inf.code_label+' &mdash; expected materials per the code, &phi;<sub>u</sub> at &epsilon;<sub>cu</sub> (Mander) or &epsilon;<sub>su</sub><sup>R</sup> of the extreme tension bar, elastic line through first reinforcing bar yield, equal areas beyond it.</div>'; (r.notes||[]).filter(n=>/SGS|SDC/.test(n)).forEach(n=>{ o+='<div style="font-size:0.8em;color:#b54708;margin:2px 4px">&#9888; '+n+'</div>'; }); }
   o+=R('f&prime;c used',F(inf.fc_used,2),'ksi');
   o+=R('f<sub>y</sub> used',F(inf.fy_used,1),'ksi');
   o+=R('E<sub>c</sub> used (for I<sub>eff</sub> = EI/E<sub>c</sub>)',F(r.Ec_used,0),'ksi');
@@ -5242,6 +5267,7 @@ function renderFlexure(fl,inp,dem){
   o+=R('s<sub>crack</sub> (capped)',F(fl.s_crack_capped,2),'in');
   o+=R('s<sub>crack</sub> (actual)',F(fl.s_crack_actual,2),'in');
   o+=R('s<sub>crack</sub> governing',BI(F(fl.s_crack,2)+' in'));
+  o+=CRACK_ROWS(fl);
   o+=SH('Spacing of Reinforcement (5.10.3)');
   o+=R('s<sub>min</sub> (CIP)',F(fl.s_min_ck,3),'in');
   o+=R('s<sub>max</sub>',F(fl.s_max_ck,1),'in');
@@ -5308,10 +5334,9 @@ function renderFlexure(fl,inp,dem){
     });
     o+='</table>';
   }}
-  o+=SH('Effective Moment of Inertia <small>(AASHTO 5.6.3.5.2)</small>');
-  o+=R('I<sub>eff</sub>',F(fl.Ieff,1),'in&#8308;');
-  o+=R('I<sub>eff</sub> / I<sub>g</sub>',F(fl.Ieff/fl.Ig,4));
-  o+='<div style="font-size:0.85em;color:#555;margin:4px 0 2px 4px;">Branson\u2019s Eq. considers actual moment demand M<sub>a</sub>: I<sub>cr</sub> \u2264 I<sub>eff</sub> \u2264 I<sub>g</sub></div>';
+  o+=SH('Effective Moment of Inertia <small>(AASHTO Table 5.6.3.5.2a-1)</small>');
+  o+=IEFF_ROWS(fl,R);
+  o+='<div style="font-size:0.85em;color:#555;margin:4px 0 2px 4px;">'+IEFF_NOTE(fl)+'</div>';
   document.getElementById('serviceResults').innerHTML=o;
   drawServiceDiagram(fl, inp);
 
@@ -5402,7 +5427,7 @@ function renderFlexureCirc(fl,inp,dem){
   o+=R('s<sub>crack</sub> (capped)',F(fl.s_crack_capped,2),'in');
   o+=R('s<sub>crack</sub> (actual)',F(fl.s_crack_actual,2),'in');
   o+=R('s<sub>crack</sub> governing',BI(F(fl.s_crack,2)+' in'));
-  o+=R('Outer-ring bar spacing (c/c arc) <small>information</small>',F(ci.s_bar,2)+' '+(ci.crack_spacing_ok?BI('&le; s<sub>crack</sub>'):BW('&gt; s<sub>crack</sub>')),'');
+  o+=CRACK_ROWS(fl,'Outer-ring bar spacing (c/c arc)');
   o+=SH('Spacing of Reinforcement (5.10.3)');
   o+=R('s<sub>min</sub> (clear)',F(fl.s_min_ck,3),'in');
   o+=R('Outer-ring clear spacing',F(ci.s_clear,3)+' '+BG(ci.s_clear>=fl.s_min_ck-1e-3),'');
@@ -5438,9 +5463,9 @@ function renderFlexureCirc(fl,inp,dem){
   if(hasPT) o+=R('f<sub>ps,serv</sub> (strand stress)',F(fl.fps_serv,2),'ksi');
   o+=R('Rebar strain',F(fl.eps_rb,6));
   o+=R('Section curvature',F(fl.curv,8),'1/in');
-  o+=SH('Effective Moment of Inertia <small>(AASHTO 5.6.3.5.2)</small>');
-  o+=R('I<sub>eff</sub>',F(fl.Ieff,1),'in&#8308;');
-  o+=R('I<sub>eff</sub> / I<sub>g</sub>',F(fl.Ieff/fl.Ig,4));
+  o+=SH('Effective Moment of Inertia <small>(AASHTO Table 5.6.3.5.2a-1)</small>');
+  o+=IEFF_ROWS(fl,R);
+  o+='<div style="font-size:0.85em;color:#555;margin:4px 0 2px 4px;">'+IEFF_NOTE(fl)+'</div>';
   document.getElementById('serviceResults').innerHTML=o;
   drawServiceDiagram(fl, inp);
 
@@ -5695,8 +5720,8 @@ function b5ApplicabilitySteps(sh,fl,inp,dem,Av,s){
   eq("v<sub>u</sub>/f'<sub>c</sub> = "+F(sh.vu_b5,4)+" / "+F(fc,2)+" = "+F(sh.vufc,4));
   if(T1){
     const lo=sh.vufc<0.075, hi=sh.vufc>0.250;
-    chk("Table B5.2-1 range 0.075 &le; v<sub>u</sub>/f'<sub>c</sub> &le; 0.250",!lo&&!hi,
-      lo?F(sh.vufc,4)+' &lt; 0.075 (below the first table row)':hi?F(sh.vufc,4)+' &gt; 0.250 (above the last table row &mdash; section likely overstressed)':'0.075 &le; '+F(sh.vufc,4)+' &le; 0.250');
+    chk("Table B5.2-1 range v<sub>u</sub>/f'<sub>c</sub> &le; 0.250 (first row labelled &le; 0.075)",!hi,
+      lo?F(sh.vufc,4)+' &le; 0.075 &rarr; first table row (B5-LB)':hi?F(sh.vufc,4)+' &gt; 0.250 (above the last table row &mdash; section likely overstressed)':'0.075 &le; '+F(sh.vufc,4)+' &le; 0.250');
   } else {
     note("Table B5.2-2 is entered with s<sub>xe</sub>; v<sub>u</sub>/f'<sub>c</sub> has no table limit.");
   }
@@ -5723,18 +5748,19 @@ function b5ApplicabilitySteps(sh,fl,inp,dem,Av,s){
   eq("&epsilon;<sub>x</sub> = "+F(sh.b5_ex_num,2)+" / "+F(sh.b5_denom_used,0)+(dbl?" &times; 2":"")+" = "+F(sh.ex_b5,6)+" &nbsp; (&epsilon;<sub>x</sub>&times;1000 = "+F(sh.ex_b5*1000,3)+")");
   if(dbl) note('&times; 2: axial tension cracks the flexural compression face (gross stress '+F(sh.flex_compr,3)+' ksi &gt; f<sub>r</sub> = '+F(sh.fr,3)+' ksi), B5.2.');
   const exHi=T1?1.00:2.00, ex1k=sh.ex_b5*1000;
-  chk('Table '+(T1?'B5.2-1':'B5.2-2')+' range &minus;0.20 &le; &epsilon;<sub>x</sub>&times;1000 &le; '+F(exHi,2),ex1k>=-0.20&&ex1k<=exHi+1e-9,
-    ex1k<-0.20?F(ex1k,3)+' &lt; &minus;0.20 (below the first table column)':ex1k>exHi+1e-9?F(ex1k,3)+' &gt; '+F(exHi,2)+' (above the last table column)':'&minus;0.20 &le; '+F(ex1k,3)+' &le; '+F(exHi,2));
+  chk('Table '+(T1?'B5.2-1':'B5.2-2')+' range &epsilon;<sub>x</sub>&times;1000 &le; '+F(exHi,2)+' (first column labelled &le; &minus;0.20)',ex1k<=exHi+1e-9,
+    ex1k<-0.20?F(ex1k,3)+' &le; &minus;0.20 &rarr; first table column (B5-LB)':ex1k>exHi+1e-9?F(ex1k,3)+' &gt; '+F(exHi,2)+' (above the last table column)':'&minus;0.20 &le; '+F(ex1k,3)+' &le; '+F(exHi,2));
 
   head('Step 4 &mdash; Crack spacing parameter s<sub>xe</sub>');
   const sxeRaw=(ag+0.63)>0?sh.sx*1.38/(ag+0.63):NaN;
   eq("s<sub>xe</sub> = s<sub>x</sub>&middot;1.38/(a<sub>g</sub> + 0.63) = "+F(sh.sx,3)+" &times; 1.38 / ("+F(ag,3)+" + 0.63) = "+F(sxeRaw,2)+" in &rarr; 12 &le; s<sub>xe</sub> &le; 80 &rarr; "+F(sh.sxe,2)+" in &nbsp; [Eq. 5.7.3.4.2-7]");
   if(T1) note('Table B5.2-1 is entered with v<sub>u</sub>/f\'<sub>c</sub>; s<sub>xe</sub> has no table limit.');
-  else chk('Table B5.2-2 range 5 &le; s<sub>xe</sub> &le; 80 in',sh.sxe>=5&&sh.sxe<=80,F(sh.sxe,2)+' in');
+  else chk('Table B5.2-2 range s<sub>xe</sub> &le; 80 in (first row labelled &le; 5 in)',sh.sxe<=80,F(sh.sxe,2)+' in'+(sh.sxe<5?' &le; 5 &rarr; first table row (B5-LB)':''));
 
   head('Result');
-  chk('Method 3 (Appendix B5)',sh.b5_valid,sh.b5_valid?'all values within the table ranges':(sh.b5_invalid_reason||'out of table range'),'APPLICABLE','NOT APPLICABLE');
-  if(!sh.b5_valid) note('A value outside the table range invalidates Method 3; the tables are not extrapolated. Use Method 2 (General Procedure).');
+  chk('Method 3 (Appendix B5)',sh.b5_valid,sh.b5_valid?('within the table ranges'+(sh.b5_table_note?' &mdash; '+sh.b5_table_note:'')):(sh.b5_invalid_reason||'out of table range'),'APPLICABLE','NOT APPLICABLE');
+  if(!sh.b5_valid) note('A value above the table range invalidates Method 3; the tables are not extrapolated. Use Method 2 (General Procedure).');
+  else if(sh.b5_table_note) note('Values below the printed range use the first row/column: the tables label them &le; 0.075, &le; &minus;0.20, &le; 5 and CB5.2 applies a cell over a range of values.');
   return S;
 }
 function b5StepsPanelHTML(S){
@@ -5793,7 +5819,7 @@ function renderShear(sh,inp,dem,fl){
   o+=R('M<sub>u</sub>',F(Mu,1),'kip-in');
   o+=R('N<sub>u</sub> (P<sub>u</sub>) <small>+tension</small>',F(Pu,1),'kip');
   o+=R('V<sub>u</sub>',F(Vu,1),'kip');
-  o+=R('V<sub>p</sub>',F(Vp,1),'kip');
+  o+=R('V<sub>p</sub>'+(inp.vp_mode==='ignore'?' (ignored, user option)':' (positive = resisting)'),F(Vp,1),'kip');
   o+=R('d<sub>v</sub>',F(dv,4),'in');
   o+=R('b<sub>v</sub>',F(bv,2),'in');
   o+=R('V<sub>n,max</sub> = 0.25f\'c&middot;b<sub>v</sub>&middot;d<sub>v</sub>+V<sub>p</sub>',F(sh.Vnmax,2),'kip');
@@ -5936,7 +5962,7 @@ function renderShear(sh,inp,dem,fl){
     }
     o+=R('Total demand',F(sh.long_dem_1,1),'kip');
     o+=R('Capacity &ge; Demand',BG(sh.long_ok_1));
-    if(!sh.long_ok_1) o+=R('Additional A<sub>s</sub> needed',F((sh.long_dem_1-sh.long_cap)/V('fy'),3),'in&sup2;');
+    if(!sh.long_ok_1) o+=R('Additional A<sub>s</sub> needed',F((sh.long_dem_1-sh.long_cap)/VE('fy'),3),'in&sup2;');
 
     // Method 2 (General Procedure, θ=θ₂)
     o+=SH('Method 2 &mdash; General Procedure (&theta; = '+F(sh.th2,2)+'&deg;)');
@@ -5948,7 +5974,7 @@ function renderShear(sh,inp,dem,fl){
     }
     o+=R('Total demand',F(sh.long_dem,1),'kip');
     o+=R('Capacity &ge; Demand',BG(sh.long_ok));
-    if(!sh.long_ok) o+=R('Additional A<sub>s</sub> needed',F((sh.long_dem-sh.long_cap)/V('fy'),3),'in&sup2;');
+    if(!sh.long_ok) o+=R('Additional A<sub>s</sub> needed',F((sh.long_dem-sh.long_cap)/VE('fy'),3),'in&sup2;');
 
     // Method 3 (Appendix B5, θ=θ₃)
     o+=SH('Method 3 &mdash; Appendix B5 (&theta; = '+(sh.b5_valid?F(sh.th3,2):'N/A')+'&deg;)');
@@ -5961,7 +5987,7 @@ function renderShear(sh,inp,dem,fl){
       }
       o+=R('Total demand',F(sh.long_dem_3,1),'kip');
       o+=R('Capacity &ge; Demand',BG(sh.long_ok_3));
-      if(!sh.long_ok_3) o+=R('Additional A<sub>s</sub> needed',F((sh.long_dem_3-sh.long_cap)/V('fy'),3),'in&sup2;');
+      if(!sh.long_ok_3) o+=R('Additional A<sub>s</sub> needed',F((sh.long_dem_3-sh.long_cap)/VE('fy'),3),'in&sup2;');
     } else {
       o+=R('Status',BW('N/A &mdash; B5 method did not converge'));
     }
@@ -6019,7 +6045,7 @@ function renderShear(sh,inp,dem,fl){
 function renderTorsion(tor,inp,dem){
   const Tu=dem.Tu, Vu=dem.Vu;
   const phi_v=V('phi_v');
-  const s_torsion=V('shear_s');
+  const s_torsion=VE('shear_s');
 
   let o='';
   o+=SH('Section Torsion Properties');
@@ -6068,7 +6094,7 @@ function renderTorsion(tor,inp,dem){
   o+=R('Total demand',F(tor.long_dem_comb,1),'kip');
   o+=R('Capacity (A<sub>s</sub>f<sub>y</sub>+A<sub>ps</sub>f<sub>ps</sub>)',F(tor.long_cap_val,1),'kip');
   o+=R('Capacity &ge; Demand',BG(tor.long_comb_ok));
-  if(!tor.long_comb_ok) o+=R('Additional A<sub>s</sub>',F((tor.long_dem_comb-tor.long_cap_val)/V('fy'),3),'in&sup2;');
+  if(!tor.long_comb_ok) o+=R('Additional A<sub>s</sub>',F((tor.long_dem_comb-tor.long_cap_val)/VE('fy'),3),'in&sup2;');
   // I-section torsion notes (audit 2026-05-14, decisions D8 + D18):
   //   D8  — Eq. 5.7.3.6.3-2 (A_l for torsion) is box-only; not evaluated.
   //         The same I-section-as-solid assumption is applied to V_eff.
@@ -6643,8 +6669,8 @@ function addPtParabola(xL,yL,xM,yM,xR,yR){
   const tr=document.createElement('tr');
   tr.id='ptsp_'+n;
   // Chain: left point = previous right point
-  const h=V('h_total')||27.5;
-  const cover=V('cover')||2;
+  const h=VE('h_total')||27.5;  // parabola y is in in
+  const cover=VE('cover')||2;
   let defXL=0, defYL=h-cover;
   if(n>1){
     const prev=document.getElementById('ptsp_'+(n-1));
@@ -6806,7 +6832,8 @@ function runPtCalc(){
   if(spans.length===0){document.getElementById('ptLossSummary').innerHTML='<span style="color:red">Add at least one parabola</span>';_ptCalcRunning=false;return;}
   // Gather section properties from PT tab inputs
   const Aps=V('pt_Aps')||0;
-  const h=_secDepthUI(),b=isCircUI()?V('circ_D'):V('b_flange');
+  // pt_engine works in kip / in / ksi (x in ft): convert unit-switched fields with VE()
+  const h=_secDepthUI(),b=isCircUI()?VE('circ_D'):VE('b_flange');
   // Get Ag, Ig, yb from last calc result if available
   let Ag=b*h, Ig=b*h*h*h/12, yb=h/2;
   if(_lastRes && _lastRes.inputs){
@@ -6814,17 +6841,17 @@ function runPtCalc(){
     Ig=_lastRes.inputs.Ig||Ig;
     yb=_lastRes.inputs.yb_centroid||yb;
   }
-  const Ep=V('Ept')||28500;
+  const Ep=VE('Ept')||28500;
   const fci=V('pt_fci')||4;
   // E_ci per AASHTO 5.4.2.4-1 using current w_c (kcf) and K1 from Material Properties
   const _K1_pt = V('K1') || 1.0;
   const _wcEl = document.getElementById('wc');
-  const _wc_pt = parseFloat(_wcEl && _wcEl.value) || computeWc(V('fc'));
+  const _wc_pt = (parseFloat(_wcEl && _wcEl.value) ? VE('wc') : 0) || computeWc(VE('fc'));
   const Eci = computeEcAASHTO(fci, _K1_pt, _wc_pt);
 
   const ptInputs={
     spans: spans,
-    fpj: V('pt_fpj'),
+    fpj: VE('pt_fpj'),
     jack_end: document.getElementById('pt_jack_end').value,
     mu: V('pt_mu'),
     kappa: V('pt_kappa'),
@@ -6912,7 +6939,7 @@ function renderPtResultsTable(profile){
     if(!row)continue;
     const xInp=row.querySelector('.dr-x');
     if(!xInp||xInp.value.trim()==='')continue;
-    const xv=parseFloat(xInp.value);
+    const xv=toEngine(parseFloat(xInp.value),'length')/12;  // display length -> ft
     if(isNaN(xv))continue;
     let best=0,bestD=1e9;
     profile.forEach((p,i)=>{const d=Math.abs(p.x_ft-xv);if(d<bestD){bestD=d;best=i;}});
@@ -6955,7 +6982,7 @@ function pushPtToRow(r, prof){
   if(modeEl && modeEl.value==='override') return;
   const xInp=row.querySelector('.dr-x');
   if(!xInp||xInp.value.trim()==='')return;
-  const xv=parseFloat(xInp.value);
+  const xv=toEngine(parseFloat(xInp.value),'length')/12;  // demand x is in display length; profile x in ft
   if(isNaN(xv))return;
   const dpV=interpolateProfile(prof,xv,'dp');
   const fpeV=interpolateProfile(prof,xv,'fpe');
@@ -6965,15 +6992,17 @@ function pushPtToRow(r, prof){
   const dpEl=row.querySelector('.dr-dp');
   const fpeEl=row.querySelector('.dr-fpe');
   const vpEl=row.querySelector('.dr-Vp');
-  if(dpEl){dpEl.value=F(dpV,2);dpEl.style.background='#eaf2f8';}
-  if(fpeEl){fpeEl.value=F(fpeV,2);fpeEl.style.background='#eaf2f8';}
-  if(vpEl){vpEl.value=F(vpV,2);vpEl.style.background='#eaf2f8';}
+  // Demand-row cells (and dp_input) hold display units; the profile is in in / ksi / kip
+  const FD=(v,kind)=>{const d=fromEngine(v,kind);return unitFactor(kind)===1?F(d,2):String(+d.toPrecision(6));};
+  if(dpEl){dpEl.value=FD(dpV,'length');dpEl.style.background='#eaf2f8';}
+  if(fpeEl){fpeEl.value=FD(fpeV,'stress');fpeEl.style.background='#eaf2f8';}
+  if(vpEl){vpEl.value=FD(vpV,'force');vpEl.style.background='#eaf2f8';}
   // When mode='layout', also update the global Inputs tab dp/fpe fields
   const dpMode=document.getElementById('dp_mode');
   const fpeMode=document.getElementById('fpe_mode');
   if(dpMode&&dpMode.value==='layout'){
     const g=document.getElementById('dp_input');
-    if(g){g.value=F(dpV,2);g.style.background='#eaf2f8';}
+    if(g){g.value=FD(dpV,'length');g.style.background='#eaf2f8';}
   }
   if(fpeMode&&fpeMode.value==='layout'){
     const g=document.getElementById('fpe_input');
@@ -7043,7 +7072,7 @@ function drawPtTendonProfile(profile){
     ctx.fillText('Top of section',margin.l+4,yTopPx-4);
   }
   // Bottom of beam line (use h from input)
-  const hVal=V('h_total');
+  const hVal=VE('h_total');
   if(hVal>0){
     const yBotPx=tY(hVal);
     if(yBotPx>=margin.t&&yBotPx<=margin.t+pH){
@@ -7431,7 +7460,7 @@ function generateReport(){
     h2+=RR('M<sub>u</sub> (factored moment)',F(Mu,1),'kip-in');
     h2+=RR('V<sub>u</sub> (factored shear)',F(Vu,1),'kip');
     h2+=RR('T<sub>u</sub> (factored torsion)',F(Tu,1),'kip-in');
-    h2+=RR('V<sub>p</sub> (PT vertical component)',F(Vpd,1),'kip');
+    h2+=RR('V<sub>p</sub> (PT vertical component'+(inp.vp_mode==='ignore'?'; ignored, user option':', positive = resisting')+')',F(Vpd,1),'kip');
     h2+=RR('M<sub>s</sub> (service moment)',F(Ms,1),'kip-in');
     h2+=RR('P<sub>s</sub> (service axial)',F(Ps,1),'kip');
     h2+=`<hr>`;
@@ -7649,6 +7678,7 @@ function generateReport(){
       h2+=REQ("s<sub>actual</sub> = 700&gamma;<sub>e</sub>/(&beta;<sub>s</sub>f<sub>ss,actual</sub>) &minus; 2d<sub>c</sub> = 700&middot;"+F(inp.gamma_e,2)+"/("+F(fl.beta_s,3)+"&middot;"+F(fl.fss,2)+") &minus; 2&middot;"+F(fl.dc,2)+" = "+F(fl.s_crack_actual,2)+" in &nbsp; "+RREF('Eq. 5.6.7-1'));
     }
     h2+=`<div class="rpt-note"><b>Mode:</b> ${fl.crack_mode||'capped'} &mdash; governing s<sub>max,crack</sub> = ${F(fl.s_crack,2)} in</div>`;
+    h2+=CRACK_ROWS(fl,isCirc?'Outer-ring bar spacing (c/c arc) <small>circular arc spacing is an interpretation (C9)</small>':null,RR);
     if(fl.breakdown_crack) h2+=renderDetailedBreakdown(fl.breakdown_crack,showDetails);
     h2+=`<h3>5.2 Spacing Limits ${RREF('AASHTO 5.10.3')}</h3>`;
     h2+=RR('Min clear spacing',F(fl.s_min_ck,3),'in');
@@ -7656,7 +7686,6 @@ function generateReport(){
     if(isCirc){
       h2+=RR('Outer-ring clear spacing (chord)',F(circ.s_clear,3),'in');
       h2+=RR('Clear spacing &ge; s<sub>min</sub>',RCHK(circ.s_clear>=fl.s_min_ck-1e-3));
-      h2+=RR('Outer-ring bar spacing (c/c arc) vs s<sub>crack</sub> <small>information &mdash; 5.6.7 s for the layer closest to the tension face; circular arc spacing is an interpretation</small>',F(circ.s_bar,2)+' in '+(circ.crack_spacing_ok?'&le;':'&gt;')+' '+F(fl.s_crack,2)+' in');
     }
     h2+=`<hr>`;
   }
@@ -8145,17 +8174,16 @@ function generateReport(){
       });
       h2+='</table>';
     }}
-    h2+=`<h3>13.3 Effective Moment of Inertia ${RREF('5.6.3.5.2')}</h3>`;
-    h2+=`<div class="rpt-note">Branson's equation for effective moment of inertia considers actual moment demand M<sub>a</sub>. I<sub>cr</sub> &le; I<sub>eff</sub> &le; I<sub>g</sub>.</div>`;
-    h2+=REQ("I<sub>e</sub> = (M<sub>cr</sub>/M<sub>a</sub>)&sup3;&middot;I<sub>g</sub> + [1&minus;(M<sub>cr</sub>/M<sub>a</sub>)&sup3;]&middot;I<sub>cr</sub> &le; I<sub>g</sub> &nbsp; "+RREF('Eq. 5.6.3.5.2-1'));
+    h2+=`<h3>13.3 Effective Moment of Inertia ${RREF('Table 5.6.3.5.2a-1')}</h3>`;
+    h2+=`<div class="rpt-note">${IEFF_NOTE(fl)}</div>`;
+    h2+=REQ("M<sub>a</sub> &le; (2/3)M<sub>cr</sub>: I<sub>e</sub> = I<sub>g</sub>; &nbsp; M<sub>a</sub> &gt; (2/3)M<sub>cr</sub>: I<sub>e</sub> = I<sub>cr</sub> / [1 &minus; ((2/3)M<sub>cr</sub>/M<sub>a</sub>)&sup2;&middot;(1 &minus; I<sub>cr</sub>/I<sub>g</sub>)] &nbsp; "+RREF('Table 5.6.3.5.2a-1')+"; M<sub>cr</sub> = f<sub>r</sub>I<sub>g</sub>/y<sub>t</sub> "+RREF('Eq. 5.6.3.5.2a-1'));
     h2+=RR('I<sub>g</sub> (gross)',F(fl.Ig,1),'in&#8308;');
-    h2+=RR('I<sub>eff</sub>',F(fl.Ieff,1),'in&#8308;');
-    h2+=RR('I<sub>eff</sub> / I<sub>g</sub>',F(fl.Ieff/fl.Ig,4));
+    h2+=IEFF_ROWS(fl,RR);
     const mr=_mphiRes;
     if(mr&&mr.available){
       const mi=mr.info||{};
       h2+=`<h3>13.4 Secant Stiffness from Moment&ndash;Curvature Analysis</h3>`;
-      h2+=`<div class="rpt-note">Fibre-section moment&ndash;curvature analysis for the active demand row (a more comprehensive analysis than the tabulated I<sub>e</sub>; no AASHTO equation is used). EI = M/&phi; (secant from the origin), I<sub>eff</sub> = EI/E<sub>c</sub>. Concrete model: ${mr.model==='sgs'?'AASHTO Seismic preset &mdash; Mander confined core, expected materials, curve to the ultimate strain, equal-area elasto-plastic idealisation (material values from the ported Caltrans SDC 2.1 models; not yet checked against the SGS text)':mr.model==='confined'?'Mander confined core, steel strain hardening, no concrete tension (rectangular/I confinement approximate)':'unconfined, concrete tension to f<sub>r</sub>, zero after cracking'}. Strengths: concrete ${mr.expected_concrete?'expected (1.3 f&prime;c)':'nominal'}, steel ${mr.expected_steel?'expected (A706, 68/60&middot;f<sub>y</sub>)':'nominal'}. Direction: ${mr.direction}.</div>`;
+      h2+=`<div class="rpt-note">Fibre-section moment&ndash;curvature analysis for the active demand row (a more comprehensive analysis than the tabulated I<sub>e</sub>; no AASHTO equation is used). EI = M/&phi; (secant from the origin), I<sub>eff</sub> = EI/E<sub>c</sub>. Concrete model: ${mr.info&&mr.info.code_label?('seismic preset '+mr.info.code_label+' &mdash; Mander confined core, expected materials per the code, curve to the ultimate strain, elastic line through first reinforcing bar yield and equal areas beyond it'):mr.model==='confined'?'Mander confined core, steel strain hardening, no concrete tension (rectangular/I confinement approximate)':'unconfined, concrete tension to f<sub>r</sub>, zero after cracking'}. Strengths: ${mr.info&&mr.info.code_label?('per '+mr.info.code_label+': f&prime;<sub>ce</sub> = '+F(mr.info.fc_used,2)+' ksi, f<sub>ye</sub> = '+F(mr.info.fy_used,1)+' ksi'+((mr.notes||[]).filter(n=>/SGS|SDC/.test(n)).map(n=>' &mdash; '+n).join(''))):('concrete '+(mr.expected_concrete?'expected (1.3 f&prime;c)':'nominal')+', steel '+(mr.expected_steel?'expected (A706, 68/60&middot;f<sub>y</sub>)':'nominal'))}. Direction: ${mr.direction}.</div>`;
       h2+=RR('M<sub>s</sub> (active row)',F(mr.Ms,1),'kip-in');
       h2+=RR('P<sub>s</sub> ('+(mr.Ps_source==='override'?'entered':'active row')+', + tension)',F(mr.Ps,1),'kip');
       h2+=RR('f&prime;c used',F(mi.fc_used,2),'ksi');
@@ -8310,7 +8338,7 @@ function generateReport(){
       h2+=`<h3>14.8 Effective Prestress Force &amp; V<sub>p</sub></h3>`;
       h2+=REQ("P<sub>eff</sub>(x) = f<sub>pe</sub>(x) &times; A<sub>ps</sub> &nbsp; "+RREF('AASHTO 5.9.3'));
       h2+=REQ("V<sub>p</sub>(x) = |P<sub>eff</sub>(x) &times; sin(&theta;(x))| &nbsp; "+RREF('AASHTO 5.7.3.3'));
-      h2+=`<div class="rpt-note">V<sub>p</sub> is taken as positive (beneficial) since it acts against gravity shear for a typical draped tendon profile per AASHTO sign convention.</div>`;
+      h2+=`<div class="rpt-note">${(document.getElementById('vp_mode')||{}).value==='ignore'?'<b>V<sub>p</sub> ignored (V<sub>p</sub> = 0) in all shear checks</b> (user option). ':''}AASHTO 5.7.3.3: V<sub>p</sub> is positive if resisting the applied shear. The profile value is a magnitude and is used as resisting (beneficial), which holds where the tendon slope opposes the shear (typical gravity regions of a draped tendon). Where the slope adds to the shear (shear reversal, lateral / seismic loads), V<sub>p</sub> is detrimental and must be entered as negative in that demand row.</div>`;
 
       // Results table
       h2+=`<h3>14.9 Section Results Table</h3>`;
@@ -8375,7 +8403,30 @@ function updateSectionFields(){
 
 /* ====== CIRCULAR SECTION — UI helpers (engine: circ_engine.py) ====== */
 function isCircUI(){ const el=document.getElementById('sectionType'); return !!el&&el.value==='CIRCULAR'; }
-function _secDepthUI(){ return isCircUI()?V('circ_D'):V('h_total'); }
+function _secDepthUI(){ return isCircUI()?VE('circ_D'):VE('h_total'); }  // engine in (PT y is in in)
+// I_eff note (BDS-10 Art. 5.6.3.5.2a / C5.6.3.5.2a); basis from the engine (fl.Ieff_basis, IE2).
+function IEFF_NOTE(fl){
+  const basis=(fl&&fl.Ieff_basis)||'table';
+  if(basis==='pt_uncracked') return 'Prestressed section, Service III tension check OK (Art. 5.9.2.3.2b limits, gross section, this row\u2019s M<sub>s</sub>): I<sub>eff</sub> = I<sub>g</sub> &mdash; Art. 5.6.3.5.2a: \u201cFor prestressed members meeting the tensile stress limits of Article 5.9.2.3.2b, instantaneous deflections may be calculated based on I<sub>g</sub>.\u201d';
+  if(basis==='pt_cracked') return '<b>Prestressed section, Service III tension check '+(fl.Ieff_srv3||'NG')+':</b> the section may crack; I<sub>eff</sub> is not given. Table 5.6.3.5.2a-1 is stated for nonprestressed members and its M<sub>cr</sub> = f<sub>r</sub>I<sub>g</sub>/y<sub>t</sub> ignores prestress &mdash; use a cracked-section analysis (e.g. the Moment&ndash;Curvature &amp; Stiffness tab).';
+  return 'BDS-10 Table 5.6.3.5.2a-1 (Bischoff &amp; Scanlon 2008, M<sub>cr</sub> multiplied by 2/3), M<sub>a</sub> = service moment, M<sub>cr</sub> = f<sub>r</sub>I<sub>g</sub>/y<sub>t</sub>: I<sub>cr</sub> &le; I<sub>eff</sub> &le; I<sub>g</sub>. Replaces Branson\u2019s equation of previous editions.';
+}
+// I_eff value rows; rowFn = R (panels) or RR (report). Ieff is null when a cracked-section analysis is needed.
+function IEFF_ROWS(fl,rowFn){
+  if(fl.Ieff==null) return rowFn('I<sub>eff</sub>','n/a (cracked-section analysis needed)');
+  return rowFn('I<sub>eff</sub>',F(fl.Ieff,1),'in&#8308;')+rowFn('I<sub>eff</sub> / I<sub>g</sub>',F(fl.Ieff/fl.Ig,4));
+}
+// 5.6.7 crack-control result rows (F5b / D-C1): scope (gross tension > 0.8 fr), actual spacing s of the layer
+// closest to the tension face vs s_crack, and the status. rowFn = R (panels, default) or RR (report).
+function CRACK_ROWS(fl,label,rowFn){
+  if(fl.crack_s_bar==null) return '';
+  const rf=rowFn||R, rep=!!rowFn;
+  let o='';
+  o+=rf('Gross tension f<sub>t</sub> vs 0.8f<sub>r</sub> <small>(5.6.7 scope)</small>',F(fl.crack_f_t,3)+' '+(fl.crack_applies?'&gt;':'&le;')+' '+F(fl.crack_f_lim,3)+' ksi &rarr; '+(fl.crack_applies?'5.6.7 applies':'5.6.7 does not apply'));
+  o+=rf(label||'Bar spacing s <small>(layer closest to the tension face)</small>',F(fl.crack_s_bar,2)+' in'+(fl.crack_s_note?' <small>('+fl.crack_s_note+')</small>':''));
+  o+=rf('s &le; s<sub>crack</sub> and f<sub>ss</sub> &le; 0.6f<sub>y</sub>',fl.crack_applies?(rep?RCHK(fl.crack_ok):BG(fl.crack_ok)):'n/a');
+  return o;
+}
 // Mirrors circ_engine.circ_layout (engine units: in). Bundles are placed at the bundle centroid.
 function circLayoutJS(p){
   const R=p.D/2, rings=[], bars=[];
@@ -8576,7 +8627,7 @@ function updateDemandPtColumns(isNP){
 
 /* Sync Aps from Inputs tab (n_strands × strand_area) → PT Design tab */
 function syncApsToTab(){
-  const n=V('n_strands'), a=V('strand_area');
+  const n=V('n_strands'), a=VE('strand_area');  // pt_Aps is always in^2
   const aps=n*a;
   document.getElementById('pt_Aps').value=aps.toFixed(3);
 }

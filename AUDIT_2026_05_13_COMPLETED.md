@@ -214,7 +214,7 @@ and B5.2-2. **PERFECT MATCH** — no transcription corrections needed.
 | **D14** | 1671 | Doc-only | Strengthen γ2 comment (bonded = 1.1; unbonded = 1.0) |
 | **D15** | 2040, 2572, 2737 | **Calculation** | Add `* lam` multiplier to Av_min and min_trans |
 | **D17** | 2473-2479 (and parallel 2719) | **Calculation** | I-section: keep `Acp_full`/`pc_full` for Tcr. For Ao, use `Acp_web=bw·h`, `pc_web=2(bw+h)`, `be_web=Acp_web/pc_web`, `Ao=(bw−be_web)·(h−be_web)`. Drop `max(...)` heuristic. |
-| **D19** | 130-140 (`lookup_b5`) + call sites 2126-2129 / 2800-2803 | **Logic + UI** | Return `{valid, reason, theta, beta}` from `lookup_b5`. Invalidate for ALL out-of-bounds inputs (vu/fc, sxe, εx<−0.20). Surface reason string in Method 3 breakdown. |
+| **D19** (lower bounds reversed 2026-12-04, B5-LB — see FIXES_SUMMARY.md) | 130-140 (`lookup_b5`) + call sites 2126-2129 / 2800-2803 | **Logic + UI** | Return `{valid, reason, theta, beta}` from `lookup_b5`. Invalidate for ALL out-of-bounds inputs (vu/fc, sxe, εx<−0.20). Surface reason string in Method 3 breakdown. |
 | **D20** | 53 (above B5 tables) | Doc-only | Add comment: `# AASHTO LRFD 10th Ed Appendix B5, Tables B5.2-1 and B5.2-2 — full transcription verified against PDF on 2026-05-14.` |
 
 ### `index.html` changes

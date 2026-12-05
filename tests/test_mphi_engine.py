@@ -203,29 +203,56 @@ def test_api_options_default_nominal():
 
 # ── AASHTO Seismic (SGS) preset, ductility, moment-stiffness curve, axial override (2026-11-21) ──
 
-def test_sgs_preset_is_confined_with_expected_materials():
-    inp = circ_inputs()
-    s = me.moment_curvature_section(inp, Ms=2000.0, Ps=-500.0, model="sgs")
-    c = me.moment_curvature_section(inp, Ms=2000.0, Ps=-500.0, model="confined",
-                                    expected_concrete=True, expected_steel=True)
-    assert s["model"] == "sgs" and s["preset"] == "sgs" and c["preset"] is None
+def test_seismic_presets_use_code_materials():
+    """MP2 (2026-12-04): SGS 3rd Ed. Table 8.4.2-1 / Eq. 8.4.4-1 and Caltrans SDC 2.1 Table 3.3.3-1 /
+    Table 3.3.6-1, read from the documents."""
+    p = me.seismic_steel_props
+    assert p("sgs", "A706_60", 9, 60)[0] == dict(fye=68.0, fue=95.0, eps_sh=0.0125, eps_su=0.120, eps_su_r=0.090)
+    assert p("sgs", "A706_60", 11, 60)[0]["eps_su_r"] == 0.060
+    assert p("sgs", "A615_60", 9, 60)[0]["eps_su_r"] == 0.060 and p("sgs", "A615_60", 14, 60)[0]["eps_su_r"] == 0.040
+    assert p("sgs", "A615_60", 14, 60)[0]["eps_sh"] == 0.0075
+    assert p("sdc", "A706_80", 9, 80)[0] == dict(fye=85.0, fue=112.0, eps_sh=0.0074, eps_su=0.095, eps_su_r=0.07)
+    assert p("sdc", "A706_80", 11, 80)[0]["eps_su_r"] == 0.060
+    assert "requires ASTM A706" in p("sdc", "A615_60", 9, 60)[1] and p("sdc", "A615_60", 9, 60)[0]["eps_su_r"] == 0.090
+    assert "Grade 60 only" in p("sgs", "A706_80", 9, 80)[1]
+    low = circ_inputs(fc=3.0, astm_spec="A706_60")
+    s = me.moment_curvature_section(low, Ms=2000.0, Ps=-500.0, model="sgs")
+    d = me.moment_curvature_section(low, Ms=2000.0, Ps=-500.0, model="sdc")
+    assert s["info"]["fc_used"] == pytest.approx(3.9) and d["info"]["fc_used"] == pytest.approx(5.0)  # 5 ksi floor
+    assert d["Ec_used"] == pytest.approx(33 * 145 ** 1.5 * (5000 ** 0.5) / 1000)                      # Eq. 3.3.6-1
+    assert s["model"] == "sgs" and d["model"] == "sdc" and s["preset"] == "sgs"
     assert s["expected_concrete"] and s["expected_steel"]
-    assert s["idealised"]["Mp"] == pytest.approx(c["idealised"]["Mp"])
-    assert s["ultimate"]["phi"] == pytest.approx(c["ultimate"]["phi"])
+    # A615 under SGS: lower reduced ultimate strains -> smaller ultimate curvature than A706
+    a615 = me.moment_curvature_section(circ_inputs(), Ms=2000.0, Ps=-500.0, model="sgs")
+    a706 = me.moment_curvature_section(circ_inputs(astm_spec="A706_60"), Ms=2000.0, Ps=-500.0, model="sgs")
+    assert a615["ultimate"]["phi"] < a706["ultimate"]["phi"]
 
 
+def test_seismic_preset_first_yield_is_first_bar_yield():
+    """SGS 8.5 / SDC 5.3.6.3: elastic line through 'the first reinforcing bar yield' (the generic confined
+    model also stops at concrete 0.002, which governs under high axial load)."""
+    inp = circ_inputs(astm_spec="A706_60")
+    c = me.moment_curvature_section(inp, Ms=2000.0, Ps=-2000.0, model="confined",
+                                    expected_concrete=True, expected_steel=True)
+    s = me.moment_curvature_section(inp, Ms=2000.0, Ps=-2000.0, model="sgs")
+    assert s["first_yield"]["phi"] > 1.3 * c["first_yield"]["phi"]
+
+
+@pytest.mark.parametrize("model", ["sgs", "sdc"])
 @pytest.mark.parametrize("inp", [circ_inputs(), make_inputs(nBars_bot=6, barN_bot=9, nBars_top=4, barN_top=6)])
-def test_ultimate_ductility_and_equal_area(inp):
-    r = me.moment_curvature_section(inp, Ms=1000.0, Ps=-200.0, model="sgs")
-    iy, u = r["idealised"], r["ultimate"]
+def test_ultimate_ductility_and_equal_area(inp, model):
+    r = me.moment_curvature_section(inp, Ms=1000.0, Ps=-200.0, model=model)
+    iy, u, fy = r["idealised"], r["ultimate"], r["first_yield"]
     assert u["failure"] in ("concrete crushing", "steel strain limit")
     assert r["curve"]["phi"][-1] == pytest.approx(u["phi"])  # curve ends at ultimate curvature
     assert iy["phi_u"] == pytest.approx(u["phi"])
     assert iy["mu_phi"] == pytest.approx(u["phi"] / iy["phi_y"]) and iy["mu_phi"] > 1.0
-    # equal areas: bilinear 0 -> (phi_y, Mp) -> (phi_u, Mp) encloses the same area as the curve
-    phi, M = r["curve"]["phi"], r["curve"]["M"]
-    area = sum(0.5 * (M[i] + M[i + 1]) * (phi[i + 1] - phi[i]) for i in range(len(phi) - 1))
-    bil = 0.5 * iy["Mp"] * iy["phi_y"] + iy["Mp"] * (u["phi"] - iy["phi_y"])
+    assert iy["Mp"] / iy["phi_y"] == pytest.approx(fy["M"] / fy["phi"])  # elastic line through first bar yield
+    # equal areas BEYOND first yield (SGS 8.5 / SDC 5.3.6.3)
+    pts = [(fy["phi"], fy["M"])] + [(p, m) for p, m in zip(r["curve"]["phi"], r["curve"]["M"]) if p > fy["phi"]]
+    area = sum(0.5 * (pts[i][1] + pts[i + 1][1]) * (pts[i + 1][0] - pts[i][0]) for i in range(len(pts) - 1))
+    k = fy["M"] / fy["phi"]
+    bil = 0.5 * k * (iy["phi_y"] ** 2 - fy["phi"] ** 2) + iy["Mp"] * (u["phi"] - iy["phi_y"])
     assert bil == pytest.approx(area, rel=0.02)
 
 
