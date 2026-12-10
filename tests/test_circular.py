@@ -88,6 +88,62 @@ def test_bundles_and_second_ring():
     assert I3["circ_rings"][0]["r"] == pytest.approx(r1 - BARS[10]["d"] * math.sqrt(3) / 6)
 
 
+def test_radial_bundle_orientation():
+    """User option 2026-12-09: radial bundles (stacked toward the centre). 2-bar: one behind the other
+    (centroid db/2 inward of the bar touching the hoop, width db); 3-bar: one outside, two inside (centroid
+    db/√3 inward, width 2·db). Lumped at the centroid as before; tangential (default) unchanged."""
+    db, n = BARS[10]["d"], 10
+    r_hoop = 18 - 2.0 - BARS[5]["d"] - db / 2            # centre of a bar touching the hoop
+
+    def ring1(**kw):
+        return derive_circular(circ_inputs(bar1=10, n1=n, **kw))["circ_rings"][0]
+
+    def s_clear(r, w):
+        return 2 * r * math.sin(math.pi / n) - w
+
+    t2, r2 = ring1(bundle1=2), ring1(bundle1=2, circ_orient1="radial")
+    assert t2 == ring1(bundle1=2, circ_orient1="tangential") and t2["orient"] == "tangential"
+    assert t2["r"] == pytest.approx(r_hoop) and t2["s_clear"] == pytest.approx(s_clear(r_hoop, 2 * db))
+    assert r2["r"] == pytest.approx(r_hoop - db / 2) and r2["s_clear"] == pytest.approx(s_clear(r_hoop - db / 2, db))
+    r3 = ring1(bundle1=3, circ_orient1="radial")
+    assert r3["r"] == pytest.approx(r_hoop - db / math.sqrt(3))
+    assert r3["s_clear"] == pytest.approx(s_clear(r_hoop - db / math.sqrt(3), 2 * db))
+    assert ring1(bundle1=1, circ_orient1="radial")["r"] == pytest.approx(r_hoop)   # single bars: no effect
+    assert r2["As"] == t2["As"] and r3["orient"] == "radial"
+    # inner ring: Dr2 is the centroid diameter, orientation changes only the width
+    I = derive_circular(circ_inputs(ring2=True, bar2=10, n2=8, bundle2=2, Dr2=20, circ_orient2="radial"))
+    assert I["circ_rings"][1]["Dr"] == pytest.approx(20)
+    assert I["circ_rings"][1]["s_clear"] == pytest.approx(2 * 10 * math.sin(math.pi / 8) - db)
+    # strength follows the centroid radius: radial bundles sit deeper inside -> lower Mn
+    res_t = calculate_all(circ_inputs(bar1=10, n1=n, bundle1=2), [demand(Mu=4000)], 0)
+    res_r = calculate_all(circ_inputs(bar1=10, n1=n, bundle1=2, circ_orient1="radial"), [demand(Mu=4000)], 0)
+    assert res_r["flexure"]["Mn"] < res_t["flexure"]["Mn"]
+
+
+def test_crack_dc_to_outermost_bar_of_bundle():
+    """§5.6.7: dc = extreme tension fibre to the centre of the closest bar -> for bundles the outermost
+    bar, not the lumped centroid (user decision 2026-12-09). With a bundle at the bottom every layout
+    gives cover + hoop + db/2; odd counts use the closest individual bar of the nearest bundle."""
+    db = BARS[10]["d"]
+    r_hoop = 18 - 2.0 - BARS[5]["d"] - db / 2
+    for kw in ({}, dict(bundle1=2), dict(bundle1=3), dict(bundle1=2, circ_orient1="radial"),
+               dict(bundle1=3, circ_orient1="radial")):
+        res = calculate_all(circ_inputs(bar1=10, n1=10, **kw), [demand(Mu=4000, Ms=2000)], 0)
+        assert res["flexure"]["dc"] == pytest.approx(18 - r_hoop), kw
+    a = math.radians(20)  # n = 9: nearest bundles 20° off the bottom; the lower bar is db/2 sideways
+    res = calculate_all(circ_inputs(bar1=10, n1=9, bundle1=2), [demand(Mu=4000, Ms=2000)], 0)
+    assert res["flexure"]["dc"] == pytest.approx(36 - (18 + r_hoop * math.cos(a) + 0.5 * db * math.sin(a)))
+
+
+def test_app_bundle_orientation_wired():
+    from pathlib import Path
+    html = (Path(__file__).resolve().parents[1] / "index.html").read_text(encoding="utf-8")
+    for s in ('id="circ_orient1"', 'id="circ_orient2"', "function circBundleGeom(db,nb,orient)",
+              "circ_orient1: document.getElementById('circ_orient1').value",
+              "circ_orient1:p.orient1||'tangential'"):
+        assert s in html, s
+
+
 def test_invalid_diameter_raises():
     with pytest.raises(ValueError):
         derive_circular(circ_inputs(D=0))

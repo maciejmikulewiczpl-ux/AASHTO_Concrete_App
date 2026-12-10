@@ -25,8 +25,9 @@ FORM_DEFAULTS: dict[str, str | bool] = {
     # Transverse
     "shear_bar": "4", "shear_legs": "2", "shear_s": "4", "at_add_bar": "0", "at_add_s": "12",
     # Circular
-    "circ_D": "36", "circ_bar1": "9", "circ_n1": "12", "circ_bundle1": "1",
+    "circ_D": "36", "circ_bar1": "9", "circ_n1": "12", "circ_bundle1": "1", "circ_orient1": "tangential",
     "circ_ring2": False, "circ_bar2": "8", "circ_n2": "8", "circ_bundle2": "1", "circ_Dr2": "20",
+    "circ_orient2": "tangential",
     "circ_trans_type": "hoop", "circ_hoop_closure": "hooked", "circ_tie_legs": "0", "circ_tie_bar": "4",
     # Prestressing (read by gatherInputs; not used by the batch, kept at defaults)
     "n_strands": "10", "strand_area": "0.217", "dp_input": "15.5", "fpe_input": "0", "duct_dia": "6",

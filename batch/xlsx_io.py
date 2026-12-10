@@ -27,7 +27,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 
 import csi_import
 from batch import columns as C
-from batch.form import from_engine
+from batch.form import BARS, from_engine
 from batch.runner import run_rows
 from batch.sheet_io import INPUT_UNITS, parse_settings
 
@@ -83,6 +83,8 @@ INSTRUCTIONS = [
     "   section; geometry and bars are read from that section's first row, later rows need only the ID and demands.",
     "3. Circular sections (three sheets):",
     "   - 'Circular': one row per section definition (Section ID, geometry, bars, hoops) - no demands.",
+    "     The grey columns at its right end are calculated, not inputs: ρ ring 1 / ring 2 / total = As / Ag, and",
+    "     s clear ring 1 / ring 2 = clear spacing between adjacent bars / bundles (red below the minimum).",
     "   - 'CSI Forces': paste the CSiBridge 'Element Forces - Frames' table as copied (header and units rows",
     "     included) from cell A3. Units are read from the table's units row.",
     "   - 'Frame Map': one row per CSI frame -> Section ID (and an optional Bent label).",
@@ -113,10 +115,161 @@ def sheet_columns(sheet: str) -> list:
     """Input columns shown on one input sheet (Circular: section type is implied and the demands come
     from the CSI Forces sheet, so neither is shown)."""
     if sheet == SHEET_CIRC:
-        return [c for c in C.INPUT_COLUMNS if "CIRCULAR" in c.applies and c.key != "sectionType"
-                and c.key not in C.DEMAND_KEYS]
+        # Cover is shared with rect / I; on this sheet it belongs to the circular geometry band.
+        return [c._replace(group="Circular") if c.key == "cover" else c for c in C.INPUT_COLUMNS
+                if "CIRCULAR" in c.applies and c.key != "sectionType" and c.key not in C.DEMAND_KEYS]
     return [c._replace(choices=("RECTANGULAR", "T-SECTION")) if c.key == "sectionType" else c
             for c in C.INPUT_COLUMNS if c.applies & C.RI]
+
+
+# Calculated (formula) columns at the right end of the Circular sheet; ignored when the sheet is read.
+CIRC_RHO = ("ρ ring 1", "ρ ring 2", "ρ total")
+CIRC_RHO_GROUP = "Steel ratio As / Ag (calculated)"
+CIRC_SCLEAR = ("s clear ring 1", "s clear ring 2")
+CIRC_SCLEAR_GROUP = "Clear spacing between bars / bundles (calculated)"
+CIRC_CALC = CIRC_RHO + CIRC_SCLEAR
+_CALC_INPUTS = ("D", "Cover", "Ring 1 bar", "Ring 1 count", "Ring 1 bundle", "Ring 2", "Ring 2 bar",
+                "Ring 2 count", "Ring 2 bundle", "Ring 2 diameter", "Stirrup / hoop bar", "Spacing s")
+_OPTIONAL_INPUTS = ("Ring 1 bundle orientation", "Ring 2 bundle orientation")  # blank / absent = tangential
+
+
+def _ag_ref(wb) -> str:
+    """Excel expression for the aggregate size ag (Settings value; blank = the 0.75 in default)."""
+    if wb is not None and "Settings" in wb.sheetnames:
+        ws = wb["Settings"]
+        label = next(c.header for c in C.SETTINGS_ROWS if c.key == "ag")
+        for r in range(C.SETTINGS_FIRST_ROW, ws.max_row + 1):
+            if ws.cell(r, 1).value == label:
+                return f"IF(Settings!$B${r}=\"\",0.75,Settings!$B${r})"
+    return "0.75"
+
+
+def _calc_block(ws, first, group, heads, tips, unit, fmt, width, formulas_for_row) -> None:
+    hr, fr = C.INPUT_HEADER_ROW, C.INPUT_FIRST_DATA_ROW
+    n = len(heads)
+    for k in range(n):
+        c = ws.cell(hr - 1, first + k)
+        c.fill = _fill(GROUP_FILLS[-1])
+        c.border = BOX
+    band = ws.cell(hr - 1, first, group)
+    band.font = Font(bold=True, color=GROUP_TEXT)
+    band.alignment = Alignment(horizontal="center", vertical="center")
+    if n > 1:
+        ws.merge_cells(start_row=hr - 1, start_column=first, end_row=hr - 1, end_column=first + n - 1)
+    for k, (head, tip) in enumerate(zip(heads, tips)):
+        h = ws.cell(hr, first + k, head)
+        _header_cell(h)
+        h.comment = Comment(tip, "AASHTO app")
+        _units_cell(ws.cell(hr + 1, first + k, unit))
+        ws.column_dimensions[get_column_letter(first + k)].width = width
+    for r in range(fr, fr + N_DATA_ROWS):
+        for k, f in enumerate(formulas_for_row(r)):
+            cell = ws.cell(r, first + k, f)
+            cell.number_format = fmt
+            cell.fill = _fill(UNITS_FILL)
+            cell.font = Font(color=NOTE_TEXT, bold=heads[k] == CIRC_RHO[2])
+            cell.border = BOX
+
+
+def _add_circ_calc(ws, ag: str = "0.75") -> bool:
+    """Append the calculated blocks a Circular sheet lacks (older workbooks get them on the next run):
+    ρ = As / Ag per ring and in total (ring As = count x bundle x bar area), and the clear spacing between
+    adjacent bars / bundles of each ring, mirroring circ_engine.circ_layout: s = 2·r·sin(π/n) − w, with
+    ring 1 r = D/2 − cover − d_hoop − db/2 − (bundle centroid offset), ring 2 r = Ring 2 diameter / 2, and
+    the bundle width w and offset from the bundle orientation (_bundle_width / _bundle_centroid_offset).
+    s clear is shaded red below max(1.5·d_eq, 1.5·ag, 1.5 in) (d_eq = db·√bundle), the engine's rule.
+    Ring 2 counts only when 'Ring 2' is TRUE; blank bundle = 1, blank ring 2 bar = #8 (the input defaults)."""
+    hr, fr = C.INPUT_HEADER_ROW, C.INPUT_FIRST_DATA_ROW
+    headers = {_text(ws.cell(hr, c).value).strip(): c for c in range(1, ws.max_column + 1)
+               if ws.cell(hr, c).value not in (None, "")}
+    if any(h not in headers for h in _CALC_INPUTS):
+        return
+    L = {h: get_column_letter(headers[h]) for h in _CALC_INPUTS + _OPTIONAL_INPUTS if h in headers}
+    sizes = sorted(BARS)
+    keys = "{" + ",".join(map(str, sizes)) + "}"
+    areas = "{" + ",".join(f"{BARS[n]['a']:g}" for n in sizes) + "}"
+    diams = "{" + ",".join(f"{BARS[n]['d']:g}" for n in sizes) + "}"
+
+    def num(cell, default):
+        return f'IF({cell}="",{default},VALUE({cell}&""))'
+
+    def cells(r):
+        return {h: f"{L[h]}{r}" for h in L}
+
+    def ring(g, k):
+        """Excel expressions (n, nb, bar, db, on) for ring k = 1 / 2; `on` = ring counted."""
+        bar = num(g[f"Ring {k} bar"], 8 if k == 2 else '""')
+        on = "TRUE" if k == 1 else f'UPPER({g["Ring 2"]}&"")="TRUE"'
+        return g[f"Ring {k} count"], num(g[f"Ring {k} bundle"], 1), bar, f"LOOKUP({bar},{keys},{diams})", on
+
+    def radial(g, k, nb):
+        o = g.get(f"Ring {k} bundle orientation")
+        return f'AND({nb}>1,LOWER({o}&"")="radial")' if o else "FALSE"
+
+    added = False
+    if CIRC_RHO[0] not in headers:
+        first = max(headers.values()) + 1
+
+        def rho_row(r):
+            g = cells(r)
+            ag_ = f"(PI()*{g['D']}^2/4)"
+            out = []
+            for k in (1, 2):
+                n, nb, bar, _, on = ring(g, k)
+                out.append(f'=IFERROR(IF(OR({g["D"]}="",NOT({on}),{n}="",{n}=0),"",'
+                           f'{n}*{nb}*LOOKUP({bar},{keys},{areas})/{ag_}),"")')
+            a, b = get_column_letter(first), get_column_letter(first + 1)
+            out.append(f'=IF(AND({a}{r}="",{b}{r}=""),"",N({a}{r})+N({b}{r}))')
+            return out
+        _calc_block(ws, first, CIRC_RHO_GROUP, CIRC_RHO,
+                    ("Calculated: Ring 1 count x bundle x bar area / (π·D²/4). Not an input.",
+                     "Calculated: Ring 2 count x bundle x bar area / (π·D²/4), only when 'Ring 2' is TRUE. "
+                     "Not an input.", "Calculated: ρ ring 1 + ρ ring 2. Not an input."),
+                    "%", "0.00%", 11, rho_row)
+        headers.update({h: first + k for k, h in enumerate(CIRC_RHO)})
+        added = True
+    if CIRC_SCLEAR[0] not in headers:
+        first = max(headers.values()) + 1
+
+        def parts(g, k):
+            n, nb, bar, db, on = ring(g, k)
+            rad = radial(g, k, nb)
+            w = f"IF(AND({rad},{nb}=2),{db},IF({nb}<=1,{db},2*{db}))"
+            if k == 1:
+                h, sp = g["Stirrup / hoop bar"], g["Spacing s"]
+                dtr = (f'IF(OR({h}="",VALUE({h}&"")=0,N({sp})<=0),0,'
+                       f'LOOKUP(VALUE({h}&""),{keys},{diams}))')
+                off = f"IF({rad},IF({nb}=2,{db}/2,IF({nb}=3,{db}/SQRT(3),0)),IF({nb}=3,{db}*SQRT(3)/6,0))"
+                r_ = f'({g["D"]}/2-{g["Cover"]}-{dtr}-{db}/2-{off})'
+                blank = f'OR({g["D"]}="",{n}="",{n}<=1)'
+            else:
+                r_ = f'({g["Ring 2 diameter"]}/2)'
+                blank = f'OR(NOT({on}),{n}="",{n}<=1,N({g["Ring 2 diameter"]})<=0)'
+            return n, nb, db, w, r_, blank
+
+        def s_row(r):
+            g = cells(r)
+            out = []
+            for k in (1, 2):
+                n, nb, db, w, r_, blank = parts(g, k)
+                out.append(f'=IFERROR(IF({blank},"",2*{r_}*SIN(PI()/{n})-{w}),"")')
+            return out
+        _calc_block(ws, first, CIRC_SCLEAR_GROUP, CIRC_SCLEAR,
+                    tuple(f"Calculated: chord clear distance between adjacent bars / bundles of ring {k}, "
+                          "2·r·sin(π/n) − bundle width (bundle orientation as entered; blank = tangential). "
+                          "Red when below max(1.5·d_eq, 1.5·ag, 1.5 in), d_eq = db·√(bars per bundle) "
+                          "(Art. 5.10.3.1.5: a bundle counts as one bar of the equivalent area). Not an input."
+                          for k in (1, 2)), "in", "0.00", 12, s_row)
+        lr = fr + N_DATA_ROWS - 1
+        g = cells(fr)
+        for k in (1, 2):
+            col = get_column_letter(first + k - 1)
+            _, nb, _, db, _ = ring(g, k)
+            rule = (f"AND(ISNUMBER({col}{fr}),{col}{fr}<MAX(1.5*{db}*SQRT({nb}),1.5*{ag},1.5))")
+            ws.conditional_formatting.add(f"{col}{fr}:{col}{lr}", FormulaRule(
+                formula=[rule], fill=PatternFill(bgColor=DC_BAD_FILL), font=Font(bold=True, color=DC_BAD_TEXT)))
+        added = True
+    return added
 
 
 def _unit_formula(kind: str) -> str:
@@ -186,6 +339,13 @@ def _upgrade_layout(wb) -> None:
             col = by_header.get(ws.cell(C.INPUT_HEADER_ROW, n).value)
             if col is not None and (col.kind in UNIT_KINDS or col.kind.startswith("fixed:")):
                 ws.cell(C.INPUT_HEADER_ROW + 1, n).value = _unit_formula(col.kind) or None
+            # Circular sheets before 2026-12-09 labelled the Cover column's band "Rect / I geometry".
+            if sheet == SHEET_CIRC and col is not None and col.key == "cover":
+                band = ws.cell(C.INPUT_HEADER_ROW - 1, n)
+                if band.value == "Rect / I geometry":
+                    band.value = None
+        if sheet == SHEET_CIRC:
+            _add_circ_calc(ws, _ag_ref(wb))
 
 
 def _apply_dropdowns(wb) -> None:
@@ -425,6 +585,8 @@ def build_template(path: str) -> str:
             inputs.column_dimensions[L].width = _col_width(col.header)
         inputs.column_dimensions["A"].width = 14
         inputs.freeze_panes = inputs.cell(fr, 2)
+        if sheet == SHEET_CIRC:
+            _add_circ_calc(inputs, _ag_ref(wb))
 
     # Frame Map: CSI frame -> circular Section ID (dropdown from the Circular sheet's IDs).
     _group_band(fmap, hr - 1, ["Frame map (circular sections)"] * len(MAP_COLUMNS))
@@ -505,6 +667,9 @@ def _sheet_rows(ws, sheet: str):
     """-> [(sheet row, {lower-case header: text})] for the non-blank data rows of an input sheet."""
     n_cols = ws.max_column
     header = [_text(ws.cell(C.INPUT_HEADER_ROW, c).value).strip().lower() for c in range(1, n_cols + 1)]
+    rho = {h.lower() for h in CIRC_CALC}
+    calc = [h in rho for h in header]
+    header = ["" if c else h for h, c in zip(header, calc)]  # calculated columns are not inputs
     if sheet == SHEET_CIRC and any(c.header.lower() in header for c in C.INPUT_COLUMNS if c.key in C.DEMAND_KEYS):
         raise ValueError("The 'Circular' sheet has demand columns (old layout). Create a new workbook with "
                          "'Excel template', copy the section rows to its 'Circular' sheet, paste the CSI forces "
@@ -513,7 +678,7 @@ def _sheet_rows(ws, sheet: str):
     for r, vals in enumerate(ws.iter_rows(min_row=C.INPUT_FIRST_DATA_ROW, max_col=n_cols, values_only=True),
                              C.INPUT_FIRST_DATA_ROW):
         vals = [_text(v) for v in vals]
-        if any(v.strip() for v in vals):
+        if any(v.strip() for v, c in zip(vals, calc) if not c):
             out.append((r, {h: v for h, v in zip(header, vals) if h}))
     return out
 

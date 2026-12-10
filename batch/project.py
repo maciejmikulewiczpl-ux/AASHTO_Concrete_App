@@ -122,6 +122,7 @@ def state_from_form(form: dict, demand_rows: list[dict], units: dict) -> dict:
         "at_add_bar_N": js_parse_int(raw("at_add_bar")), "at_add_s": V("at_add_s"),
         "circ_D": V("circ_D"), "circ_bar1": js_parse_int(raw("circ_bar1")), "circ_n1": V("circ_n1"),
         "circ_bundle1": js_parse_int(raw("circ_bundle1")), "circ_ring2": chk("circ_ring2"),
+        "circ_orient1": raw("circ_orient1") or "tangential", "circ_orient2": raw("circ_orient2") or "tangential",
         "circ_bar2": js_parse_int(raw("circ_bar2")), "circ_n2": V("circ_n2"),
         "circ_bundle2": js_parse_int(raw("circ_bundle2")), "circ_Dr2": V("circ_Dr2"),
         "circ_trans_type": raw("circ_trans_type"), "circ_hoop_closure": raw("circ_hoop_closure"),

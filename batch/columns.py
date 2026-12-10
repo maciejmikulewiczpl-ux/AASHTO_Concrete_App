@@ -74,10 +74,17 @@ INPUT_COLUMNS: list[Col] = [
     _c("Ring 1 bar", "circ_bar1", "choice", CI, True, BAR_CIRC, group="Circular"),
     _c("Ring 1 count", "circ_n1", "dimensionless", CI, True, group="Circular"),
     _c("Ring 1 bundle", "circ_bundle1", "choice", CI, False, ("1", "2", "3"), "1", group="Circular"),
+    _c("Ring 1 bundle orientation", "circ_orient1", "choice", CI, False, ("tangential", "radial"), "tangential",
+       group="Circular", note="tangential = side by side around the ring (3-bar: two outside, one inside); "
+                             "radial = stacked toward the centre (2-bar: one behind the other; 3-bar: one "
+                             "outside, two inside)"),
     _c("Ring 2", "circ_ring2", "bool", CI, False, default=False, group="Circular"),
     _c("Ring 2 bar", "circ_bar2", "choice", CI, False, BAR_CIRC, "8", group="Circular"),
     _c("Ring 2 count", "circ_n2", "dimensionless", CI, False, default="0", group="Circular"),
     _c("Ring 2 bundle", "circ_bundle2", "choice", CI, False, ("1", "2", "3"), "1", group="Circular"),
+    _c("Ring 2 bundle orientation", "circ_orient2", "choice", CI, False, ("tangential", "radial"), "tangential",
+       group="Circular", note="As ring 1. Ring 2 diameter is the bundle-centroid diameter; the orientation "
+                             "sets the bundle width used for the clear spacing"),
     _c("Ring 2 diameter", "circ_Dr2", "length", CI, False, default="0", group="Circular",
        note="Bar-centre ring diameter of ring 2"),
     _c("Transverse type", "circ_trans_type", "choice", CI, False, ("hoop", "spiral"), "hoop", group="Circular"),

@@ -54,13 +54,31 @@ def circle_segment(R, a):
     return area, R - zbar, I_c
 
 
-def _bundle_centroid_offset(db, nb):
-    # 3-bar bundle: two bars tangential on the outside, one inside (triangle)
+def _bundle_centroid_offset(db, nb, radial=False):
+    """Inward offset of the bundle centroid from the centre of a bar touching the hoop.
+    Tangential (side by side around the ring): 3-bar = two bars outside, one inside (triangle).
+    Radial (user option 2026-12-09): 2-bar = one behind the other; 3-bar = one bar outside, two inside."""
+    if radial:
+        return db / 2.0 if nb == 2 else db / math.sqrt(3.0) if nb == 3 else 0.0
     return db * math.sqrt(3.0) / 6.0 if nb == 3 else 0.0
 
 
-def _bundle_width(db, nb):
+def _bundle_width(db, nb, radial=False):
+    """Bundle width along the ring (used for the clear spacing between bundles)."""
+    if radial and nb == 2:
+        return db
     return db if nb <= 1 else 2.0 * db
+
+
+# Bar centres within a bundle relative to its centroid, in bar diameters: (along the ring, outward).
+_S36, _S33 = math.sqrt(3.0) / 6.0, math.sqrt(3.0) / 3.0
+_BUNDLE_BARS = {
+    (1, False): [(0.0, 0.0)],
+    (2, False): [(-0.5, 0.0), (0.5, 0.0)],
+    (3, False): [(-0.5, _S36), (0.5, _S36), (0.0, -_S33)],
+    (2, True): [(0.0, 0.5), (0.0, -0.5)],
+    (3, True): [(0.0, _S33), (-0.5, -_S36), (0.5, -_S36)],
+}
 
 
 def circ_layout(I):
@@ -71,35 +89,43 @@ def circ_layout(I):
     d_tr = I["circ_trans_d"]
     bars = []
     rings = []
-    ring_specs = [(1, I["circ_bar1"], I["circ_n1"], I["circ_bundle1"], None)]
+    ring_specs = [(1, I["circ_bar1"], I["circ_n1"], I["circ_bundle1"], None, I.get("circ_orient1"))]
     if I.get("circ_ring2") and I.get("circ_n2", 0) > 0:
-        ring_specs.append((2, I["circ_bar2"], I["circ_n2"], I["circ_bundle2"], I.get("circ_Dr2", 0)))
-    for ring, barN, n, nb, Dr_in in ring_specs:
+        ring_specs.append((2, I["circ_bar2"], I["circ_n2"], I["circ_bundle2"], I.get("circ_Dr2", 0),
+                           I.get("circ_orient2")))
+    for ring, barN, n, nb, Dr_in, orient in ring_specs:
         bar = ce.BARS.get(int(barN), ce.BARS[8])
         n = int(n)
         nb = max(1, min(int(nb), 3))
+        radial = orient == "radial" and nb > 1
         if n <= 0:
             continue
         if ring == 1:
-            r = R - cover - d_tr - bar["d"] / 2.0 - _bundle_centroid_offset(bar["d"], nb)
+            r = R - cover - d_tr - bar["d"] / 2.0 - _bundle_centroid_offset(bar["d"], nb, radial)
         else:
             r = float(Dr_in) / 2.0
         if r <= 0:
             raise ValueError(f"Circular ring {ring}: bar circle diameter must be > 0 (check D, cover, bar sizes)")
         As_pos = nb * bar["a"]
+        sub = _BUNDLE_BARS[(nb, radial)]
         for i in range(n):
             ang = 2.0 * math.pi * i / n
+            sa, ca = math.sin(ang), math.cos(ang)
             bars.append({
                 "ring": ring, "idx": i, "angle_deg": math.degrees(ang),
-                "x": r * math.sin(ang), "d_top": R - r * math.cos(ang),
+                "x": r * sa, "d_top": R - r * ca,
                 "As": As_pos, "barN": int(barN), "bar_d": bar["d"], "bundle": nb,
+                # height above the centre of each individual bar of the bundle (crack-control dc only;
+                # strength / service stay lumped at the centroid)
+                "y_bars": [r * ca + bar["d"] * (-t * sa + u * ca) for t, u in sub],
             })
         chord = 2.0 * r * math.sin(math.pi / n) if n > 1 else 0.0
         rings.append({
             "ring": ring, "barN": int(barN), "n": n, "bundle": nb, "bar_d": bar["d"],
+            "orient": "radial" if radial else "tangential",
             "bar_a": bar["a"], "As": n * As_pos, "Dr": 2.0 * r, "r": r,
             "s_arc": (2.0 * math.pi * r / n) if n > 0 else 0.0,
-            "s_clear": chord - _bundle_width(bar["d"], nb) if n > 1 else 0.0,
+            "s_clear": chord - _bundle_width(bar["d"], nb, radial) if n > 1 else 0.0,
             "d_eq": bar["d"] * math.sqrt(nb),
         })
     return bars, rings
@@ -695,7 +721,13 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
 
     # ── Crack control (5.6.7) ──
     outer = rings[0] if rings else {"bar_d": 0, "d_eq": 0, "s_arc": 0, "s_clear": 0, "n": 0, "barN": 0, "bar_a": 0}
-    dc = D - d_ext
+    # dc: extreme tension fibre to the centre of the closest individual bar (§5.6.7 "center of the flexural
+    # reinforcement located closest thereto"); for bundles that is the outermost bar, not the centroid
+    # (user decision 2026-12-09). Single bars: identical to the centroid depth.
+    sgn = -1.0 if comp_face == "top" else 1.0
+    d_ext_bar = max((R + sgn * y for b in I["circ_bars"] for y in b.get("y_bars", [R - b["d_top"]])),
+                    default=d_ext)
+    dc = D - d_ext_bar
     beta_s = 1 + dc / (0.7 * (D - dc)) if (D - dc) > 0 else 1
     fss_simp = 0.6 * fy
     s_crack_capped = (700 * gamma_e) / (beta_s * fss_simp) - 2 * dc if beta_s * fss_simp > 0 else 0
@@ -749,8 +781,8 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
     crack_f_t, crack_applies_v = ce.crack_applies(I, Ms, Ps, fr)
     crack_ok = (not crack_applies_v) or (s_As <= 0) or (crack_spacing_ok and fss_actual <= 0.6 * fy)
     bd_crack = ce.EqBreakdown("Crack Control per AASHTO 5.6.7 (circular)")
-    bd_crack.add(f"dc = D − d_ext = {ce.fmt_num(D, 2)} − {ce.fmt_num(d_ext, 3)}",
-                 "extreme tension fibre to centre of closest bar", dc, "in")
+    bd_crack.add(f"dc = D − d_bar = {ce.fmt_num(D, 2)} − {ce.fmt_num(d_ext_bar, 3)}",
+                 "extreme tension fibre to centre of closest bar (outermost bar of a bundle)", dc, "in")
     bd_crack.add(f"βs = 1 + dc/(0.7·(D − dc)) = 1 + {ce.fmt_num(dc, 2)}/(0.7·({ce.fmt_num(D, 2)} − {ce.fmt_num(dc, 2)}))",
                  "crack distribution factor (Eq. 5.6.7-2)", beta_s, "")
     bd_crack.add(f"fss,capped = 0.6·fy = 0.6·{ce.fmt_num(fy, 1)}", "simplified rebar stress shortcut", fss_simp, "ksi")

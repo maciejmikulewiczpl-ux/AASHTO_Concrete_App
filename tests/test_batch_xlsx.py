@@ -109,7 +109,9 @@ def test_template_sheets_and_headers(tmp_path):
     for sheet in (xlsx_io.SHEET_RI, xlsx_io.SHEET_CIRC):
         ws = wb[sheet]
         cols = xlsx_io.sheet_columns(sheet)
-        assert [ws.cell(C.INPUT_HEADER_ROW, c).value for c in range(1, ws.max_column + 1)] == [c.header for c in cols]
+        calc = list(xlsx_io.CIRC_CALC) if sheet == xlsx_io.SHEET_CIRC else []
+        assert [ws.cell(C.INPUT_HEADER_ROW, c).value for c in range(1, ws.max_column + 1)] == \
+            [c.header for c in cols] + calc
     circ = {c.key for c in xlsx_io.sheet_columns(xlsx_io.SHEET_CIRC)}
     ri = {c.key for c in xlsx_io.sheet_columns(xlsx_io.SHEET_RI)}
     assert "circ_D" in circ and "b_flange" not in circ and "sectionType" not in circ
@@ -535,6 +537,55 @@ def test_flexure_expected_yield_setting(tmp_path, ran):
     assert all(e >= n for e, n in pairs) and sum(e > n for e, n in pairs) == 3  # B1 hogging: no top bars
     res = load_workbook(p)["Results"]
     assert any("expected steel yield = TRUE" in str(c.value) for c in res["A"])
+
+
+def test_circular_sheet_band_and_calculated_columns(tmp_path, monkeypatch):
+    """2026-12-09: Cover on 'Circular' sits in the Circular band (was a stray 'Rect / I geometry' label);
+    calculated ρ (As/Ag) and s clear columns at the right end (s clear shaded red below the engine's
+    minimum), ignored by the reader; older workbooks get them on the next run. The formula values were
+    cross-checked against circ_engine with an Excel formula engine (radial / tangential, ring 2 on / off)."""
+    from openpyxl.utils import get_column_letter
+
+    def check(path, orient_cols=True):
+        ws = load_workbook(path)[xlsx_io.SHEET_CIRC]
+        band = [ws.cell(C.INPUT_HEADER_ROW - 1, c).value for c in range(1, ws.max_column + 1)]
+        heads = [ws.cell(C.INPUT_HEADER_ROW, c).value for c in range(1, ws.max_column + 1)]
+        assert "Rect / I geometry" not in band
+        assert heads[-5:] == list(xlsx_io.CIRC_CALC) and heads[5] == "D"
+        rho1 = ws.cell(C.INPUT_FIRST_DATA_ROW, len(heads) - 4).value
+        assert rho1.startswith("=IFERROR(") and "{2,3,4,5,6,7,8,9,10,11,14,18},{0.05,0.11,0.2,0.31" in rho1
+        assert "/(PI()*F4^2/4)" in rho1
+        s1 = ws.cell(C.INPUT_FIRST_DATA_ROW, len(heads) - 1).value
+        assert "SIN(PI()/" in s1 and "SQRT(3)" in s1
+        assert ('="radial"' in s1) is orient_cols  # no orientation columns (older sheet) = tangential
+        rules = [str(cf.sqref) for cf in ws.conditional_formatting]
+        for k in (2, 1):
+            L = get_column_letter(len(heads) - k + 1)
+            assert any(r.startswith(f"{L}{C.INPUT_FIRST_DATA_ROW}:") for r in rules)
+        return heads
+
+    p = str(tmp_path / "new.xlsx")
+    xlsx_io.build_template(p)
+    check(p)
+    _fill(p, ROWS)
+    summary = xlsx_io.run_workbook(p)
+    assert not any("Section ID is blank" in n for n in summary["notes"])
+    assert summary["errors"] == 0
+
+    old = str(tmp_path / "old.xlsx")
+    orig = xlsx_io.sheet_columns
+    with monkeypatch.context() as m:  # template as written before 2026-12-09
+        m.setattr(xlsx_io, "_add_circ_calc", lambda ws, ag="0.75": False)
+        m.setattr(xlsx_io, "sheet_columns", lambda sheet: [
+            c._replace(group="Rect / I geometry") if c.key == "cover" else c for c in orig(sheet)
+            if c.key not in ("circ_orient1", "circ_orient2")])
+        xlsx_io.build_template(old)
+    ws = load_workbook(old)[xlsx_io.SHEET_CIRC]
+    assert ws.cell(C.INPUT_HEADER_ROW - 1, 5).value == "Rect / I geometry"
+    assert xlsx_io.CIRC_RHO[0] not in [ws.cell(C.INPUT_HEADER_ROW, c).value for c in range(1, ws.max_column + 1)]
+    _fill(old, ROWS)
+    assert xlsx_io.run_workbook(old)["errors"] == 0
+    check(old, orient_cols=False)
 
 
 def test_ui_buttons_wired():

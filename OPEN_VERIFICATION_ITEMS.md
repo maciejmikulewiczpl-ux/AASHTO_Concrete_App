@@ -44,6 +44,7 @@ Design choices awaiting a **DECIDE**:
 | D-C4 | Compression bars do not deduct displaced concrete in the stress block (mirrors rect/I). |
 | D-C5 | Bars start at the top of the ring; odd bar counts give slightly different sag/hog capacity. |
 | D-C6 | Circular crack-control s_max_ck = min(1.5·D, 18 in) copied from the §5.10.3.2 walls/slabs rule. |
+| D-C7 | (added 2026-12-09) Bundle orientation option, user decisions 2026-12-09. Tangential (default, unchanged) = side by side around the ring; radial = stacked toward the centre: 2-bar one behind the other (centroid db/2 inward of the bar touching the hoop, width db), 3-bar one bar outside + two inside (centroid db/√3 inward, width 2·db). Bundles stay lumped at the centroid for strength / φ / service stress (user chose lumped over per-bar radii). Crack-control dc is measured to the centre of the outermost individual bar of the bundle nearest the tension face (user decision 2026-12-09, per §5.6.7 text "center of the flexural reinforcement located closest thereto"; was the bundle centroid). Clear-spacing minimum keeps d<sub>eq</sub> = db·√n (Art. 5.10.3.1.5, text checked: "a unit of bundled bars shall be treated as a single bar of a diameter derived from the equivalent total area"). The batch Circular sheet's "s clear" formula columns mirror this geometry (cross-checked against circ_engine). |
 
 ## C. Other / housekeeping
 

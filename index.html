@@ -649,12 +649,16 @@ Where the tendon slope ADDS to the shear (shear reversal, lateral / seismic load
           </div>
           <div class="form-row"><label>Number of bars / bundles</label><input type="number" id="circ_n1" value="12" min="1" step="1"><span class="unit">bars</span></div>
           <div class="form-row"><label>Bundling</label><select id="circ_bundle1" class="fit"><option value="1" selected>Single bars</option><option value="2">2-bar bundles</option><option value="3">3-bar bundles</option></select></div>
+          <div class="form-row"><label title="Tangential: bars of a bundle side by side around the ring (3-bar: two outside, one inside).
+Radial: bars stacked toward the centre (2-bar: one behind the other; 3-bar: one outside, two inside).
+The bundle is modelled as one bar at its centroid; the orientation sets the centroid radius and the bundle width used for the clear spacing.">Bundle orientation</label><select id="circ_orient1" class="fit"><option value="tangential" selected>Tangential (side by side)</option><option value="radial">Radial (stacked inward)</option></select></div>
           <div class="form-row"><label><input type="checkbox" id="circ_ring2" style="width:auto;margin-right:6px"><b>Inner ring</b></label></div>
           <div class="form-row"><label>Inner ring &mdash; bar size</label>
             <select id="circ_bar2"><option value="5">#5</option><option value="6">#6</option><option value="7">#7</option><option value="8" selected>#8</option><option value="9">#9</option><option value="10">#10</option><option value="11">#11</option><option value="14">#14</option><option value="18">#18</option></select>
           </div>
           <div class="form-row"><label>Inner ring &mdash; bars / bundles</label><input type="number" id="circ_n2" value="8" min="0" step="1"><span class="unit">bars</span></div>
           <div class="form-row"><label>Inner ring &mdash; bundling</label><select id="circ_bundle2" class="fit"><option value="1" selected>Single bars</option><option value="2">2-bar bundles</option><option value="3">3-bar bundles</option></select></div>
+          <div class="form-row"><label title="Inner ring: D_r2 is the bundle-centroid diameter; the orientation sets the bundle width used for the clear spacing.">Inner ring &mdash; bundle orientation</label><select id="circ_orient2" class="fit"><option value="tangential" selected>Tangential (side by side)</option><option value="radial">Radial (stacked inward)</option></select></div>
           <div class="form-row"><label>Inner ring centre diameter, D<sub>r2</sub></label><input type="number" id="circ_Dr2" value="20" step="any"><span class="unit">in</span></div>
           <div id="circ_rebar_info" class="circ-info"></div>
         </div>
@@ -1289,7 +1293,7 @@ function getDefaultSectionState(){
       Ec_val:'', fpy_val:'', ecl_val:'', etl_val:'', d_top_val:'', d_bot_val:'',
       nStrands:10, strand_area:0.217, dp_mode:'layout', dp_input:15.5, fpe_mode:'layout', fpe_input:0, duct_dia:6,
       shN:4, shear_legs:2, shear_s:4, at_add_bar_N:0, at_add_s:12,
-      circ_hoop_closure:'hooked'
+      circ_hoop_closure:'hooked', circ_orient1:'tangential', circ_orient2:'tangential'
     },
     demandRows: [
       {Pu:0,Mu:6953,Vu:108,Tu:0,Vp:0,Ps:-100,Ms:2500,x:null,dp:null,fpe:null,ptMode:'layout'}
@@ -1385,10 +1389,12 @@ function saveCurrentSectionState(){
     circ_bar1: parseInt(document.getElementById('circ_bar1').value),
     circ_n1: V('circ_n1'),
     circ_bundle1: parseInt(document.getElementById('circ_bundle1').value),
+    circ_orient1: document.getElementById('circ_orient1').value,
     circ_ring2: document.getElementById('circ_ring2').checked,
     circ_bar2: parseInt(document.getElementById('circ_bar2').value),
     circ_n2: V('circ_n2'),
     circ_bundle2: parseInt(document.getElementById('circ_bundle2').value),
+    circ_orient2: document.getElementById('circ_orient2').value,
     circ_Dr2: V('circ_Dr2'),
     circ_trans_type: document.getElementById('circ_trans_type').value,
     circ_hoop_closure: document.getElementById('circ_hoop_closure').value,
@@ -1536,10 +1542,12 @@ function loadSectionState(name){
   document.getElementById('circ_bar1').value = inp.circ_bar1 || 9;
   setV('circ_n1', inp.circ_n1 != null ? inp.circ_n1 : 12);
   document.getElementById('circ_bundle1').value = inp.circ_bundle1 || 1;
+  document.getElementById('circ_orient1').value = inp.circ_orient1 === 'radial' ? 'radial' : 'tangential';
   document.getElementById('circ_ring2').checked = !!inp.circ_ring2;
   document.getElementById('circ_bar2').value = inp.circ_bar2 || 8;
   setV('circ_n2', inp.circ_n2 != null ? inp.circ_n2 : 8);
   document.getElementById('circ_bundle2').value = inp.circ_bundle2 || 1;
+  document.getElementById('circ_orient2').value = inp.circ_orient2 === 'radial' ? 'radial' : 'tangential';
   setV('circ_Dr2', inp.circ_Dr2 != null ? inp.circ_Dr2 : fromEngine(20, 'length'));
   document.getElementById('circ_trans_type').value = inp.circ_trans_type || 'hoop';
   document.getElementById('circ_hoop_closure').value = inp.circ_hoop_closure || 'lap';
@@ -5483,7 +5491,7 @@ function renderFlexureCirc(fl,inp,dem){
   o+=R('I<sub>g</sub> = &pi;D&#8308;/64',F(inp.Ig,1),'in&#8308;');
   o+=R('Cover (clear to transverse)',F(inp.cover,2),'in');
   (ci.rings||[]).forEach(rg=>{
-    o+=R('Ring '+rg.ring,rg.n+' &times; '+(rg.bundle>1?rg.bundle+'-':'')+'#'+rg.barN+', D<sub>r</sub> = '+F(rg.Dr,3)+' in, A<sub>s</sub> = '+F(rg.As,3)+' in&sup2;');
+    o+=R('Ring '+rg.ring,rg.n+' &times; '+(rg.bundle>1?rg.bundle+'-':'')+'#'+rg.barN+(rg.orient==='radial'?' (radial bundles)':'')+', D<sub>r</sub> = '+F(rg.Dr,3)+' in, A<sub>s</sub> = '+F(rg.As,3)+' in&sup2;');
   });
   o+=R('&rho;<sub>g</sub> = A<sub>st</sub>/A<sub>g</sub>',F(100*(ci.rho_g||0),2)+' %');
   o+=R('A<sub>s</sub> tension half (for &epsilon;<sub>s</sub>, long. check)',F(fl.As,3),'in&sup2;');
@@ -7274,7 +7282,7 @@ function circReportInputs(fl,inp,Av,s_sh,cover){
   h+=RR('Clear cover (to hoop/spiral)',F(cover,2),'in');
   h+=`<h3>1.3 Longitudinal Reinforcement</h3>`;
   (ci.rings||[]).forEach(rg=>{
-    h+=RR('Ring '+rg.ring+(rg.ring===1?' (outer)':' (inner)'),rg.n+' &times; '+(rg.bundle>1?rg.bundle+'-bar bundles of ':'')+'#'+rg.barN+' = '+F(rg.As,3),'in&sup2;');
+    h+=RR('Ring '+rg.ring+(rg.ring===1?' (outer)':' (inner)'),rg.n+' &times; '+(rg.bundle>1?rg.bundle+'-bar '+(rg.orient==='radial'?'radial ':'')+'bundles of ':'')+'#'+rg.barN+' = '+F(rg.As,3),'in&sup2;');
     h+=RR('&nbsp;&nbsp;Bar-circle diameter, D<sub>r</sub>'+(rg.ring===1?' = D &minus; 2(cover + d<sub>b,tr</sub>) &minus; d<sub>b</sub>':''),F(rg.Dr,3),'in');
     h+=RR('&nbsp;&nbsp;Clear spacing between adjacent bars/bundles (chord)',F(rg.s_clear,3),'in');
   });
@@ -8435,18 +8443,27 @@ function CRACK_ROWS(fl,label,rowFn){
   return o;
 }
 // Mirrors circ_engine.circ_layout (engine units: in). Bundles are placed at the bundle centroid.
+// Orientation (2026-12-09): 'tangential' = side by side around the ring; 'radial' = stacked inward
+// (2-bar: one behind the other; 3-bar: one outside, two inside). Mirrors _bundle_centroid_offset / _bundle_width.
+function circBundleGeom(db,nb,orient){
+  const radial=orient==='radial'&&nb>1;
+  const off=radial?(nb===2?db/2:nb===3?db/Math.sqrt(3):0):(nb===3?db*Math.sqrt(3)/6:0);
+  const w=(radial&&nb===2)?db:(nb<=1?db:2*db);
+  return {radial,off,w};
+}
 function circLayoutJS(p){
   const R=p.D/2, rings=[], bars=[];
-  const specs=[[1,p.bar1,p.n1,p.bundle1,null]];
-  if(p.ring2&&p.n2>0) specs.push([2,p.bar2,p.n2,p.bundle2,p.Dr2]);
-  specs.forEach(([ring,barN,n,nb,Dr])=>{
+  const specs=[[1,p.bar1,p.n1,p.bundle1,null,p.orient1]];
+  if(p.ring2&&p.n2>0) specs.push([2,p.bar2,p.n2,p.bundle2,p.Dr2,p.orient2]);
+  specs.forEach(([ring,barN,n,nb,Dr,orient])=>{
     const bar=BARS[barN]||BARS[8];
     n=Math.max(0,Math.round(n||0)); nb=Math.max(1,Math.min(3,Math.round(nb||1)));
     if(n<=0) return;
-    const r=ring===1?R-p.cover-p.d_tr-bar.d/2-(nb===3?bar.d*Math.sqrt(3)/6:0):(Dr||0)/2;
+    const G=circBundleGeom(bar.d,nb,orient);
+    const r=ring===1?R-p.cover-p.d_tr-bar.d/2-G.off:(Dr||0)/2;
     const chord=n>1?2*r*Math.sin(Math.PI/n):0;
-    rings.push({ring,barN,n,nb,bar,r,Dr:2*r,As:n*nb*bar.a,s_arc:2*Math.PI*r/n,s_clear:n>1?chord-(nb<=1?bar.d:2*bar.d):0,d_eq:bar.d*Math.sqrt(nb)});
-    for(let i=0;i<n;i++){const ang=2*Math.PI*i/n;bars.push({ring,ang,r,x:r*Math.sin(ang),d_top:R-r*Math.cos(ang),bar,nb,As:nb*bar.a});}
+    rings.push({ring,barN,n,nb,bar,r,Dr:2*r,As:n*nb*bar.a,s_arc:2*Math.PI*r/n,s_clear:n>1?chord-G.w:0,d_eq:bar.d*Math.sqrt(nb),radial:G.radial});
+    for(let i=0;i<n;i++){const ang=2*Math.PI*i/n;bars.push({ring,ang,r,x:r*Math.sin(ang),d_top:R-r*Math.cos(ang),bar,nb,As:nb*bar.a,radial:G.radial});}
   });
   return {rings,bars,Ast:bars.reduce((s,b)=>s+b.As,0)};
 }
@@ -8456,6 +8473,7 @@ function circParamsFromDOM(){
   return {D:VE('circ_D'),cover:VE('cover'),d_tr:trBar?trBar.d:0,
     bar1:parseInt(document.getElementById('circ_bar1').value)||9,n1:V('circ_n1'),
     bundle1:parseInt(document.getElementById('circ_bundle1').value)||1,
+    orient1:document.getElementById('circ_orient1').value,orient2:document.getElementById('circ_orient2').value,
     ring2:document.getElementById('circ_ring2').checked,
     bar2:parseInt(document.getElementById('circ_bar2').value)||8,n2:V('circ_n2'),
     bundle2:parseInt(document.getElementById('circ_bundle2').value)||1,Dr2:VE('circ_Dr2'),
@@ -8469,6 +8487,7 @@ function circParamsFromState(inp){
   const trBar=(shN_eff===0)?null:(BARS[shN_eff]||BARS[4]);
   return {D:num(inp.circ_D,36),cover:num(inp.cover,2),d_tr:trBar?trBar.d:0,
     bar1:parseInt(inp.circ_bar1)||9,n1:num(inp.circ_n1,12),bundle1:parseInt(inp.circ_bundle1)||1,
+    orient1:inp.circ_orient1||'tangential',orient2:inp.circ_orient2||'tangential',
     ring2:!!inp.circ_ring2,bar2:parseInt(inp.circ_bar2)||8,n2:num(inp.circ_n2,0),
     bundle2:parseInt(inp.circ_bundle2)||1,Dr2:num(inp.circ_Dr2,0),
     trans:inp.circ_trans_type||'hoop',closure:inp.circ_hoop_closure||'lap',shN:shN_eff,s:num(inp.shear_s,4),
@@ -8479,6 +8498,7 @@ function circPayload(p){
   return {secType:'CIRCULAR',memberType:'BEAM',D:p.D,b:p.D,h:p.D,bw_input:p.D,hf_top:0,hf_bot:0,
     circ_bar1:p.bar1,circ_n1:Math.round(p.n1||0),circ_bundle1:p.bundle1,
     circ_ring2:!!p.ring2,circ_bar2:p.bar2,circ_n2:Math.round(p.n2||0),circ_bundle2:p.bundle2,circ_Dr2:p.Dr2,
+    circ_orient1:p.orient1||'tangential',circ_orient2:p.orient2||'tangential',
     circ_trans_type:p.trans,circ_hoop_closure:p.closure||'lap',circ_tie_legs:p.tie_legs,circ_tie_bar:p.tie_bar,
     shear_legs:(p.shN===0)?0:2,at_add_bar_N:0,s_at_add:0,
     As_top_ovr:null,As_bot_ovr:null,mr_rows_top:null,mr_rows_bot:null};
@@ -8495,7 +8515,7 @@ function updateCircInfo(){
   L.rings.forEach(rg=>{
     const s_min=Math.max(1.5*rg.d_eq,1.5*ag,1.5);
     const bad=rg.n>1&&rg.s_clear<s_min-0.001;
-    s+=`Ring ${rg.ring}: ${rg.n}&times;${rg.nb>1?rg.nb+'-':''}#${rg.barN}, D<sub>r</sub> = ${rg.Dr.toFixed(2)} in, A<sub>s</sub> = ${rg.As.toFixed(2)} in&sup2;, `
+    s+=`Ring ${rg.ring}: ${rg.n}&times;${rg.nb>1?rg.nb+'-':''}#${rg.barN}${rg.radial?' (radial)':''}, D<sub>r</sub> = ${rg.Dr.toFixed(2)} in, A<sub>s</sub> = ${rg.As.toFixed(2)} in&sup2;, `
       +`clear spacing = <span class="${bad?'circ-warn':''}">${rg.s_clear.toFixed(2)} in${bad?' &lt; s<sub>min</sub> = '+s_min.toFixed(2)+' in':''}</span><br>`;
     if(rg.r<=0) s+='<span class="circ-warn">Ring '+rg.ring+' diameter must be &gt; 0.</span><br>';
   });
@@ -8541,7 +8561,8 @@ function drawCircCrossSection(cv){
     const rr=Math.max(b.bar.d/2*sc,2);
     ctx.fillStyle=ringCol[b.ring-1]||'#2c3e50';
     const ux=Math.sin(b.ang), uy=-Math.cos(b.ang), tx=Math.cos(b.ang), ty=Math.sin(b.ang);
-    const pts=b.nb===1?[[0,0]]:b.nb===2?[[-0.5,0],[0.5,0]]:[[-0.5,Math.sqrt(3)/6],[0.5,Math.sqrt(3)/6],[0,-Math.sqrt(3)/3]];
+    const pts=b.nb===1?[[0,0]]:b.radial?(b.nb===2?[[0,0.5],[0,-0.5]]:[[0,Math.sqrt(3)/3],[-0.5,-Math.sqrt(3)/6],[0.5,-Math.sqrt(3)/6]])
+      :b.nb===2?[[-0.5,0],[0.5,0]]:[[-0.5,Math.sqrt(3)/6],[0.5,Math.sqrt(3)/6],[0,-Math.sqrt(3)/3]];
     pts.forEach(([t,n])=>{
       const px=cx+b.x*sc+(t*tx+n*ux)*b.bar.d*sc, py=cy-(R-b.d_top)*sc+(t*ty+n*uy)*b.bar.d*sc;
       ctx.beginPath(); ctx.arc(px,py,rr,0,Math.PI*2); ctx.fill();
@@ -8558,7 +8579,7 @@ function drawCircCrossSection(cv){
   ctx.beginPath(); ctx.moveTo(cx-R*sc,yd); ctx.lineTo(cx+R*sc,yd); ctx.stroke();
   ctx.font='12px "Segoe UI",sans-serif'; ctx.textAlign='center';
   ctx.fillText('D = '+fromEngine(p.D,'length').toFixed(2)+' '+unitLabel('length'),cx,yd+16);
-  const lines=L.rings.map(rg=>`Ring ${rg.ring}: ${rg.n} × ${rg.nb>1?rg.nb+'-':''}#${rg.barN}  (Dr = ${rg.Dr.toFixed(2)} in)`);
+  const lines=L.rings.map(rg=>`Ring ${rg.ring}: ${rg.n} × ${rg.nb>1?rg.nb+'-':''}#${rg.barN}${rg.radial?' radial':''}  (Dr = ${rg.Dr.toFixed(2)} in)`);
   lines.push((p.trans==='spiral'?'Spiral':'Hoops')+(p.d_tr>0?` #${p.shN} @ ${p.s.toFixed(2)} in`:' — none')+(p.tie_legs>0?`, ${p.tie_legs} cross-tie leg(s) #${p.tie_bar}`:''));
   ctx.textAlign='left'; ctx.font='11px "Segoe UI",sans-serif';
   lines.forEach((t,i)=>ctx.fillText(t,12,cssH-8-(lines.length-1-i)*15));
