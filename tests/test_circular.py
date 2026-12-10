@@ -360,7 +360,9 @@ def test_cracked_section_matches_strip_integration():
     I_seg = Ic - 2 * z_na * A * zbar + A * z_na ** 2
     assert cr["I_seg"] == pytest.approx(I_seg, rel=1e-3)
     fl = res["flexure"]
-    assert fl["fss"] == pytest.approx(2000 * (fl["serv_ds"] - fl["c_cr"]) / fl["Icr"] * n, rel=1e-9)
+    # fss now comes from the shared fibre strain-compatibility model (2026-12-09); at Ps = 0 it equals the
+    # exact cracked-section value to the fibre discretisation (160 strips)
+    assert fl["fss"] == pytest.approx(2000 * (fl["serv_ds"] - fl["c_cr"]) / fl["Icr"] * n, rel=1e-4)
 
 
 def test_crack_control_dc_and_mcr():

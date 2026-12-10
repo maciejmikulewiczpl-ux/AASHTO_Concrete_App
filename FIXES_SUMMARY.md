@@ -2,6 +2,10 @@
 
 ---
 
+## Crack-control fss by strain compatibility under Ms + Ps — 2026-12-09
+
+User request + decisions 2026-12-09. "Actual" crack-control fss for non-prestressed sections now comes from the moment-curvature fibre engine (`mphi_engine.service_strain_state`, via `calc_engine.service_state`): plane sections, linear concrete in compression, no concrete tension, all bars (incl. compression steel and every multi-row layer), N = Ps and M = Ms about the gross centroid solved together. Before, Ps was superposed on the pure-bending cracked section with the neutral axis fixed, which under-predicted fss under compression (24×36 in, 6 #9, Ms = 3000 kip-in: −6 % at Ps = −100 kip; Ps = −300 kip gave no tension where the exact value is 1.74 ksi) and ignored compression steel and extra multi-row layers. Reused the existing engine rather than adding a solver (user's call); results match an independent closed form to 2e-4 (fibre discretisation, 160 strips). Unchanged: c_cr / Icr / Ieff (pure-bending cracked section, Ma = Ms + Ps·(h/2 − c_cr)), the capped 0.6·fy mode, and prestressed sections (superposition kept; crack control there is normally governed by the 5.9.2.3 stress limits). New result key `c_serv` (neutral axis under Ms + Ps) drives the service-stress diagram and per-layer strains. Rect/I golden baseline regenerated after a value-by-value review (only fss, curvature, strain, s_crack_actual / crackSlim and breakdown text changed; Ieff unchanged). Tests: `tests/test_service_fss.py`.
+
 ## Circular sections: bundle orientation, batch ρ and clear-spacing columns, Circular band label — 2026-12-09 (D-C7)
 
 - Bundle orientation per ring (`circ_orient1` / `circ_orient2`, "tangential" default = previous model, "radial" = stacked toward the centre; user decisions 2026-12-09, D-C7): `circ_engine._bundle_centroid_offset` / `_bundle_width`, mirrored by `circBundleGeom` / `circLayoutJS` in index.html (Section Definition selects, drawing, info line, report text) and by the batch columns "Ring 1 / Ring 2 bundle orientation". Without the key results are unchanged.

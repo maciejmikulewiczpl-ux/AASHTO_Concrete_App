@@ -285,6 +285,14 @@ def phi_cc_of(I):
     return 0.75 if pc is None else pc
 
 
+def service_state(I, Ms, Ps):
+    """Service strain plane for crack-control fss under Ms + Ps by strain compatibility, via the M-phi
+    fibre engine (mphi_engine.service_strain_state: linear concrete in compression, no tension, nominal
+    materials; user decision 2026-12-09). None for prestressed sections (they keep the superposition fss)."""
+    import mphi_engine  # local import: mphi_engine imports calc_engine
+    return mphi_engine.service_strain_state(I, Ms, Ps)
+
+
 # ─── Derived Constants ──────────────────────────────────────────────
 
 def _ec_aashto(fc, K1=1.0, wc=0.145):
@@ -2023,6 +2031,30 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
     
     eps_rb = fss / Es if Es > 0 else 0
     curv = abs(eps_rb / (s_ds - c_cr)) if (s_ds - c_cr) != 0 else 0
+    c_serv = c_cr
+
+    # Non-prestressed sections (user decision 2026-12-09): fss by strain compatibility under Ms + Ps via the
+    # moment-curvature fibre engine (service_state: linear concrete in compression, no tension, compression
+    # steel included) replaces the superposition above. c_cr / Icr stay the pure-bending cracked section
+    # (Ieff). Prestressed sections keep the superposition (crack control there is normally governed by the
+    # 5.9.2.3 stress limits).
+    svc = service_state(I, Ms, Ps) if s_As > 0 else None
+    if svc is not None:
+        fy_l = I["fy_long"]
+        fss = max(min(svc["eps"](s_ds) * Es, fy_l), -fy_l)
+        c_serv, curv = svc["c"], abs(svc["kappa"])
+        fps_serv = 0
+        eps_rb = fss / Es if Es > 0 else 0
+        serv_breakdown = EqBreakdown("Service Flexure Stress (Cracked Section, Strain Compatibility)")
+        serv_breakdown.add(f"Ms (service moment demand)", f"", M_serv, "kip-in")
+        if Ps != 0:
+            serv_breakdown.add(f"Ps (service axial, tension +) about the gross centroid",
+                              f"N = Ps and M = Ms solved together (strain compatibility)", Ps, "kip")
+        serv_breakdown.add(f"c (neutral axis under Ms + Ps): plane sections, concrete linear in compression, no tension",
+                          f"fibre model shared with the moment-curvature engine; compression steel included",
+                          c_serv if c_serv is not None else 0.0, "in")
+        serv_breakdown.add(f"fss = Es·κ·(ds − c)",
+                          f"service rebar stress, κ = {fmt_num(curv, 8)} 1/in", fss, "ksi")
 
     # ── Finalize crack-mode selection (AASHTO 5.6.7-1) ──
     fss_actual = max(fss, 0.0)  # negative fss = net compression in rebar
@@ -2053,8 +2085,10 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
         "simplified rebar stress shortcut",
         fss_simp, "ksi")
     breakdown_crack.add(
-        f"fss,actual = M·(ds - c_cr)/Icr·n + Ps·n/(transformed area)",
-        f"cracked-section service stress = {fmt_num(M_total_serv, 1)}·{fmt_num(s_ds - c_cr, 2)}/{fmt_num(Icr, 1)}·{fmt_num(n_mod, 2)}",
+        f"fss,actual = M·(ds - c_cr)/Icr·n + Ps·n/(transformed area)" if svc is None else
+        f"fss,actual = Es·κ·(ds − c), strain compatibility under Ms + Ps",
+        f"cracked-section service stress = {fmt_num(M_total_serv, 1)}·{fmt_num(s_ds - c_cr, 2)}/{fmt_num(Icr, 1)}·{fmt_num(n_mod, 2)}"
+        if svc is None else f"c = {fmt_num(c_serv if c_serv is not None else 0.0, 2)} in, κ = {fmt_num(curv, 8)} 1/in",
         fss_actual, "ksi")
     if fss_simp * beta_s > 0:
         breakdown_crack.add(
@@ -2167,7 +2201,7 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
         "crack_f_t": crack_f_t, "crack_f_lim": 0.8 * fr, "crack_applies": crack_applies_v, "crack_ok": crack_ok,
         # Cracked section
         "n_mod": n_mod, "nAs": nAs, "n_pt": n_pt, "nAps": nAps,
-        "c_cr": c_cr, "Icr": Icr,
+        "c_cr": c_cr, "Icr": Icr, "c_serv": c_serv,
         "M_serv": M_serv, "addlBM": addlBM, "fss": fss, "fps_serv": fps_serv,
         "eps_rb": eps_rb, "curv": curv, "Ieff": Ieff, "Ieff_basis": Ieff_basis, "Ieff_srv3": Ieff_srv3, "Ig": Ig,
         # Service sign (based on Ms, independent of Mu)
@@ -3576,6 +3610,10 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
         if Icr_c > 0:
             fss_act = ((M_serv_c + addlBM_c) * (s_ds_r - c_cr_c) / Icr_c * n_mod
                        + Ps / (nAs_c + nAps_c + A_conc_c) * n_mod)
+        # Non-prestressed: strain compatibility under Ms + Ps replaces the superposition (as do_flexure)
+        svc_r = service_state(I, Ms, Ps)
+        if svc_r is not None:
+            fss_act = max(min(svc_r["eps"](s_ds_r) * I["Es"], I["fy_long"]), -I["fy_long"])
         if fss_act > 0.6 * I["fy_long"]:
             crack_status = "NG"
         if (I.get("crack_mode") or "capped") == "actual":

@@ -40,7 +40,7 @@ Design choices awaiting a **DECIDE**:
 
 | ID | Item |
 |---|---|
-| D-C3 | Circular cracked section transforms ALL bars (n·As below NA, (n−1)·As above); rect/I uses tension steel only. |
+| D-C3 | Circular cracked section transforms ALL bars (n·As below NA, (n−1)·As above); rect/I uses tension steel only — for c_cr / Icr / Ieff. (2026-12-09: crack-control fss for non-prestressed sections now uses all bars in both, via the strain-compatibility fibre model.) |
 | D-C4 | Compression bars do not deduct displaced concrete in the stress block (mirrors rect/I). |
 | D-C5 | Bars start at the top of the ring; odd bar counts give slightly different sag/hog capacity. |
 | D-C6 | Circular crack-control s_max_ck = min(1.5·D, 18 in) copied from the §5.10.3.2 walls/slabs rule. |

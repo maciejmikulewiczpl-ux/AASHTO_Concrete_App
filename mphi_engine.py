@@ -605,6 +605,48 @@ def moment_curvature_section(raw_inputs, Ms=0.0, Ps=0.0, model="service", expect
     return out
 
 
+def service_strain_state(I, Ms, Ps):
+    """Service strain plane for crack control (fss), by the same fibre strain compatibility as the M-phi
+    curve, with linear concrete in compression and no concrete tension (elastic cracked section), nominal
+    materials; axial Ps (tension +) about the gross centroid and Ms solved together (user decision
+    2026-12-09: reuse this engine rather than superpose Ps on the pure-bending cracked section).
+    I: an already-derived section (calc_engine.derive_constants / circ_engine.derive_circular).
+    Returns None for prestressed sections (not modelled here) or when no equilibrium exists, else
+    {"c": neutral-axis depth from the compression face (None for uniform strain), "kappa": curvature,
+     "eps": f(d) -> strain, tension +, at depth d from the compression face, "yielded": bool}."""
+    if I.get("hasPT"):
+        return None
+    strips, bars = build_fibres(I, False, N_STRIPS)
+    if not bars:
+        return None
+    yref = I["yb_centroid"]
+    if Ms < 0:
+        strips, bars = _mirror(strips, bars, I["h"])
+        yref = I["h"] - yref
+    cover_m, core_m, steel_fn, _Ec, _info = _materials(I, "service", False, False, tension=False, linear=True)
+    mdl = _Model(strips, bars, yref, cover_m, core_m, steel_fn)
+    P, Ma = -Ps, abs(Ms)
+    try:
+        if Ma < 1e-9:
+            k, ea, yielded = 0.0, mdl.solve_ea(0.0, P), False
+        else:
+            k_hi, yielded = 1e-6, False
+            while mdl.state(k_hi, P)[1] < Ma:
+                k_hi *= 2.0
+                if k_hi > 1.0:
+                    yielded = True
+                    break
+            if yielded:
+                k = k_hi
+            else:
+                k = _brentq(lambda kk: mdl.state(kk, P)[1] - Ma, 0.0, k_hi, xtol=1e-15)
+            ea = mdl.solve_ea(k, P)
+    except RuntimeError:
+        return None
+    return {"c": (yref + ea / k) if k > 0 else None, "kappa": k, "yielded": yielded,
+            "eps": lambda d: -(ea + k * (yref - d))}
+
+
 def stiffness_curve(phi, M, Ec):
     """Moment vs secant stiffness at constant axial load: EI = M/phi from the origin to each
     curve point (the 'moment-stiffness' presentation, cf. Oasys AdSec). Points with phi = 0 or

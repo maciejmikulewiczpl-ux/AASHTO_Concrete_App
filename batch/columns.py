@@ -132,7 +132,9 @@ SETTINGS_ROWS: list[Col] = [
     _c("Exposure factor γe", "gamma_e", "choice", ALL, False, ("1.00", "0.75"), "0.75", group="Factors",
        note="1.00 = Class 1 exposure, 0.75 = Class 2 exposure"),
     _c("Crack-control mode", "crack_mode", "choice", ALL, False, ("capped", "actual"), "capped", group="Service",
-       note="capped = fss capped at 0.6·fy (conservative shortcut), actual = fss from cracked-section analysis"),
+       note="capped = fss capped at 0.6·fy (conservative shortcut), actual = fss from the cracked section by "
+            "strain compatibility under Ms + Ps together (linear concrete, no tension, all bars; prestressed "
+            "sections: Ps superposed on the pure-bending cracked section)"),
     _c("Vp (prestress shear component)", "vp_mode", "choice", ALL, False, ("beneficial", "ignore"), "beneficial",
        group="Factors", note="beneficial = row Vp used as resisting (AASHTO 5.7.3.3); ignore = Vp = 0. "
                              "Enter a negative Vp where the tendon slope adds to the shear"),

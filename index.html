@@ -958,7 +958,7 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
       <div class="form-row"><label>f<sub>ss</sub> source for s<sub>max,crack</sub></label>
         <select id="crack_mode" class="wide">
           <option value="capped" selected>Capped at 0.6&middot;f<sub>y</sub> (conservative shortcut)</option>
-          <option value="actual">Actual f<sub>ss</sub> from cracked-section analysis</option>
+          <option value="actual">Actual f<sub>ss</sub> from cracked-section strain compatibility (M<sub>s</sub> + P<sub>s</sub>)</option>
         </select>
       </div>
     </div>
@@ -2455,7 +2455,7 @@ function drawServiceDiagram(fl, inp){
   const ds_cf=N(fl.serv_ds)||N(fl.ds)||h*0.9;       /* tension steel depth from comp face */
   const dc_cf=N(fl.serv_d_s_comp)||N(fl.d_s_comp)||N(inp.cover)||2;  /* comp steel depth from comp face */
   const dp_cf=N(fl.serv_dp)||N(inp.dp)||0;          /* PT depth from comp face */
-  const c_cr_cf=N(fl.c_cr);          /* cracked NA from comp face */
+  const c_cr_cf=N(fl.c_serv??fl.c_cr);          /* cracked NA from comp face */
 
   /* Convert ALL depths to physical "from top of section" */
   let naPhys, dsPhys, dcPhys, dpPhys;
@@ -5305,6 +5305,7 @@ function renderFlexure(fl,inp,dem){
   o+=R('M<sub>s</sub>',F(Ms,1),'kip-in');
   o+=R('P<sub>s</sub>',F(Ps,1),'kip');
   o+=R('Additional BM from axial',F(fl.addlBM,1),'kip-in');
+  if(fl.c_serv!=null&&fl.c_serv!==fl.c_cr) o+=R('NA depth under M<sub>s</sub> + P<sub>s</sub> <small>(strain compatibility, used for f<sub>ss</sub>)</small>',F(fl.c_serv,3),'in');
   o+=R('f<sub>ss</sub> (rebar stress)',F(fl.fss,2),'ksi');
   if(hasPT) o+=R('f<sub>ps,serv</sub> (strand stress)',F(fl.fps_serv,2),'ksi');
   o+=R('Rebar strain',F(fl.eps_rb,6));
@@ -5320,7 +5321,7 @@ function renderFlexure(fl,inp,dem){
     o+='<tr style="border-bottom:1px solid #ccc;"><th style="padding:2px 6px;">Row</th><th>d (in)</th><th>A<sub>s</sub> (in\u00B2)</th><th>\u03B5</th><th>f (ksi)</th></tr>';
     mrTensUI.forEach((row,idx)=>{
       const d_cf_i=isCompBotUI?(h-row.d):row.d;
-      const eps_i=fl.curv*(d_cf_i-fl.c_cr);
+      const eps_i=fl.curv*(d_cf_i-(fl.c_serv??fl.c_cr));
       const f_i=eps_i*Es_val;
       o+='<tr><td style="padding:2px 6px;text-align:center;">'+(idx+1)+'</td>';
       o+='<td style="text-align:center;">'+row.d.toFixed(2)+'</td>';
@@ -5339,7 +5340,7 @@ function renderFlexure(fl,inp,dem){
     o+='<tr style="border-bottom:1px solid #ccc;"><th style="padding:2px 6px;">Row</th><th>d (in)</th><th>A\u2032<sub>s</sub> (in\u00B2)</th><th>\u03B5</th><th>f (ksi)</th></tr>';
     mrCompUI.forEach((row,idx)=>{
       const d_cf_i=isCompBotUI?(h-row.d):row.d;
-      const eps_i=-fl.curv*(fl.c_cr-d_cf_i);
+      const eps_i=-fl.curv*((fl.c_serv??fl.c_cr)-d_cf_i);
       const f_i=Math.abs(eps_i)*Es_val;
       o+='<tr><td style="padding:2px 6px;text-align:center;">'+(idx+1)+'</td>';
       o+='<td style="text-align:center;">'+row.d.toFixed(2)+'</td>';
@@ -5474,6 +5475,7 @@ function renderFlexureCirc(fl,inp,dem){
   o+=R('M<sub>s</sub>',F(Ms,1),'kip-in');
   o+=R('P<sub>s</sub>',F(Ps,1),'kip');
   o+=R('Additional BM from axial',F(fl.addlBM,1),'kip-in');
+  if(fl.c_serv!=null&&fl.c_serv!==fl.c_cr) o+=R('NA depth under M<sub>s</sub> + P<sub>s</sub> <small>(strain compatibility, used for f<sub>ss</sub>)</small>',F(fl.c_serv,3),'in');
   o+=R('f<sub>ss</sub> (extreme tension bar)',F(fl.fss,2),'ksi');
   if(hasPT) o+=R('f<sub>ps,serv</sub> (strand stress)',F(fl.fps_serv,2),'ksi');
   o+=R('Rebar strain',F(fl.eps_rb,6));
@@ -8154,6 +8156,7 @@ function generateReport(){
     h2+=RR('Service compression face',rptServFace==='top'?'TOP (sagging)':'BOTTOM (hogging)');
     h2+=RR('P<sub>s</sub> (service axial)',F(Ps,1),'kip');
     h2+=RR('Additional BM from axial eccentricity',F(fl.addlBM,1),'kip-in');
+    if(fl.c_serv!=null&&fl.c_serv!==fl.c_cr) h2+=RR('NA depth under M<sub>s</sub> + P<sub>s</sub> (strain compatibility, used for f<sub>ss</sub>)',F(fl.c_serv,3),'in');
     h2+=REQ("f<sub>ss</sub> = n&middot;M<sub>total</sub>&middot;(d<sub>s</sub>&minus;c<sub>cr</sub>)/I<sub>cr</sub> + n&middot;P<sub>s</sub>/A<sub>tr</sub>");
     h2+=RR('f<sub>ss</sub> (steel stress)',F(fl.fss,2),'ksi');
     if(hasPT) h2+=RR('f<sub>ps,serv</sub> (strand stress)',F(fl.fps_serv,2),'ksi');
@@ -8169,7 +8172,7 @@ function generateReport(){
       h2+='<table class="rpt-table"><tr><th>Row</th><th>d (in)</th><th>Bar</th><th>A<sub>s</sub> (in&sup2;)</th><th>&epsilon;</th><th>f (ksi)</th></tr>';
       mrTensR.forEach((row,idx)=>{
         const d_cf_i=isCompBotR?(h-row.d):row.d;
-        const eps_i=fl.curv*(d_cf_i-fl.c_cr);
+        const eps_i=fl.curv*(d_cf_i-(fl.c_serv??fl.c_cr));
         const f_i=eps_i*Es;
         h2+='<tr><td>'+(idx+1)+'</td><td>'+row.d.toFixed(2)+'</td><td>#'+row.barN+'</td><td>'+row.As.toFixed(3)+'</td><td>'+eps_i.toExponential(3)+'</td><td>'+f_i.toFixed(2)+'</td></tr>';
       });
@@ -8183,7 +8186,7 @@ function generateReport(){
       h2+='<table class="rpt-table"><tr><th>Row</th><th>d (in)</th><th>Bar</th><th>A\u2032<sub>s</sub> (in&sup2;)</th><th>&epsilon;</th><th>f (ksi)</th></tr>';
       mrCompR.forEach((row,idx)=>{
         const d_cf_i=isCompBotR?(h-row.d):row.d;
-        const eps_i=-fl.curv*(fl.c_cr-d_cf_i);
+        const eps_i=-fl.curv*((fl.c_serv??fl.c_cr)-d_cf_i);
         const f_i=Math.abs(eps_i)*Es;
         h2+='<tr><td>'+(idx+1)+'</td><td>'+row.d.toFixed(2)+'</td><td>#'+row.barN+'</td><td>'+row.As.toFixed(3)+'</td><td>'+eps_i.toExponential(3)+'</td><td>'+f_i.toFixed(2)+'</td></tr>';
       });

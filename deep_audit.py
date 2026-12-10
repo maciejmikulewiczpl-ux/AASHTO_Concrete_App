@@ -330,7 +330,18 @@ def audit_service(res, raw, dem):
         if fl["Icr"] > 0 and abs(Ms) > 0:
             ok(fl["Icr"] <= fl["Ieff"] + 1, f"Icr ({fl['Icr']:.0f}) ≤ Ieff ({fl['Ieff']:.0f})", warn_only=True)
 
-    # 5. Hand-check fss for simple rectangular (no PT, no compression steel)
+    # 5. Hand-check fss for simple rectangular (no PT). Since 2026-12-09 the engine solves Ms + Ps by strain
+    #    compatibility (incl. compression steel): check against the independent strip-integration hand-calc.
+    if is_rect and s_As > 0 and not (Aps > 0) and abs(Ms) > 0:
+        from tests.handcalc_service import section_strips, strain_compat_service
+        bars_h = [(fl["serv_ds"], fl["serv_As"])]
+        if fl.get("serv_As_comp", 0) > 0:
+            bars_h.append((fl["serv_d_s_comp"], fl["serv_As_comp"]))
+        sol = strain_compat_service(section_strips(raw, "top" if Ms >= 0 else "bottom"), bars_h, Ms, Ps,
+                                    raw["Es"] / fl["n_mod"], raw["Es"])
+        if sol is not None:
+            ok(near(fl["fss"], raw["Es"] * sol[1] * (fl["serv_ds"] - sol[0]), tol=0.03),
+               f"fss strain-compat hand ({raw['Es'] * sol[1] * (fl['serv_ds'] - sol[0]):.2f}) vs engine ({fl['fss']:.2f})")
     if is_rect and s_As > 0 and not (Aps > 0) and abs(Ms) > 0:
         n = fl["n_mod"]
         nAs = s_As * n
@@ -344,13 +355,10 @@ def audit_service(res, raw, dem):
             c_cr_hand = (-qb + math.sqrt(disc)) / (2*qa)
             Icr_hand = b * c_cr_hand**3 / 3 + nAs * (s_ds - c_cr_hand)**2
             M_total = abs(Ms) + Ps * (h/2 - c_cr_hand)
-            fss_hand = M_total * (s_ds - c_cr_hand) / Icr_hand * n + Ps / (nAs + c_cr_hand*b) * n if Icr_hand > 0 else 0
             ok(near(fl["c_cr"], c_cr_hand, tol=0.02),
                f"c_cr hand ({c_cr_hand:.3f}) vs engine ({fl['c_cr']:.3f})")
             ok(near(fl["Icr"], Icr_hand, tol=0.02),
                f"Icr hand ({Icr_hand:.1f}) vs engine ({fl['Icr']:.1f})")
-            ok(near(fl["fss"], fss_hand, tol=0.03),
-               f"fss hand ({fss_hand:.2f}) vs engine ({fl['fss']:.2f})")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

@@ -767,6 +767,24 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
                 f"= {ce.fmt_num(M_total_serv, 1)}·{ce.fmt_num(s_ds - c_cr, 2)}/{ce.fmt_num(Icr, 1)}·{ce.fmt_num(n_mod, 2)}"
                 + (f" + {ce.fmt_num(Ps, 1)}·{ce.fmt_num(n_mod, 2)}/{ce.fmt_num(cr['A_tr'], 1)}" if Ps != 0 else ""),
                 fss, "ksi")
+    c_serv = c_cr
+    # Non-prestressed (user decision 2026-12-09): fss by strain compatibility under Ms + Ps via the
+    # moment-curvature fibre engine (ce.service_state: linear concrete in compression, no tension, all bars)
+    # replaces the superposition above; c_cr / Icr stay the pure-bending cracked section (Ieff).
+    svc = ce.service_state(I, Ms, Ps) if s_As > 0 else None
+    if svc is not None:
+        fss = max(min(svc["eps"](s_ds) * Es, fy), -fy)
+        c_serv, curv = svc["c"], abs(svc["kappa"])
+        fps_serv = 0
+        eps_rb = fss / Es if Es > 0 else 0
+        serv_bd = ce.EqBreakdown("Service Flexure Stress (Cracked Circular Section, Strain Compatibility)")
+        serv_bd.add("Ms (service moment demand)", "", M_serv, "kip-in")
+        if Ps != 0:
+            serv_bd.add("Ps (service axial, tension +) about the centre",
+                        "N = Ps and M = Ms solved together (strain compatibility)", Ps, "kip")
+        serv_bd.add("c (neutral axis under Ms + Ps): plane sections, concrete linear in compression, no tension",
+                    "fibre model shared with the moment-curvature engine", c_serv if c_serv is not None else 0.0, "in")
+        serv_bd.add("fss = Es·κ·(d_ext − c)", f"service rebar stress, κ = {ce.fmt_num(curv, 8)} 1/in", fss, "ksi")
 
     fss_actual = max(fss, 0.0)
     s_crack_actual = (700 * gamma_e) / (beta_s * fss_actual) - 2 * dc if fss_actual * beta_s > 0 else 0
@@ -876,7 +894,7 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
         "crack_s_note": "" if outer["n"] > 1 else "single bar: s = D (judgement, not AASHTO text)",
         "crack_f_t": crack_f_t, "crack_f_lim": 0.8 * fr, "crack_applies": crack_applies_v, "crack_ok": crack_ok,
         "n_mod": n_mod, "nAs": nAs, "n_pt": n_pt, "nAps": nAps,
-        "c_cr": c_cr, "Icr": Icr,
+        "c_cr": c_cr, "Icr": Icr, "c_serv": c_serv,
         "M_serv": M_serv, "addlBM": addlBM, "fss": fss, "fps_serv": fps_serv,
         "eps_rb": eps_rb, "curv": curv, "Ieff": Ieff, "Ieff_basis": Ieff_basis, "Ieff_srv3": Ieff_srv3, "Ig": Ig,
         "serv_comp_face": s_face, "serv_ds": s_ds,

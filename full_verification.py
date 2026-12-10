@@ -328,11 +328,25 @@ def verify_service(res, raw, dem):
             ok(fl["Icr"] > 0, f"Icr should be > 0 when Ms>0, got {fl['Icr']:.1f}")
             ok(fl["curv"] >= 0, f"curv should be \u2265 0 when Ms>0, got {fl['curv']}")
 
-        # Hand-check service stress: fss = M_total*(ds-c_cr)/Icr * n + Ps*n/(nAs+nAps+c_cr*b)
-        # Note: M_total includes addlBM from axial load eccentricity
+        # Hand-check service stress. Non-prestressed (2026-12-09): strain compatibility under Ms + Ps
+        # (tests/handcalc_service.py, exact strip integration, all bars). Prestressed: superposition
+        # fss = M_total*(ds-c_cr)/Icr * n + Ps*n/(nAs+nAps+c_cr*b), M_total incl. addlBM.
         h = raw["h"]
         M_total = fl.get("M_serv", 0) + fl.get("addlBM", 0)
-        if M_total > 0 and fl["c_cr"] > 0 and fl["Icr"] > 0 and has_tens_svc:
+        if not (N_safe(fl.get("Aps", 0)) > 0) and N_safe(fl.get("serv_As", 0)) > 0 and abs(d.get("Ms", 0)) > 0:
+            from tests.handcalc_service import section_strips, strain_compat_service
+            face = "top" if d.get("Ms", 0) >= 0 else "bottom"
+            bars = [(fl["serv_ds"], fl["serv_As"])]
+            if N_safe(fl.get("serv_As_comp", 0)) > 0:
+                bars.append((fl["serv_d_s_comp"], fl["serv_As_comp"]))
+            sol = strain_compat_service(section_strips(raw, face), bars, d.get("Ms", 0), d.get("Ps", 0),
+                                        raw["Es"] / fl["n_mod"], raw["Es"])
+            if sol is not None:
+                c_h, k_h = sol
+                fss_check = raw["Es"] * k_h * (fl["serv_ds"] - c_h)
+                ok(near(fl["fss"], fss_check, tol=0.02),
+                   f"fss ({fl['fss']:.2f}) should match strain-compatibility hand-calc ({fss_check:.2f})")
+        elif M_total > 0 and fl["c_cr"] > 0 and fl["Icr"] > 0 and has_tens_svc:
             n = fl.get("n_mod", 1)
             Ps_val = d.get("Ps", 0)
             b_sec = raw.get("b", 36)

@@ -56,12 +56,16 @@ def test_m1_dc_to_bar_centre():
 
 
 def test_m2_transformed_area_uses_web_below_flange():
+    """M2 pins the superposition fss, which since 2026-12-09 applies to prestressed sections only
+    (non-prestressed sections use strain compatibility under Ms + Ps, tests/test_service_fss.py)."""
     sec = dict(h=36, b=36, secType="T-SECTION", bw_input=10, hf_top=3, hf_bot=0,
                barN_bot=11, nBars_bot=8, barN_top=0, nBars_top=0)
-    I, res = _run(sec, demand(Mu=3000, Vu=50, Ms=4000, Ps=20))
+    I, res = _run(dict(sec, **PT), demand(Mu=3000, Vu=50, Ms=4000, Ps=20))
     fl = res["flexure"]
     assert fl["c_cr"] > 3
     A_c = 36 * 3 + 10 * (fl["c_cr"] - 3)
     expect = (fl["M_serv"] + fl["addlBM"]) * (fl["serv_ds"] - fl["c_cr"]) / fl["Icr"] * fl["n_mod"] \
         + 20 / (fl["nAs"] + fl["nAps"] + A_c) * fl["n_mod"]
     assert fl["fss"] == pytest.approx(expect)
+    _, res_rc = _run(sec, demand(Mu=3000, Vu=50, Ms=4000, Ps=20))
+    assert res_rc["flexure"]["c_serv"] != pytest.approx(res_rc["flexure"]["c_cr"])
