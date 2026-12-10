@@ -788,7 +788,8 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
 
     fss_actual = max(fss, 0.0)
     s_crack_actual = (700 * gamma_e) / (beta_s * fss_actual) - 2 * dc if fss_actual * beta_s > 0 else 0
-    if crack_mode == "actual":
+    if crack_mode == "actual" or fss_actual > fss_simp:
+        # capped mode never uses less than the calculated stress (user decision 2026-12-10)
         fss_used, s_crack = fss_actual, s_crack_actual
     else:
         fss_used, s_crack = fss_simp, s_crack_capped
@@ -797,7 +798,9 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
     s_bar = outer["s_arc"] if outer["n"] > 1 else D
     crack_spacing_ok = s_crack > 0 and s_bar <= s_crack
     crack_f_t, crack_applies_v = ce.crack_applies(I, Ms, Ps, fr)
-    crack_ok = (not crack_applies_v) or (s_As <= 0) or (crack_spacing_ok and fss_actual <= 0.6 * fy)
+    # fss > 0.6·fy (the 5.6.7 "not to exceed" limit) is a warning, not NG (user decision 2026-12-10)
+    fss_over_limit = bool(crack_applies_v and s_As > 0 and fss_actual > 0.6 * fy)
+    crack_ok = (not crack_applies_v) or (s_As <= 0) or crack_spacing_ok
     bd_crack = ce.EqBreakdown("Crack Control per AASHTO 5.6.7 (circular)")
     bd_crack.add(f"dc = D − d_bar = {ce.fmt_num(D, 2)} − {ce.fmt_num(d_ext_bar, 3)}",
                  "extreme tension fibre to centre of closest bar (outermost bar of a bundle)", dc, "in")
@@ -811,7 +814,13 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
     if fss_actual * beta_s > 0:
         bd_crack.add(f"s_actual = 700·γe/(βs·fss,actual) − 2·dc = 700·{ce.fmt_num(gamma_e, 2)}/({ce.fmt_num(beta_s, 3)}·{ce.fmt_num(fss_actual, 2)}) − 2·{ce.fmt_num(dc, 2)}",
                      "max bar spacing using actual fss (Eq. 5.6.7-1)", s_crack_actual, "in")
-    bd_crack.add(f"crack_mode = '{crack_mode}'", f"governing s_crack = {ce.fmt_num(s_crack, 2)} in", s_crack, "in")
+    bd_crack.add(f"crack_mode = '{crack_mode}'" + (" (calculated fss > 0.6·fy: s_max uses the calculated fss)"
+                                                   if crack_mode != "actual" and fss_actual > fss_simp else ""),
+                 f"governing s_crack = {ce.fmt_num(s_crack, 2)} in", s_crack, "in")
+    if fss_over_limit:
+        bd_crack.add(f"WARNING: fss = {ce.fmt_num(fss_actual, 2)} ksi > 0.6·fy = {ce.fmt_num(fss_simp, 2)} ksi",
+                     "5.6.7: fss not to exceed 0.60·fy - reported as a warning, status from the spacing check",
+                     fss_actual, "ksi")
     bd_crack.add(f"s (outer ring, centre-to-centre arc) = π·Dr/n = π·{ce.fmt_num(outer.get('Dr', 0), 2)}/{outer['n']}"
                  + ("" if outer["n"] > 1 else "; single bar: s = D (judgement)"),
                  f"s {'≤' if crack_spacing_ok else '>'} s_crack", s_bar, "in")
@@ -893,6 +902,7 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
         "crack_s_bar": s_bar, "crack_n_bars": outer["n"],
         "crack_s_note": "" if outer["n"] > 1 else "single bar: s = D (judgement, not AASHTO text)",
         "crack_f_t": crack_f_t, "crack_f_lim": 0.8 * fr, "crack_applies": crack_applies_v, "crack_ok": crack_ok,
+        "fss_over_limit": fss_over_limit,
         "n_mod": n_mod, "nAs": nAs, "n_pt": n_pt, "nAps": nAps,
         "c_cr": c_cr, "Icr": Icr, "c_serv": c_serv,
         "M_serv": M_serv, "addlBM": addlBM, "fss": fss, "fps_serv": fps_serv,
@@ -1033,6 +1043,9 @@ def compute_row_capacities_circ(I, pm_sag, pm_hog, Pu, Mu, Vu, Tu, Vp, Ms, Ps, d
         "Vn3_uncapped": sh["Vn3_uncapped"], "Vn3_capped": sh["Vn3_capped"],
         "crackStatus": crack_status, "crackS": fl["crack_s_bar"], "crackSlim": fl["s_crack"],
         "crackApplies": fl["crack_applies"],
+        "crackFss": max(fl["fss"], 0.0) if fl["crack_applies"] else None,
+        "crackFssUsed": fl["fss_used"] if fl["crack_applies"] else None,
+        "crackFssOver": fl["fss_over_limit"],
         "flexStatus": flex_status, "pmOutside": pm_outside, "shearStatus": shear_status,
         "ptStressStatus": pt_stress_status, "ptStressFtop": ftop, "ptStressFbot": fbot,
         "pt_stress": pt_stress_result,

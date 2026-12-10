@@ -6,6 +6,7 @@ import pytest
 from openpyxl import load_workbook
 
 from batch import columns as C
+from batch import runner as runner_mod
 from batch import xlsx_io
 from batch.inputs import inputs_from_form
 from batch.runner import run_batch
@@ -103,8 +104,8 @@ def test_template_sheets_and_headers(tmp_path):
     p = str(tmp_path / "t.xlsx")
     xlsx_io.build_template(p)
     wb = load_workbook(p)
-    assert wb.sheetnames == ["Instructions", "Rect & I", "Circular", "Frame Map", "CSI Forces", "Settings",
-                             "Results", "_Lists"]
+    assert wb.sheetnames == ["Instructions", "Rect & I", "Circular", "Frame Map", "CSI Forces Strength",
+                             "CSI Forces Extreme", "CSI Forces Service", "Settings", "Results", "_Lists"]
     assert wb["_Lists"].sheet_state == "hidden"
     for sheet in (xlsx_io.SHEET_RI, xlsx_io.SHEET_CIRC):
         ws = wb[sheet]
@@ -190,12 +191,19 @@ def test_results_match_tsv_route(ran, tmp_path):
     tsv = read_tsv(res)[2:]
     xl = _results(wb)
     assert len(xl) == len(tsv)
+    hidden = {c.header for c in xlsx_io.XLSX_RESULT_COLUMNS
+              if c.source in runner_mod._HIDDEN[runner_mod.STRENGTH]}
+    by_src = {c.source: c.header for c in C.RESULT_COLUMNS}
     for (_, got), want_all in zip(sorted(xl.items()), tsv):
         want = dict(zip(ALL_RH, want_all))
-        for h in RH:
-            if h in ("Input row", "Bent", "Frame", "Location", "Load case"):
+        for col in xlsx_io.XLSX_RESULT_COLUMNS:
+            h = col.header
+            if h in ("Input row", "Bent", "Frame", "Location", "Load case", "Limit state"):
                 continue
-            g, w = got[h], want[h]
+            if got["Limit state"] == runner_mod.STRENGTH and h in hidden:
+                assert got[h] is None, h  # circular CSI rows: strength only, the TSV route runs both
+                continue
+            g, w = got[h], want[by_src[col.source]]
             if w == "":
                 assert g is None, h
             elif isinstance(g, float):
@@ -213,10 +221,14 @@ def test_rerun_replaces_results(ran):
 
 def test_results_sheet_has_reduced_columns(ran):
     _, wb, _ = ran
-    assert RH == ["Section ID", "Bent", "Frame", "Location", "Load case", "Input row", "Status", "Message",
+    assert RH == ["Section ID", "Bent", "Frame", "Location", "Load case", "Limit state", "Input row", "Status",
+                  "Message",
                   "Pu", "Mu", "φ at Pu", "Mn at Pu", "Mr", "D/C flexure",
                   "Vu", "Vc", "Vs", "Vr (selected)", "D/C shear",
-                  "Tu", "Tr", "D/C torsion", "Ieff (M-φ, at Ms)", "Ieff/Ig (M-φ, at Ms)",
+                  "Tu", "Tr", "D/C torsion",
+                  "Ps", "Ms", "Crack check applies", "fss calc.", "fss for s,max", "fss > 0.6·fy (warning)",
+                  "s bars", "s,max (crack)", "D/C crack", "Crack status",
+                  "Ieff (M-φ, at Ms)", "Ieff/Ig (M-φ, at Ms)",
                   "Ieff (M-φ, at Mu)", "Ieff/Ig (M-φ, at Mu)"]
     ws = load_workbook(wb)["Results"]
     assert ws.cell(C.RESULTS_HEADER_ROW, len(RH) + 1).value is None
@@ -341,6 +353,27 @@ def test_validation_error_row(tmp_path):
     assert "Rect & I row 4" in r["Message"]
 
 
+def test_error_summary_for_app_popup(tmp_path):
+    """2026-12-10: the run summary lists the most common ERROR messages with row counts (the app's pop-up
+    shows them), so a missing input that fails every row is named instead of only counted."""
+    p = str(tmp_path / "es.xlsx")
+    xlsx_io.build_template(p)
+    csi = [[7, st, "S1", "Combination", None, -500, 10, 0, 0, 0, 3000] for st in (0, 120)]
+    csi += [[7, 0, "S2", "Combination", None, -400, 10, 0, 0, 0, 2000]]
+    _fill(p, [dict(RECT, fc="abc"), dict(CIRC, shear_s=None)], csi=csi)  # as the hoop spacing left blank
+    s = xlsx_io.run_workbook(p)
+    assert s["errors"] == 4
+    (m0, n0), (m1, n1) = s["error_summary"]
+    assert (n0, n1) == (3, 1) and "Circular row 4" in m0 and "required for CIRCULAR" in m0
+    assert "Rect & I row 4" in m1 and "not a number" in m1
+    html = (Path(__file__).resolve().parents[1] / "index.html").read_text(encoding="utf-8")
+    assert "Most common errors:" in html and "s.error_summary.map" in html
+    ok = str(tmp_path / "ok.xlsx")
+    xlsx_io.build_template(ok)
+    _fill(ok, [RECT])
+    assert xlsx_io.run_workbook(ok)["error_summary"] == []
+
+
 def test_circular_sheet_error_names_circular_row(tmp_path):
     p = str(tmp_path / "c.xlsx")
     xlsx_io.build_template(p)
@@ -450,6 +483,26 @@ def test_ieff_at_mu_switch_off(tmp_path, ran):
                {h: v for h, v in b.items() if h not in at_mu + ("Message",)}
 
 
+def test_ieff_at_ms_switch_off(tmp_path, ran):
+    """2026-12-10: Settings 'Ieff at Ms' = FALSE skips the M-φ curve at each row's Ms / Ps (most of a service
+    row's run time): the at-Ms columns go blank on rows with service demands, while crack control (fss calc.,
+    fss for s,max, s,max, D/C crack, status) and every strength result stay identical; Ieff at Mu still runs."""
+    p = str(tmp_path / "offms.xlsx")
+    xlsx_io.build_template(p)
+    _fill(p, ROWS, {"ieff_at_ms": False})
+    assert xlsx_io.run_workbook(p)["errors"] == 0
+    off, on = list(_results(p).values()), list(_results(ran[1]).values())
+    at_ms = ("Ieff (M-φ, at Ms)", "Ieff/Ig (M-φ, at Ms)")
+    b1_off = next(r for r in off if r["Section ID"] == "B1" and r["Ms"])  # Rect & I row with Ps / Ms
+    b1_on = next(r for r in on if r["Section ID"] == "B1" and r["Ms"])
+    assert all(b1_off[h] is None for h in at_ms) and b1_on[at_ms[0]] is not None
+    assert b1_off["Ieff (M-φ, at Mu)"] == pytest.approx(b1_on["Ieff (M-φ, at Mu)"])
+    same = ("fss calc.", "fss for s,max", "s bars", "s,max (crack)", "D/C crack", "Crack status", "Status",
+            "Mr", "D/C flexure", "Vr (selected)", "D/C shear", "D/C torsion")
+    for a, b in zip(off, on):
+        assert {h: a[h] for h in same} == {h: b[h] for h in same}
+
+
 def test_old_circular_layout_rejected(tmp_path):
     p = str(tmp_path / "old.xlsx")
     xlsx_io.build_template(p)
@@ -511,32 +564,29 @@ def test_external_link_relationship_survives_run(tmp_path):
     assert targets.get(book_id.group(1)) == b"Forces.xlsx"
 
 
-def test_flexure_expected_yield_setting(tmp_path, ran):
-    """2026-12-09: Settings 'Flexure: expected steel yield' (fye = 68/60 fy in Mn / P-M only); an older
-    workbook without the row gets it appended by the run; φf / φc override rows carry the Extreme Event note."""
+def test_extreme_settings_rows_and_legacy_flexure_row(tmp_path, ran):
+    """2026-12-10: Settings 'Extreme Event' group (expected yield default TRUE, φ overrides); an older workbook
+    without these rows gets them appended by the run. The old 'Flexure: expected steel yield' row no longer
+    changes the Strength rows (they use fy); TRUE gives a note."""
     p = str(tmp_path / "fye.xlsx")
     xlsx_io.build_template(p)
     wb = load_workbook(p)
     ws = wb["Settings"]
-    label = "Flexure: expected steel yield"
+    label = "Extreme: expected steel yield (flexure)"
     r = next(x for x in range(1, ws.max_row + 1) if ws.cell(x, 1).value == label)
-    ws.cell(r, 1).value = ws.cell(r, 2).value = ws.cell(r, 4).value = None
+    ws.cell(r, 1).value, ws.cell(r, 2).value = C.LEGACY_FLEX_EXP_LABEL, True  # older workbook row
     wb.save(p)
     _fill(p, ROWS)
-    xlsx_io.run_workbook(p)
+    s = xlsx_io.run_workbook(p)
+    assert any("no longer used" in n for n in s["notes"])
     ws = load_workbook(p)["Settings"]
     added = [x for x in range(1, ws.max_row + 1) if ws.cell(x, 1).value == label]
-    assert len(added) == 1 and ws.cell(added[0], 2).value is False
+    assert len(added) == 1 and ws.cell(added[0], 2).value is True
     notes = {ws.cell(x, 1).value: ws.cell(x, 4).value or "" for x in range(1, ws.max_row + 1)}
-    assert "5.12.5.3.4b" in notes["Override φf"] and "5.12.5.3.4b" in notes["Override φc"]
-
-    _fill(p, ROWS, {"flex_exp_s": True})
-    xlsx_io.run_workbook(p)
-    exp, nom = list(_results(p).values()), list(_results(ran[1]).values())
-    pairs = [(abs(a["Mr"]), abs(b["Mr"])) for a, b in zip(exp, nom)]
-    assert all(e >= n for e, n in pairs) and sum(e > n for e, n in pairs) == 3  # B1 hogging: no top bars
-    res = load_workbook(p)["Results"]
-    assert any("expected steel yield = TRUE" in str(c.value) for c in res["A"])
+    assert "5.12.5.3.4b" in notes["Extreme: override φf (tension-controlled)"]
+    assert "Not used since 2026-12-10" in notes[C.LEGACY_FLEX_EXP_LABEL]
+    got, nom = list(_results(p).values()), list(_results(ran[1]).values())
+    assert [abs(a["Mr"]) for a in got] == [abs(b["Mr"]) for b in nom]  # Strength rows stay nominal
 
 
 def test_circular_sheet_band_and_calculated_columns(tmp_path, monkeypatch):
@@ -586,6 +636,149 @@ def test_circular_sheet_band_and_calculated_columns(tmp_path, monkeypatch):
     _fill(old, ROWS)
     assert xlsx_io.run_workbook(old)["errors"] == 0
     check(old, orient_cols=False)
+
+
+def test_conditional_formats_are_excel_legal(tmp_path):
+    """2026-12-10: Excel refuses a workbook ('We found a problem with some content') whose conditional-
+    format formulas hold array constants or other-sheet references; the s clear rule used both. The bar
+    table and ag now go through defined names, and a run replaces a rule written the old way."""
+    from openpyxl.formatting.rule import FormulaRule
+
+    def bad_rules(path):
+        wb = load_workbook(path)
+        return [f for ws in wb for cf in ws.conditional_formatting for r in cf.rules
+                for f in (r.formula or []) if "{" in f or "!" in f]
+
+    p = str(tmp_path / "t.xlsx")
+    xlsx_io.build_template(p)
+    assert bad_rules(p) == []
+    wb = load_workbook(p)
+    assert {"CircBarSizes", "CircBarDiams", "CircAggSize"} <= set(wb.defined_names)
+    ws = wb[xlsx_io.SHEET_CIRC]
+    sqref = next(str(cf.sqref) for cf in ws.conditional_formatting
+                 if any("CircAggSize" in f for r in cf.rules for f in r.formula))
+    ws.conditional_formatting.add(sqref, FormulaRule(formula=['AND(1,LOOKUP(1,{1,2},{3,4})>Settings!$B$11)']))
+    wb.save(p)
+    assert bad_rules(p)
+    _fill(p, ROWS)
+    assert xlsx_io.run_workbook(p)["errors"] == 0
+    assert bad_rules(p) == []
+    rules = [r for cf in load_workbook(p)[xlsx_io.SHEET_CIRC].conditional_formatting for r in cf.rules]
+    assert sum("CircAggSize" in r.formula[0] for r in rules) == 2
+
+
+def test_strength_and_service_force_sheets(tmp_path):
+    """2026-12-10 (user request): 'CSI Forces Strength' rows run flexure / shear / torsion only,
+    'CSI Forces Service' rows crack control only (Ps = P, Ms = hypot(M2, M3)); Results 'Limit state' tells
+    them apart and blanks the other limit state's columns; the DC Summary has a crack-control block."""
+    p = str(tmp_path / "svc.xlsx")
+    xlsx_io.build_template(p)
+    _fill(p, [CIRC])
+    wb = load_workbook(p)
+    svc = [[7, 0, "SVC1", "Combination", None, 0, 0, 0, 0, 7200, 9600],          # Ms = 12000: cracked, NG
+           [7, 120, "SVC1", "Combination", None, -400, 0, 0, 0, 0, 2500]]       # 5.6.7 does not apply
+    for i, line in enumerate(CSI_HEAD + svc):
+        for j, v in enumerate(line):
+            wb[xlsx_io.SHEET_FORCES_SVC].cell(xlsx_io.FORCES_FIRST_ROW + i, j + 1, v)
+    wb.save(p)
+    s = xlsx_io.run_workbook(p)
+    assert (s["rows"], s["errors"]) == (3, 0)
+    rows = list(_results(p).items())
+    st, sv1, sv2 = (v for _, v in rows)
+    assert [v["Limit state"] for v in (st, sv1, sv2)] == ["Strength", "Service", "Service"]
+    strength_only = ("Pu", "Mu", "Mr", "D/C flexure", "Vu", "D/C shear", "Tu", "D/C torsion",
+                     "Ieff (M-φ, at Mu)")
+    service_only = ("Ps", "Ms", "fss calc.", "fss for s,max", "s bars", "s,max (crack)", "Crack status",
+                    "Crack check applies", "Ieff (M-φ, at Ms)")
+    assert st["D/C flexure"] is not None and all(st[k] is None for k in service_only)
+    for v in (sv1, sv2):
+        assert all(v[k] is None for k in strength_only)
+    assert (sv1["Ps"], sv1["Ms"]) == (0, pytest.approx(12000)) and sv2["Ps"] == -400
+    assert sv1["Crack check applies"] == "TRUE" and sv1["Status"] == "NG"
+    assert sv1["D/C crack"] == pytest.approx(sv1["s bars"] / sv1["s,max (crack)"]) and sv1["D/C crack"] > 1
+    assert sv1["Message"] == ("Not satisfied: crack control; "
+                              "Warning: fss > 0.6·fy (5.6.7 limit; not counted as NG)")  # 2026-12-10
+    # fss columns as the app's Service subtab: above 0.6 fy the capped mode uses the calculated fss (CC1)
+    assert sv1["fss calc."] > 36 and sv1["fss for s,max"] == pytest.approx(sv1["fss calc."])
+    assert sv1["fss > 0.6·fy (warning)"] == "TRUE"
+    assert sv2["Crack check applies"] == "FALSE" and sv2["D/C crack"] is None and sv2["Status"] == "OK"
+    book = load_workbook(p)
+    assert book["Frame Map"].cell(C.INPUT_FIRST_DATA_ROW, 4).value == 3
+    ws = book["DC Summary"]
+    heads = [ws.cell(C.RESULTS_HEADER_ROW, c).value for c in range(1, ws.max_column + 1)]
+    k = 7 + 5 * [n for n, _ in xlsx_io.SUMMARY_CHECKS].index("Crack control")
+    got = [ws.cell(C.RESULTS_FIRST_DATA_ROW, k + j).value for j in range(1, 6)]
+    assert heads[k] == "D/C" and got[0] == pytest.approx(sv1["D/C crack"])
+    assert got[1] == "SVC1" and got[4] == rows[1][0]
+    dem = json.loads((tmp_path / "svc.aashto.json").read_text(encoding="utf-8"))["sections"]["C1"]["demandRows"]
+    assert [(float(d["Mu"]), float(d["Ms"])) for d in dem] == [(8000, 0), (0, 12000), (0, 2500)]
+
+
+@pytest.mark.parametrize("old_name", xlsx_io.LEGACY_FORCES)
+def test_legacy_csi_forces_sheet_renamed(tmp_path, old_name):
+    """A workbook with an older strength sheet ('CSI Forces' before 2026-12-10, 'CSI Forces Strength-Extreme'
+    on 2026-12-10) still runs (its rows are strength checks); the run renames it and adds empty Extreme and
+    Service sheets after it."""
+    p = str(tmp_path / "old.xlsx")
+    xlsx_io.build_template(p)
+    _fill(p, [CIRC])
+    wb = load_workbook(p)
+    del wb[xlsx_io.SHEET_FORCES_SVC]
+    del wb[xlsx_io.SHEET_FORCES_EXT]
+    wb[xlsx_io.SHEET_FORCES].title = old_name
+    wb[old_name].cell(1, 1, "Paste the CSiBridge 'Element Forces - Frames' table here")
+    wb.save(p)
+    s = xlsx_io.run_workbook(p)
+    assert (s["rows"], s["errors"]) == (1, 0)
+    assert [v["Limit state"] for v in _results(p).values()] == ["Strength"]
+    names = load_workbook(p).sheetnames
+    assert old_name not in names
+    i = names.index(xlsx_io.SHEET_FORCES)
+    assert names[i + 1:i + 3] == [xlsx_io.SHEET_FORCES_EXT, xlsx_io.SHEET_FORCES_SVC]
+    assert load_workbook(p)[xlsx_io.SHEET_FORCES].cell(1, 1).value.startswith("Strength combinations")
+
+
+def test_run_rewrites_instructions(tmp_path):
+    """The Instructions sheet is app-owned: a run replaces stale text (e.g. the pre-2026-12-10 'Crack status is
+    also NG when fss > 0.6·fy') with the current instructions."""
+    p = str(tmp_path / "ins.xlsx")
+    xlsx_io.build_template(p)
+    wb = load_workbook(p)
+    wb["Instructions"].cell(3, 1, "  is FALSE ... Crack status is also NG when")
+    wb["Instructions"].cell(200, 1, "stale line")
+    wb.save(p)
+    _fill(p, [CIRC])
+    xlsx_io.run_workbook(p)
+    col = [c.value for c in load_workbook(p)["Instructions"]["A"]]
+    assert [v for v in col if v is not None] == [x for x in xlsx_io.INSTRUCTIONS if x]
+    assert any("fss calc." in str(v) for v in col)
+
+
+def test_extreme_force_sheet(tmp_path):
+    """2026-12-10 (user request): 'CSI Forces Extreme' rows get the Strength checks with the Settings
+    'Extreme Event' setup (φ = 1.0, fye for flexure by default); the project file carries them as the page's
+    Extreme demands (PuE..TuE) and the setup."""
+    p = str(tmp_path / "ext.xlsx")
+    xlsx_io.build_template(p)
+    ext = [[7, 0, "EQ1", "Combination", None, -500, 30, 40, 0, 0, 8000]]
+    _fill(p, [CIRC], csi=ext)  # the same forces on the Strength sheet, for comparison
+    wb = load_workbook(p)
+    for i, line in enumerate(CSI_HEAD + ext):
+        for j, v in enumerate(line):
+            wb[xlsx_io.SHEET_FORCES_EXT].cell(xlsx_io.FORCES_FIRST_ROW + i, j + 1, v)
+    wb.save(p)
+    s = xlsx_io.run_workbook(p)
+    assert (s["rows"], s["errors"]) == (2, 0)
+    assert any(n.startswith("Extreme Event rows: φf = 1.0") for n in s["notes"])
+    st, ex = _results(p).values()
+    assert (st["Limit state"], ex["Limit state"]) == ("Strength", "Extreme")
+    assert (st["Pu"], st["Mu"]) == (ex["Pu"], ex["Mu"]) == (-500, 8000)
+    assert ex["Vu"] == pytest.approx(50) and ex["Ps"] is None and ex["D/C crack"] is None
+    assert ex["Mr"] > st["Mr"] and ex["Vr (selected)"] == pytest.approx(st["Vr (selected)"] / 0.9, rel=1e-6)
+    proj = json.loads((tmp_path / "ext.aashto.json").read_text(encoding="utf-8"))["sections"]["C1"]
+    d0, d1 = proj["demandRows"]
+    assert d0["PuE"] is None and (d1["Pu"], d1["Mu"], d1["PuE"], d1["MuE"]) == (0, 0, -500, 8000)
+    assert proj["inputs"]["ext_exp_s"] is True
 
 
 def test_ui_buttons_wired():

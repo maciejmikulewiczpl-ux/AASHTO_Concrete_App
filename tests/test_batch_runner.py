@@ -216,7 +216,7 @@ def test_governing_rows_per_group_ties_ng_and_inf():
         (4, "A", _ctx("NG", dc_M=0.1)),              # NG rows always kept
         (5, "A", _ctx(dc_T="inf")),                  # zero torsion capacity governs torsion
         (6, "B", _ctx(dc_M=0.3)),                    # other bent has its own governing rows
-        (7, "A", {"calc": {"status": "OK"}, "row": {"crackApplies": True, "crackS": 6, "crackSlim": 5}}),
+        (7, "A", {"calc": {"status": "OK", "dc_crack": 1.2}}),  # crack s / s,max (runner: calc.dc_crack)
         (8, "A", _ctx(long_dc=0.4)),
     ]
     assert governing_rows(entries) == {1, 2, 4, 5, 6, 7, 8}

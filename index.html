@@ -437,9 +437,6 @@ No effect on strength (flexure, P–M, Vc).">K<sub>1</sub></label><input type="n
         <div class="form-row"><span></span><label>Longitudinal Reinforcement ASTM</label><select id="astm_spec" class="wide"><option value="A615_60" selected>ASTM A615 (Grade 60)</option><option value="A615_75">ASTM A615 (Grade 75)</option><option value="A615_80">ASTM A615 (Grade 80)</option><option value="A706_60">ASTM A706 (Grade 60)</option><option value="A706_80">ASTM A706 (Grade 80)</option><option value="A1035_100">ASTM A1035 (Grade 100)</option></select><span></span></div>
         <div class="form-row"><label class="ovr-label"><input type="checkbox" id="fy_ovr" class="ovr-cb" title="Override fy (longitudinal) from ASTM grade"></label><label>f<sub>y</sub> (longitudinal)</label><input type="number" id="fy" value="60" step="any" readonly class="auto-calc"><span class="unit">ksi</span><span class="note" id="fy_note">ASTM A615 Grade 60</span></div>
         <div class="form-row"><label class="ovr-label"><input type="checkbox" id="fy_trans_ovr" class="ovr-cb" title="Override fy,trans (stirrups) from ASTM grade"></label><label>f<sub>y,trans</sub> (stirrups)</label><input type="number" id="fy_trans" value="60" step="any" readonly class="auto-calc"><span class="unit">ksi</span><span class="note" id="fy_trans_note">ASTM A615 Grade 60</span></div>
-        <div class="form-row"><span></span><label title="Expected yield for flexural strength only: Mn, Mr, the P-M curve and Pn,max use fye = 68/60·fy (A706 expected, same rule as the M-φ 'Expected steel' box).
-The specified fy stays in the φ strain limits (εcl, εtl), crack control (0.6·fy) and the shear/torsion longitudinal-steel check (Eq. 5.7.3.6.3-1).
-Not an AASHTO BDS strength provision — for Extreme Event / capacity checks per project criteria (see OPEN_VERIFICATION_ITEMS BT4).">Flexure: expected yield</label><label style="justify-self:start"><input type="checkbox" id="flex_exp_s"> f<sub>ye</sub> = 68/60&middot;f<sub>y</sub></label><span class="unit"></span><span class="note">Mn / P&ndash;M only; &phi; limits, crack control, A<sub>l</sub> check keep f<sub>y</sub></span></div>
         <div class="form-row"><label class="ovr-label"><input type="checkbox" id="Ec_ovr" class="ovr-cb"></label><label>E<sub>c</sub></label><input type="number" id="Ec" value="0" step="any" readonly class="auto-calc"><span class="unit">ksi</span><span class="note" id="ecNote">120000&middot;K<sub>1</sub>&middot;w<sub>c</sub><sup>2</sup>&middot;f'<sub>c</sub><sup>0.33</sup> (AASHTO 5.4.2.4-1)</span></div>
         <div class="form-row"><span></span><label>E<sub>s</sub></label><input type="number" id="Es" value="29000" step="any"><span class="unit">ksi</span><span></span></div>
         <div class="form-row"><span></span><label>f<sub>pu</sub></label><input type="number" id="fpu" value="270" step="any"><span class="unit">ksi</span><span></span></div>
@@ -481,7 +478,11 @@ A ticked γe override in the Safety Factors Summary takes precedence over this s
             <option value="0.75" selected>0.75 &mdash; Class 2 (0.013 in)</option>
           </select>
         </div>
-
+        <!-- The crack-control fss selector (authored on the Service Flexure Stress tab) is moved here by script. -->
+        <div id="crackModeSlot" data-tip="Crack control (5.6.7) — service steel stress fss in s ≤ 700·γe/(βs·fss) − 2·dc.
+Capped: fss = 0.6·fy, or the calculated fss where that is higher.
+Actual: fss from the cracked section under Ms + Ps (strain compatibility).
+A calculated fss above 0.6·fy (5.6.7: not to exceed 0.60·fy) is shown as a warning (⚠), not NG."></div>
         <h4 style="margin:12px 0 6px 0;font-size:0.85em;color:#555;border-top:1px solid #ddd;padding-top:8px;" id="ptLimitsHeader">
           PT Service Stress Limits <small style="color:#888">(AASHTO LRFD 10th Ed., 2024 &mdash; &sect;5.9.2.3)</small>
         </h4>
@@ -608,6 +609,20 @@ Where the tendon slope ADDS to the shear (shear reversal, lateral / seismic load
             <option value="beneficial" selected>Considered &mdash; resisting (beneficial)</option>
             <option value="ignore">Ignored (Vp = 0)</option>
           </select></div>
+      </div>
+    </div>
+
+    <div class="card" id="extremeCard">
+      <div class="card-header red">Extreme Event Limit State</div>
+      <div class="card-body">
+        <div class="note" style="font-size:0.78rem;color:var(--text-light);margin-bottom:8px">Applies to the demands on the <b>Demands &amp; Results &rarr; Extreme</b> subtab only. They go through the same flexure, P&ndash;M, shear, torsion and longitudinal-steel checks as Strength, with the settings below. Strength rows keep the specified f<sub>y</sub> and the &phi; of the factors table.</div>
+        <div class="form-row"><label class="ovr-label"><input type="checkbox" id="ext_exp_s" class="ovr-cb" checked></label><label class="tip-label" data-tip="Expected yield for flexural strength only: Mn, Mr, the P–M curve and Pn,max of the Extreme rows use fye.
+The specified fy stays in the φ strain limits (εcl, εtl), crack control and the shear/torsion longitudinal-steel check (Eq. 5.7.3.6.3-1).
+Not an AASHTO BDS strength provision — per project criteria (OPEN_VERIFICATION_ITEMS BT4).">Flexure: use expected yield f<sub>ye</sub></label><span class="note">Mn / P&ndash;M only; &phi; limits, crack control, A<sub>l</sub> check keep f<sub>y</sub></span></div>
+        <div class="form-row"><label class="ovr-label"><input type="checkbox" id="ext_fye_ovr" class="ovr-cb ext-ovr-cb" data-target="ext_fye"></label><label>f<sub>ye</sub> (expected yield)</label><input type="number" id="ext_fye" value="68" step="any" readonly class="auto-calc"><span class="unit">ksi</span><span class="note" id="ext_fye_note">from f<sub>y</sub>: 60 &rarr; 68, 80 &rarr; 86 ksi, else 68/60&middot;f<sub>y</sub></span></div>
+        <div class="form-row"><label class="ovr-label"><input type="checkbox" id="ext_phi_f_ovr" class="ovr-cb ext-ovr-cb" data-target="ext_phi_f"></label><label class="tip-label" data-tip="Tension-controlled flexural resistance factor of the Extreme rows (engine override phi_f_f). Default 1.0: Art. 1.3.2.1, as quoted in Art. 5.12.5.3.4b. Columns in Seismic Zones 2–4: Art. 5.5.5.2 → 5.11.3 / 5.11.4.1.2 (e.g. 0.9).">&phi;<sub>f</sub> &mdash; flexure, tension-controlled</label><input type="number" id="ext_phi_f" value="1.0" step="any" readonly class="auto-calc"><span class="unit"></span><span class="note">default 1.0 (Art. 1.3.2.1 via 5.12.5.3.4b)</span></div>
+        <div class="form-row"><label class="ovr-label"><input type="checkbox" id="ext_phi_c_ovr" class="ovr-cb ext-ovr-cb" data-target="ext_phi_c"></label><label class="tip-label" data-tip="Compression-controlled resistance factor of the Extreme rows (engine override phi_c_f). Default 1.0: Art. 1.3.2.1, as quoted in Art. 5.12.5.3.4b. Columns in Seismic Zones 2–4: Art. 5.5.5.2 → 5.11.3 / 5.11.4.1.2.">&phi;<sub>c</sub> &mdash; compression-controlled</label><input type="number" id="ext_phi_c" value="1.0" step="any" readonly class="auto-calc"><span class="unit"></span><span class="note">default 1.0</span></div>
+        <div class="form-row"><label class="ovr-label"><input type="checkbox" id="ext_phi_v_ovr" class="ovr-cb ext-ovr-cb" data-target="ext_phi_v"></label><label class="tip-label" data-tip="Shear and torsion resistance factor of the Extreme rows (engine override phi_v_f): Vr = φv·Vn, Tr = φv·Tn and the related thresholds. Default 1.0: Art. 1.3.2.1, as quoted in Art. 5.12.5.3.4b. Seismic column shear has its own provisions (5.11).">&phi;<sub>v</sub> &mdash; shear and torsion</label><input type="number" id="ext_phi_v" value="1.0" step="any" readonly class="auto-calc"><span class="unit"></span><span class="note">default 1.0</span></div>
       </div>
     </div>
 
@@ -892,6 +907,7 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
   </div>
   <div class="subtab-bar" style="display:flex;gap:4px;margin-bottom:10px;">
     <button class="subtab-btn active" data-subtab="strength" onclick="switchDemandSubtab('strength')">Strength</button>
+    <button class="subtab-btn" data-subtab="extreme" onclick="switchDemandSubtab('extreme')">Extreme</button>
     <button class="subtab-btn" data-subtab="service" onclick="switchDemandSubtab('service')">Service</button>
   </div>
   <div class="card">
@@ -1064,6 +1080,12 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
 <div class="tab-panel" id="tab-mphi" data-title="Moment&ndash;Curvature &amp; Effective Stiffness"></div>
 <!-- #mphiCard is authored in the Service tab above; moved here so its markup is not deleted (pre-commit hook). -->
 <script>document.getElementById('tab-mphi').appendChild(document.getElementById('mphiCard'));</script>
+<!-- Crack-control fss selector: authored on the Service tab, moved to the Inputs tab (user request 2026-12-10). -->
+<script>(function(){const sel=document.getElementById('crack_mode'), slot=document.getElementById('crackModeSlot');
+  slot.appendChild(sel.closest('.form-row'));
+  const lbl=slot.querySelector('label'); if(lbl) lbl.innerHTML='Crack control f<sub>ss</sub> (5.6.7)';
+  sel.options[0].textContent='Capped at 0.6·fy (or calculated fss if higher)';
+  document.getElementById('rcCrackModeCard').style.display='none';})();</script>
 
 <!-- ==================== REPORT TAB ==================== -->
 <div class="tab-panel" id="tab-report" data-title="Report">
@@ -1085,6 +1107,7 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
         <label class="rpt-cb-label"><input type="checkbox" class="rpt-cb" id="rpt_torsion" checked> Torsion</label>
         <label class="rpt-cb-label"><input type="checkbox" class="rpt-cb" id="rpt_service" checked> Service Flexure Stress</label>
         <label class="rpt-cb-label"><input type="checkbox" class="rpt-cb" id="rpt_pt" checked> PT Design &mdash; Losses &amp; Effective Force</label>
+        <label class="rpt-cb-label"><input type="checkbox" class="rpt-cb" id="rpt_extreme" checked> Extreme Event Rows</label>
         <label class="rpt-cb-label"><input type="checkbox" id="rpt_detail_eqs"> <b>Show Detailed Equation Breakdowns</b></label>
         <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;">
           <button class="calc-btn" onclick="generateReport()">&#128196; Generate Report</button>
@@ -1289,7 +1312,7 @@ function getDefaultSectionState(){
       secType:'RECTANGULAR', b:16.38, h:27.5, bw_input:12, hf_top:8, hf_bot:12, cover:2,
       barN_top:7, nBars_top:5, barN_bot:7, nBars_bot:5,
       d_top_ovr:false, d_bot_ovr:false, Ec_ovr:false, fpy_ovr:false, ecl_ovr:false, etl_ovr:false,
-      fy_ovr:false, fy_trans_ovr:false, fy_val:'', fy_trans_val:'', flex_exp_s:false,
+      fy_ovr:false, fy_trans_ovr:false, fy_val:'', fy_trans_val:'', ext_exp_s:true,
       Ec_val:'', fpy_val:'', ecl_val:'', etl_val:'', d_top_val:'', d_bot_val:'',
       nStrands:10, strand_area:0.217, dp_mode:'layout', dp_input:15.5, fpe_mode:'layout', fpe_input:0, duct_dia:6,
       shN:4, shear_legs:2, shear_s:4, at_add_bar_N:0, at_add_s:12,
@@ -1362,7 +1385,11 @@ function saveCurrentSectionState(){
     etl_ovr: document.getElementById('etl_ovr').checked,
     fy_ovr: document.getElementById('fy_ovr').checked,
     fy_trans_ovr: document.getElementById('fy_trans_ovr').checked,
-    flex_exp_s: document.getElementById('flex_exp_s').checked,
+    ext_exp_s: document.getElementById('ext_exp_s').checked,
+    ext_fye_ovr: document.getElementById('ext_fye_ovr').checked, ext_fye: document.getElementById('ext_fye').value,
+    ext_phi_f_ovr: document.getElementById('ext_phi_f_ovr').checked, ext_phi_f: document.getElementById('ext_phi_f').value,
+    ext_phi_c_ovr: document.getElementById('ext_phi_c_ovr').checked, ext_phi_c: document.getElementById('ext_phi_c').value,
+    ext_phi_v_ovr: document.getElementById('ext_phi_v_ovr').checked, ext_phi_v: document.getElementById('ext_phi_v').value,
     fy_val: document.getElementById('fy').value,
     fy_trans_val: document.getElementById('fy_trans').value,
     Ec_val: document.getElementById('Ec').value,
@@ -1414,6 +1441,7 @@ function saveCurrentSectionState(){
     state.demandRows.push({
       Pu:gv('dr-Pu'),Mu:gv('dr-Mu'),Vu:gv('dr-Vu'),Tu:gv('dr-Tu'),
       Vp:gv('dr-Vp'),Ps:gv('dr-Ps'),Ms:gv('dr-Ms'),
+      PuE:gvn('dr-PuE'),MuE:gvn('dr-MuE'),VuE:gvn('dr-VuE'),TuE:gvn('dr-TuE'),
       x:gvn('dr-x'),dp:gvn('dr-dp'),fpe:gvn('dr-fpe'),
       ptMode:modeEl?modeEl.value:'layout',
       loadCase:lcEl?lcEl.value:'service_I_full'
@@ -1501,11 +1529,18 @@ function loadSectionState(name){
   document.getElementById('d_bot_ovr').checked = !!inp.d_bot_ovr;
   document.getElementById('fy_ovr').checked = !!inp.fy_ovr;
   document.getElementById('fy_trans_ovr').checked = !!inp.fy_trans_ovr;
-  document.getElementById('flex_exp_s').checked = !!inp.flex_exp_s;
+  // Extreme Event setup (older saves: none of these keys -> expected yield ticked, φ = 1.0, fye from fy).
+  // 'flex_exp_s' of saves before 2026-12-10 applied expected yield to the Strength rows; it is not used any more.
+  document.getElementById('ext_exp_s').checked = inp.ext_exp_s !== false;
+  ['ext_fye','ext_phi_f','ext_phi_c','ext_phi_v'].forEach(k=>{
+    document.getElementById(k+'_ovr').checked = !!inp[k+'_ovr'];
+    if(inp[k+'_ovr'] && inp[k]!=null && inp[k]!=='') setV(k, inp[k]);
+  });
   if(inp.fy_val) setV('fy', inp.fy_val);
   if(inp.fy_trans_val) setV('fy_trans', inp.fy_trans_val);
   // Sync fy / fy_trans to ASTM (or restore overridden values)
   applyAstmFy();
+  applyExtremeDefaults();
   if(inp.wc_val) setV('wc',inp.wc_val);
   if(inp.K1_val) setV('K1',inp.K1_val);
   if(inp.Ec_val) setV('Ec',inp.Ec_val);
@@ -1579,7 +1614,7 @@ function loadSectionState(name){
 
   if(state.demandRows && state.demandRows.length>0){
     state.demandRows.forEach((d,i)=>{
-      addDemandRow(d.Pu,d.Mu,d.Vu,d.Tu,d.Vp,d.Ms,d.Ps,d.x,d.dp,d.fpe,d.loadCase);
+      addDemandRow(d.Pu,d.Mu,d.Vu,d.Tu,d.Vp,d.Ms,d.Ps,d.x,d.dp,d.fpe,d.loadCase,d);
       // Restore PT mode
       if(d.ptMode){
         const row=document.getElementById('dr_'+(i+1));
@@ -1833,6 +1868,11 @@ function runExcelBatch(){
       const s=r.summary;
       let msg='Sections: '+s.sections+'\nRows: '+s.rows+'\nRows with errors: '+s.errors+
               '\n\nResults sheet written to:\n'+r.workbook;
+      // Most common error messages (full list: Results sheet, Status = ERROR, Message column)
+      if(s.errors&&(s.error_summary||[]).length){
+        const cut=t=>t.length>220?t.slice(0,217)+'...':t;
+        msg+='\n\nMost common errors:\n'+s.error_summary.map(([m,n])=>'\u2022 '+cut(m)+' ('+n+' row'+(n===1?'':'s')+')').join('\n');
+      }
       if(s.project) msg+='\n\nProject file (opened now):\n'+s.project;
       if(s.project_error) msg+='\n\n'+s.project_error;
       alert(msg);
@@ -2935,6 +2975,33 @@ function rebuildDemandThead(){
     }
     r2+=`<th${rs2} class="grp-status">Flex.</th>`;
     r2+=`<th${rs2} class="grp-status">Shear</th>`;
+  } else if(demandSubtab==='extreme'){
+    // Extreme subtab: same checks as Strength with the Extreme setup (Inputs tab, Extreme Event card)
+    const ex=(()=>{ try{ return gatherInputs().extreme; }catch(e){ return null; } })();
+    const exNote=ex?`&phi;<sub>f</sub> ${F(ex.phi_f,2)}, &phi;<sub>c</sub> ${F(ex.phi_c,2)}, &phi;<sub>v</sub> ${F(ex.phi_v,2)}${ex.exp_s?`, f<sub>ye</sub> ${F(fromEngine(ex.fye,'stress'),1)} ${unitLabel('stress')}`:', nominal f<sub>y</sub>'}`:'';
+    const vLbl={simp:'Simp.',gp:'GP',b5:'B5'}[shearCapacityMethod]||'GP';
+    r1+=`<th rowspan="2">#</th>`;
+    r1+=`<th colspan="4" class="grp-demand" style="background:#1a5276">Location &amp; PT Profile</th>`;
+    r1+=`<th colspan="4" class="grp-demand" style="background:#922b21" title="Blank row = not checked">Extreme Event Demands</th>`;
+    r1+=`<th colspan="3" class="grp-capacity" title="Extreme setup: Inputs tab, Extreme Event card">Capacity <small style="font-weight:normal">(${exNote})</small></th>`;
+    r1+=`<th colspan="${flags.longReinf?4:3}" class="grp-dc">D/C</th>`;
+    r1+=`<th colspan="2" class="grp-status">Status</th>`;
+    r1+=`<th rowspan="2"></th>`;
+    r2+=`<th class="grp-demand" style="background:#2471a3">x<br><small data-unit-kind="length">${unitLabel('length')}</small></th>`;
+    r2+=`<th class="grp-demand" style="background:#2471a3">y<sub>p</sub><br><small data-unit-kind="length">${unitLabel('length')}</small></th>`;
+    r2+=`<th class="grp-demand" style="background:#2471a3">f<sub>pe</sub><br><small data-unit-kind="stress">${unitLabel('stress')}</small></th>`;
+    r2+=`<th class="grp-demand" style="background:#2471a3">V<sub>p</sub><br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
+    r2+=`<th class="grp-demand" style="background:#a93226">P<sub>u</sub><br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
+    r2+=`<th class="grp-demand" style="background:#a93226">M<sub>u</sub><br><small data-unit-kind="moment">${unitLabel('moment')}</small></th>`;
+    r2+=`<th class="grp-demand" style="background:#a93226">V<sub>u</sub><br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
+    r2+=`<th class="grp-demand" style="background:#a93226">T<sub>u</sub><br><small data-unit-kind="moment">${unitLabel('moment')}</small></th>`;
+    r2+=`<th class="grp-capacity">M<sub>r</sub><br><small data-unit-kind="moment">${unitLabel('moment')}</small></th>`;
+    r2+=`<th class="grp-capacity">V<sub>r</sub> ${vLbl}<br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
+    r2+=`<th class="grp-capacity">T<sub>r</sub><br><small data-unit-kind="moment">${unitLabel('moment')}</small></th>`;
+    r2+=`<th class="grp-dc">M</th><th class="grp-dc">V</th>`;
+    if(flags.longReinf) r2+=`<th class="grp-dc" style="background:#6c3483">Long.</th>`;
+    r2+=`<th class="grp-dc">T</th>`;
+    r2+=`<th class="grp-status">Flex.</th><th class="grp-status">Shear</th>`;
   } else {
     // Service subtab
     const _sc=document.getElementById('sectionClass').value;
@@ -2945,6 +3012,10 @@ function rebuildDemandThead(){
     if(_isPT){
       r1+=`<th colspan="3" class="grp-pt-stress" style="background:#7f8c8d">Compression (AASHTO &sect;5.9.2.3)</th>`;
       r1+=`<th colspan="3" class="grp-pt-stress" style="background:#7f8c8d">Tension (AASHTO &sect;5.9.2.3)</th>`;
+    }
+    if(!_isPT){
+      const _cm=(document.getElementById('crack_mode')||{value:'capped'}).value;
+      r1+=`<th colspan="4" class="grp-service" title="f_ss source is set on the Inputs tab (Checks, Resistance & Exposure Factors)">Crack Control (5.6.7) <small style="font-weight:normal">s<sub>max</sub> from ${_cm==='actual'?'actual f<sub>ss</sub>':'f<sub>ss</sub> = 0.6&middot;f<sub>y</sub> or calc. if higher (capped)'} &mdash; set on Inputs tab</small></th>`;
     }
     r1+=`<th colspan="1" class="grp-status">Status</th>`;
     r1+=`<th rowspan="2"></th>`;
@@ -2963,6 +3034,12 @@ function rebuildDemandThead(){
       r2+=`<th class="grp-pt-stress" style="background:#95a5a6">&sigma;<sub>t</sub><br><small>ksi</small></th>`;
       r2+=`<th class="grp-pt-stress" style="background:#95a5a6">&sigma;<sub>t,lim</sub><br><small>ksi</small></th>`;
       r2+=`<th class="grp-pt-stress" style="background:#95a5a6">D/C</th>`;
+    }
+    if(!_isPT){
+      r2+=`<th class="grp-service" title="Service steel stress at the row's Ms + Ps (cracked section, strain compatibility); blank when 5.6.7 does not apply">f<sub>ss</sub> calc.<br><small data-unit-kind="stress">${unitLabel('stress')}</small></th>`;
+      r2+=`<th class="grp-service" title="f_ss used in s_max = 700·γe/(βs·fss) − 2·dc: 0.6·fy (capped) or the calculated f_ss (actual)">f<sub>ss</sub> for s<sub>max</sub><br><small data-unit-kind="stress">${unitLabel('stress')}</small></th>`;
+      r2+=`<th class="grp-service" title="Bar spacing in the tension layer checked">s<br><small data-unit-kind="length">${unitLabel('length')}</small></th>`;
+      r2+=`<th class="grp-service">s<sub>max</sub><br><small data-unit-kind="length">${unitLabel('length')}</small></th>`;
     }
     r2+=`<th class="grp-status">${_isPT?'PT Stress':'Crack'}</th>`;
   }
@@ -2996,15 +3073,20 @@ function applyDemandColVisibility(){
     tr.querySelectorAll('.col-st-flex').forEach(td=>td.style.display=demandSubtab==='strength'?'':'none');
     tr.querySelectorAll('.col-st-shear').forEach(td=>td.style.display=demandSubtab==='strength'?'':'none');
     tr.querySelectorAll('.col-st-crack').forEach(td=>td.style.display=demandSubtab==='service'?'':'none');
+    tr.querySelectorAll('.col-rc-crack').forEach(td=>td.style.display=(demandSubtab==='service'&&!_isPT)?'':'none');
     // Longitudinal reinforcement
     tr.querySelectorAll('.col-long').forEach(td=>td.style.display=(demandSubtab==='strength'&&flags.longReinf)?'':'none');
+    // Extreme subtab (demands, capacities, D/C, status)
+    tr.querySelectorAll('.col-ext').forEach(td=>td.style.display=demandSubtab==='extreme'?'':'none');
+    tr.querySelectorAll('.col-ext-long').forEach(td=>td.style.display=(demandSubtab==='extreme'&&flags.longReinf)?'':'none');
   });
 }
 
 /* ====== DEMAND ROW MANAGEMENT ====== */
-function addDemandRow(pu,mu,vu,tu,vp,ms,ps,x,dp,fpe,loadCase){
+function addDemandRow(pu,mu,vu,tu,vp,ms,ps,x,dp,fpe,loadCase,ext){
   demandRowCount++;
   const n=demandRowCount;
+  const ex=k=>(ext&&ext[k]!=null&&ext[k]!=='')?ext[k]:'';
   const tb=document.getElementById('demandBody');
   const tr=document.createElement('tr');
   tr.id='dr_'+n;
@@ -3026,6 +3108,19 @@ function addDemandRow(pu,mu,vu,tu,vp,ms,ps,x,dp,fpe,loadCase){
     +`<td class="col-str-demand"><input type="number" class="dr-Mu" value="${mu??6953}" step="any"></td>`
     +`<td class="col-str-demand"><input type="number" class="dr-Vu" value="${vu??108}" step="any"></td>`
     +`<td class="col-str-demand"><input type="number" class="dr-Tu" value="${tu??0}" step="any"></td>`
+    +`<td class="col-ext"><input type="number" class="dr-PuE" value="${ex('PuE')}" step="any" placeholder="\u2014"></td>`
+    +`<td class="col-ext"><input type="number" class="dr-MuE" value="${ex('MuE')}" step="any" placeholder="\u2014"></td>`
+    +`<td class="col-ext"><input type="number" class="dr-VuE" value="${ex('VuE')}" step="any" placeholder="\u2014"></td>`
+    +`<td class="col-ext"><input type="number" class="dr-TuE" value="${ex('TuE')}" step="any" placeholder="\u2014"></td>`
+    +`<td class="col-ext cap-cell" id="cap_xMr_${n}">&mdash;</td>`
+    +`<td class="col-ext cap-cell" id="cap_xVr_${n}">&mdash;</td>`
+    +`<td class="col-ext cap-cell" id="cap_xTr_${n}">&mdash;</td>`
+    +`<td class="col-ext col-dc-x" id="dc_xM_${n}">&mdash;</td>`
+    +`<td class="col-ext col-dc-x" id="dc_xV_${n}">&mdash;</td>`
+    +`<td class="col-ext-long" id="dc_xlong_${n}">&mdash;</td>`
+    +`<td class="col-ext col-dc-x" id="dc_xT_${n}">&mdash;</td>`
+    +`<td class="col-ext" id="st_xflex_${n}">&mdash;</td>`
+    +`<td class="col-ext" id="st_xshear_${n}">&mdash;</td>`
     +`<td class="col-svc-demand"><input type="number" class="dr-Ps" value="${ps??-100}" step="any"></td>`
     +`<td class="col-svc-demand"><input type="number" class="dr-Ms" value="${ms??2500}" step="any"></td>`
     +`<td class="col-svc-demand col-load-case"><select class="dr-load-case" style="font-size:0.75rem;padding:1px;max-width:140px">${_lcOpts}</select></td>`
@@ -3045,6 +3140,10 @@ function addDemandRow(pu,mu,vu,tu,vp,ms,ps,x,dp,fpe,loadCase){
     +`<td class="col-pt-stress" id="pt_st_${n}" style="text-align:right">&mdash;</td>`
     +`<td class="col-pt-stress" id="pt_stlim_${n}" style="text-align:right">&mdash;</td>`
     +`<td class="col-pt-stress" id="pt_dctens_${n}" style="text-align:center">&mdash;</td>`
+    +`<td class="col-rc-crack" id="ck_fss_${n}" style="text-align:right">&mdash;</td>`
+    +`<td class="col-rc-crack" id="ck_fssu_${n}" style="text-align:right">&mdash;</td>`
+    +`<td class="col-rc-crack" id="ck_s_${n}" style="text-align:right">&mdash;</td>`
+    +`<td class="col-rc-crack" id="ck_smax_${n}" style="text-align:right">&mdash;</td>`
     +`<td class="col-st-crack" id="st_crack_${n}">&mdash;</td>`
     +`<td class="col-st-flex" id="st_flex_${n}">&mdash;</td>`
     +`<td class="col-st-shear" id="st_shear_${n}">&mdash;</td>`
@@ -3090,7 +3189,7 @@ function clearAllDemandRows(){
   const row=document.getElementById('dr_1');
   if(row){
     row.querySelectorAll('input').forEach(inp=>{
-      if(inp.classList.contains('dr-x')||inp.classList.contains('dr-dp')||inp.classList.contains('dr-fpe')){
+      if(inp.classList.contains('dr-x')||inp.classList.contains('dr-dp')||inp.classList.contains('dr-fpe')||EXT_KEYS.some(k=>inp.classList.contains('dr-'+k))){
         inp.value='';
       } else {
         inp.value='0';
@@ -3129,6 +3228,7 @@ function getDemandRow(n){
   };
   const lcEl=row.querySelector('.dr-load-case');
   return {Pu:gv('dr-Pu'),Mu:gv('dr-Mu'),Vu:gv('dr-Vu'),Tu:gv('dr-Tu'),Vp:gv('dr-Vp'),Ps:gv('dr-Ps'),Ms:gv('dr-Ms'),
+          PuE:gvn('dr-PuE'),MuE:gvn('dr-MuE'),VuE:gvn('dr-VuE'),TuE:gvn('dr-TuE'),
           x:gvn('dr-x'),dp:gvn('dr-dp'),fpe:gvn('dr-fpe'),
           load_case:lcEl?lcEl.value:'service_I_full'};
 }
@@ -3187,6 +3287,59 @@ function setDCShear(n,demand,Vr1,Vr2,Vr3){
   setDC(n,'V',demand,capacity);
 }
 
+/* ====== EXTREME EVENT RUN (second engine call, Extreme overlay inputs) ====== */
+let _lastExtreme=null; // {res, rows (engine Extreme demand rows), checked: per row}
+let pmChartExt=null;   // {sag, hog, pts:[{P,M}]} drawn over the P-M chart
+function renderExtremeRow(n, cap, d){
+  const set=(id,txt,cls,title)=>{const el=document.getElementById(id);if(!el)return;el.textContent=txt;
+    el.classList.remove('dc-ok','dc-fail','dc-na','dc-warn','dc-pass');if(cls)el.classList.add(cls);el.title=title||'';};
+  if(!cap){
+    ['cap_xMr_','cap_xVr_','cap_xTr_'].forEach(p=>set(p+n,'\u2014',''));
+    ['dc_xM_','dc_xV_','dc_xlong_','dc_xT_','st_xflex_','st_xshear_'].forEach(p=>set(p+n,'\u2014','dc-na','No Extreme demands in this row'));
+    return;
+  }
+  const k=shearCapacityMethod==='simp'?1:(shearCapacityMethod==='b5'?3:2);
+  const Vr=cap['Vr'+k];
+  set('cap_xMr_'+n,F(fromEngine(Math.abs(cap.Mr),'moment'),0));
+  set('cap_xVr_'+n,F(fromEngine(Vr,'force'),0)+(cap['Vn'+k+'_capped']?' \u2020':''),'',cap['Vn'+k+'_capped']?'V_n,max governs (AASHTO 5.7.3.3-2)':'');
+  set('cap_xTr_'+n,F(fromEngine(cap.Tr,'moment'),0));
+  setDC(n,'xM',d.Mu,cap.Mr);
+  if(cap.pmOutside) set('dc_xM_'+n,'\u221E','dc-fail','(Pu, Mu) lies beyond the opposite side of the P-M diagram');
+  setDC(n,'xV',d.Vu,Vr);
+  setDC(n,'xT',d.Tu,cap.Tr);
+  const ld=cap['long_dc_'+k];
+  set('dc_xlong_'+n,ld!=null?ld.toFixed(2):'\u2014',ld==null?'dc-na':(ld<=1?'dc-ok':'dc-fail'));
+  set('st_xflex_'+n,cap.flexStatus,cap.flexStatus==='OK'?'dc-ok':'dc-fail',cap.pmOutside?'NG: (Pu, Mu) beyond the opposite side of the P-M diagram':'');
+  set('st_xshear_'+n,cap.shearStatus==='NR'?'N/R':cap.shearStatus,(cap.shearStatus==='OK'||cap.shearStatus==='NR')?'dc-ok':'dc-fail');
+}
+function runExtreme(inputs, demandRows){
+  const checked=demandRows.map(hasExtreme);
+  const redraw=()=>{ if(pmChartData) try{ drawPMChart(pmChartData, pmChartDataHog, pmChartPu, pmChartMu); }catch(e){ console.error('drawPMChart error:',e); } };
+  if(!checked.some(Boolean)){
+    _lastExtreme=null; pmChartExt=null;
+    demandRows.forEach((d,i)=>renderExtremeRow(i+1,null,null));
+    redraw();
+    return;
+  }
+  const rows=extremeDemandRows(demandRows);
+  const payload=JSON.stringify({inputs:extremeInputs(inputs), demandRows:rows, activeRow:Math.max(0,activeRow-1)});
+  window.pywebview.api.calculate(payload).then(json=>{
+    const res=JSON.parse(json);
+    if(res.error){
+      document.getElementById('errorText').textContent='Python (Extreme rows): '+res.error;
+      document.getElementById('errorBanner').style.display='block';
+      return;
+    }
+    _lastExtreme={res, rows, checked, ex:inputs.extreme};
+    res.row_results.forEach((cap,i)=>renderExtremeRow(i+1, checked[i]?cap:null, rows[i]));
+    pmChartExt={sag:res.flexure.pm_curve_sag, hog:res.flexure.pm_curve_hog,
+      pts:rows.filter((r,i)=>checked[i]).map(r=>({P:r.Pu,M:r.Mu}))};
+    redraw();
+    if(demandSubtab==='extreme') rebuildDemandThead();
+    applyDemandColVisibility();
+  }).catch(e=>console.error('Extreme calc error:',e));
+}
+
 /* ====================================================================
    PROJECT SUMMARY TAB
    ==================================================================== */
@@ -3198,7 +3351,8 @@ function setDCShear(n,demand,Vr1,Vr2,Vr3){
 const _STATE_INPUT_KINDS={fc:'fc',fy:'fy',fy_trans:'fy_trans',Es:'Es',fpu:'fpu',Ept:'Ept',ag:'ag',
   wc_val:'wc',b:'b_flange',h:'h_total',bw_input:'b_web',hf_top:'hf_top',hf_bot:'hf_bot',cover:'cover',
   Ec_val:'Ec',fpy_val:'fpy',d_top_val:'d_top_override',d_bot_val:'d_bot_override',strand_area:'strand_area',
-  dp_input:'dp_input',duct_dia:'duct_dia',shear_s:'shear_s',at_add_s:'at_add_s',circ_D:'circ_D',circ_Dr2:'circ_Dr2'};
+  dp_input:'dp_input',duct_dia:'duct_dia',shear_s:'shear_s',at_add_s:'at_add_s',circ_D:'circ_D',circ_Dr2:'circ_Dr2',
+  ext_fye:'ext_fye'};
 function _stateInputsToEngine(state){
   const src=state.inputs||{}, out=Object.assign({},src);
   const u=state.units||{force:'kip',length:'in'};
@@ -3216,7 +3370,8 @@ function _stateInputsToEngine(state){
 }
 // Section state demand rows -> engine units (kip / in / ksi). saveCurrentSectionState stores them
 // in display units (state.units), like the inputs; same unit assumption as _stateInputsToEngine.
-const _STATE_DEMAND_CLS={Pu:'dr-Pu',Mu:'dr-Mu',Vu:'dr-Vu',Tu:'dr-Tu',Vp:'dr-Vp',Ps:'dr-Ps',Ms:'dr-Ms',x:'dr-x',dp:'dr-dp',fpe:'dr-fpe'};
+const _STATE_DEMAND_CLS={Pu:'dr-Pu',Mu:'dr-Mu',Vu:'dr-Vu',Tu:'dr-Tu',Vp:'dr-Vp',Ps:'dr-Ps',Ms:'dr-Ms',x:'dr-x',dp:'dr-dp',fpe:'dr-fpe',
+  PuE:'dr-PuE',MuE:'dr-MuE',VuE:'dr-VuE',TuE:'dr-TuE'};
 function _stateDemandRowsToEngine(state){
   const saved=displayUnits;
   displayUnits=state.units||{force:'kip',length:'in'};
@@ -3224,8 +3379,8 @@ function _stateDemandRowsToEngine(state){
     return (state.demandRows||[]).map(d=>{
       const o={};
       for(const [k,cls] of Object.entries(_STATE_DEMAND_CLS)){
-        const nullable=(k==='x'||k==='dp'||k==='fpe');
-        o[k]=(nullable&&d[k]==null)?null:toEngine(nullable?+d[k]:(+d[k]||0),DEMAND_ROW_KINDS[cls]);
+        const nullable=(k==='x'||k==='dp'||k==='fpe'||EXT_KEYS.includes(k));
+        o[k]=(nullable&&(d[k]==null||d[k]===''))?null:toEngine(nullable?+d[k]:(+d[k]||0),DEMAND_ROW_KINDS[cls]);
       }
       return o;
     });
@@ -3341,7 +3496,8 @@ function buildInputsFromState(state){
   }
   const concType=inp.concType||'NORMAL';
   return Object.assign({fc,fy,Ec,wc,K1,concType,Es,fpu,fpy,Ept,ecl,etl,ecl_override:!!inp.ecl_ovr,etl_override:!!inp.etl_ovr,
-    fy_flex: inp.flex_exp_s ? (68/60)*fy : null,
+    fy_flex: null,
+    extreme: extremeSettings(fy, k=>({checked:k==='ext_exp_s'?inp[k]!==false:!!inp[k], value:inp[k]}), v=>v),
     ag,lam,phi_v,gamma_e,codeEdition,sectionClass,secType,memberType,
     b,h,bw_input,hf_top,hf_bot,cover,barN_top,nBars_top,d_top,barN_bot,nBars_bot,d_bot,
     nStrands,strand_area,dp,fpe,ductDia,
@@ -3666,6 +3822,10 @@ async function refreshProjectSummary(){
         continue;
       }
       const rowResults=res.row_results||[];
+      const nStr=demandRows.length;
+      try{ for(const [d,c] of await extremePairs(inputs, demandRows)){ demandRows.push(d); rowResults.push(c); } }
+      catch(e){ console.error('Summary Extreme calc failed for '+name+':',e); }
+      const rowLbl=i=>i>nStr?(demandRows[i-1]._row+' (Extreme)'):i;
       let worstMsag=-1, worstMhog=-1, worstV=-1, worstT=-1;
       let idxMsag=null, idxMhog=null, idxV=null, idxT=null;
       for(let i=0;i<demandRows.length;i++){
@@ -3685,7 +3845,7 @@ async function refreshProjectSummary(){
       const setCell=(el,dc,rowIdx)=>{
         if(!el) return;
         if(dc<0||!isFinite(dc)){ el.innerHTML='&mdash;'; el.className='ps-dc ps-na'; return; }
-        el.innerHTML=dc.toFixed(2)+(rowIdx!=null?'<span class="ps-dc-sub">row '+rowIdx+'</span>':'');
+        el.innerHTML=dc.toFixed(2)+(rowIdx!=null?'<span class="ps-dc-sub">row '+rowLbl(rowIdx)+'</span>':'');
         el.className='ps-dc '+(dc<=1?'ps-pass':'ps-fail');
       };
       setCell(document.getElementById('ps-dcMsag-'+idx),worstMsag,idxMsag);
@@ -3733,6 +3893,8 @@ async function computeDCsForState(state){
   }catch(e){ return Object.assign({},empty,{error:String(e)}); }
   if(!res || res.error) return Object.assign({},empty,{error:res&&res.error});
   const rows=res.row_results||[];
+  try{ for(const [d,c] of await extremePairs(inputs, demandRows)){ demandRows.push(d); rows.push(c); } }
+  catch(e){ return Object.assign({},empty,{error:String(e)}); }
   let wMsag=-1, wMhog=-1, wV=-1, wT=-1;
   for(let i=0;i<demandRows.length;i++){
     const d=demandRows[i], c=rows[i];
@@ -3971,6 +4133,8 @@ async function computeDCsCirc(state){
   }catch(e){ return Object.assign({},empty,{error:String(e)}); }
   if(!res || res.error) return Object.assign({},empty,{error:res&&res.error});
   const rows=res.row_results||[];
+  try{ for(const [d,c] of await extremePairs(buildInputsFromState(state), demandRows)){ demandRows.push(d); rows.push(c); } }
+  catch(e){ return Object.assign({},empty,{error:String(e)}); }
   let wMsag=-1, wMhog=-1, wV=-1, wT=-1;
   demandRows.forEach((d,i)=>{
     const c=rows[i]; if(!c) return;
@@ -4108,10 +4272,10 @@ async function optimizeSection(idx){
       return;
     }
     setStatus('Analyzing demands...');
-    const hasMpos = state.demandRows.some(d=>+d.Mu>0);
-    const hasMneg = state.demandRows.some(d=>+d.Mu<0);
-    const hasV    = state.demandRows.some(d=>Math.abs(+d.Vu)>0);
-    const hasT    = state.demandRows.some(d=>Math.abs(+d.Tu)>0);
+    const hasMpos = state.demandRows.some(d=>+d.Mu>0||+d.MuE>0);
+    const hasMneg = state.demandRows.some(d=>+d.Mu<0||+d.MuE<0);
+    const hasV    = state.demandRows.some(d=>Math.abs(+d.Vu)>0||Math.abs(+d.VuE)>0);
+    const hasT    = state.demandRows.some(d=>Math.abs(+d.Tu)>0||Math.abs(+d.TuE)>0);
     if(!(hasMpos||hasMneg||hasV||hasT)){
       setStatus('All demands are zero G�� nothing to optimize.', 'fail');
       return;
@@ -4186,11 +4350,11 @@ async function optimizeSection(idx){
 
 /* ----- Preview modal ----- */
 async function optimizeSectionCirc(name, state, params, setStatus){
-  const hasMpos = state.demandRows.some(d=>+d.Mu>0);
-  const hasMneg = state.demandRows.some(d=>+d.Mu<0);
-  const hasP    = state.demandRows.some(d=>Math.abs(+d.Pu)>0);
-  const hasV    = state.demandRows.some(d=>Math.abs(+d.Vu)>0);
-  const hasT    = state.demandRows.some(d=>Math.abs(+d.Tu)>0);
+  const hasMpos = state.demandRows.some(d=>+d.Mu>0||+d.MuE>0);
+  const hasMneg = state.demandRows.some(d=>+d.Mu<0||+d.MuE<0);
+  const hasP    = state.demandRows.some(d=>Math.abs(+d.Pu)>0||Math.abs(+d.PuE)>0);
+  const hasV    = state.demandRows.some(d=>Math.abs(+d.Vu)>0||Math.abs(+d.VuE)>0);
+  const hasT    = state.demandRows.some(d=>Math.abs(+d.Tu)>0||Math.abs(+d.TuE)>0);
   if(!(hasMpos||hasMneg||hasP||hasV||hasT)){
     setStatus('All demands are zero — nothing to optimize.', 'fail');
     return;
@@ -4366,6 +4530,63 @@ function applyAstmFy(){
     }
   });
 }
+
+/* ====== EXTREME EVENT LIMIT STATE ======
+ * Extreme rows (Demands & Results -> Extreme subtab) run through the same engine as Strength with an
+ * input overlay: fy_flex = fye when 'expected yield' is ticked, and the factor overrides phi_f_f / phi_c_f /
+ * phi_v_f set to the Extreme φ (default 1.0, Art. 1.3.2.1 as quoted in 5.12.5.3.4b). */
+// Default expected yield (ksi): Gr 60 -> 68, Gr 80 -> 86 (user decisions 2026-12-09 / 2026-12-10),
+// other grades 68/60·fy. Not an AASHTO BDS provision - OPEN_VERIFICATION_ITEMS BT4.
+function extremeFyeDefault(fy){
+  if(Math.abs(fy-60)<1e-6) return 68;
+  if(Math.abs(fy-80)<1e-6) return 86;
+  return (68/60)*fy;
+}
+// get(key) -> {checked, value} of an Extreme field; toKsi converts the fye field to engine units.
+// A missing 'ext_exp_s' (sections saved before 2026-12-10) means ticked, the default.
+function extremeSettings(fy, get, toKsi){
+  const num=(k,d)=>{const v=parseFloat(get(k).value);return isNaN(v)?d:v;};
+  const ovr=k=>!!get(k+'_ovr').checked;
+  const fye=ovr('ext_fye')?toKsi(num('ext_fye',NaN)):NaN;
+  return {exp_s:get('ext_exp_s').checked!==false,
+    fye:isNaN(fye)?extremeFyeDefault(fy):fye,
+    phi_f:ovr('ext_phi_f')?num('ext_phi_f',1):1,
+    phi_c:ovr('ext_phi_c')?num('ext_phi_c',1):1,
+    phi_v:ovr('ext_phi_v')?num('ext_phi_v',1):1};
+}
+// Engine inputs for the Extreme rows (inputs.extreme from gatherInputs / buildInputsFromState).
+function extremeInputs(inputs){
+  const ex=inputs.extreme;
+  return Object.assign({}, inputs, {fy_flex: ex.exp_s ? ex.fye : null,
+    factor_overrides: Object.assign({}, inputs.factor_overrides||{}, {phi_f_f:ex.phi_f, phi_c_f:ex.phi_c, phi_v_f:ex.phi_v})});
+}
+const EXT_KEYS=['PuE','MuE','VuE','TuE'];
+const hasExtreme=d=>!!d&&EXT_KEYS.some(k=>d[k]!=null);
+// Engine demand rows of the Extreme run: the row's Extreme demands (blank = 0) at the same location / PT
+// profile; service demands are not used.
+function extremeDemandRows(demandRows){
+  return demandRows.map(d=>Object.assign({}, d, {Pu:d.PuE||0, Mu:d.MuE||0, Vu:d.VuE||0, Tu:d.TuE||0, Ps:0, Ms:0}));
+}
+// (demand, capacity) pairs of the Extreme rows of a section, for the Project Summary / optimiser D/C;
+// each demand carries _ext = true. [] when no row has Extreme demands.
+async function extremePairs(inputs, demandRows){
+  if(!demandRows.some(hasExtreme)) return [];
+  const rows=extremeDemandRows(demandRows);
+  const res=JSON.parse(await window.pywebview.api.calculate(JSON.stringify({inputs:extremeInputs(inputs), demandRows:rows, activeRow:0})));
+  if(!res||res.error) throw new Error('Extreme: '+(res&&res.error));
+  return rows.map((d,i)=>[Object.assign(d,{_ext:true,_row:i+1}), res.row_results[i]]).filter((p,i)=>hasExtreme(demandRows[i]));
+}
+function applyExtremeDefaults(){
+  document.querySelectorAll('.ext-ovr-cb').forEach(cb=>{
+    const el=document.getElementById(cb.dataset.target);
+    if(!el) return;
+    el.readOnly=!cb.checked;
+    el.classList.toggle('auto-calc',!cb.checked);
+    if(!cb.checked) el.value=cb.dataset.target==='ext_fye'?+fromEngine(extremeFyeDefault(VE('fy')),'stress').toFixed(4):'1.0';
+  });
+  const fyeRow=document.getElementById('ext_fye');
+  if(fyeRow) fyeRow.closest('.form-row').classList.toggle('disabled',!document.getElementById('ext_exp_s').checked);
+}
 const F=(v,d=2)=>isFinite(v)?v.toFixed(d):'—';
 const R=(l,v,u='')=>`<div class="result-row"><span class="result-label">${l}</span><span class="result-value">${v}<span class="result-unit" data-engine-unit="${u}">${u}</span></span></div>`;
 
@@ -4434,7 +4655,7 @@ const INPUT_FIELD_KINDS = {
   circ_D:'length', circ_Dr2:'length',
   ag:'length',
   // Materials — stress
-  fc:'stress', fy:'stress', fy_trans:'stress',
+  fc:'stress', fy:'stress', fy_trans:'stress', ext_fye:'stress',
   Ec:'stress', Es:'stress', fpu:'stress', fpy:'stress',
   Ept:'stress', fpe:'stress', fci:'stress',
   // Materials — special
@@ -4458,6 +4679,7 @@ const DEMAND_ROW_KINDS = {
   'dr-Pu':'force','dr-Vu':'force','dr-Vp':'force','dr-Ps':'force',
   'dr-Mu':'moment','dr-Tu':'moment','dr-Ms':'moment',
   'dr-x':'length','dr-dp':'length','dr-fpe':'stress',
+  'dr-PuE':'force','dr-MuE':'moment','dr-VuE':'force','dr-TuE':'moment',
 };
 
 // Walk all input fields in INPUT_FIELD_KINDS, find the sibling unit span,
@@ -4811,7 +5033,8 @@ function gatherInputs(){
   const fci=pickF('pt_fci_chk',null)??pickF('pt_fci',fc);
 
   return Object.assign({fc,fci,fy,fy_trans,Ec,wc,K1,concType,Es,fpu,fpy,Ept,ecl,etl,ecl_override,etl_override,ag,lam,phi_v,gamma_e,codeEdition,sectionClass,secType,memberType,
-    fy_flex: document.getElementById('flex_exp_s').checked ? (68/60)*fy : null,
+    fy_flex: null,
+    extreme: extremeSettings(fy, id=>document.getElementById(id), v=>toEngine(v,'stress')),
     astm_spec,factor_overrides,
     b,h,bw_input,hf_top,hf_bot,cover,barN_top,nBars_top,d_top,barN_bot,nBars_bot,d_bot,nStrands,strand_area,dp,fpe,ductDia:ductDia,
     shN:(shN===0)?4:shN,shear_legs,s_shear,tN,s_torsion,at_add_bar_N,s_at_add,As_top_ovr,As_bot_ovr,mr_rows_bot,mr_rows_top,
@@ -5076,7 +5299,23 @@ function runAllCalculations(){
           if(_ptRow){
             stCrack.title=`PT Service stress check at this row (AASHTO §5.9.2.3). See Service Flexure Stress tab for the detailed derivation.`;
           } else {
-            stCrack.title='AASHTO 5.6.7 crack-spacing check (fss vs 0.6·fy).';
+            stCrack.title='AASHTO 5.6.7 crack-spacing check: s ≤ s_max.';
+            if(cap.crackFssOver){
+              // fss > 0.6·fy: warning, not NG (user decision 2026-12-10)
+              stCrack.textContent+=' \u26A0';
+              if(_statRow==='OK'){ stCrack.classList.remove('dc-ok'); stCrack.classList.add('dc-warn'); }
+              stCrack.title+=` Warning: calculated fss = ${F(fromEngine(cap.crackFss,'stress'),2)} > 0.6·fy (5.6.7: fss not to exceed 0.60·fy); s_max uses the calculated fss.`;
+            }
+          }
+          {
+            const na=cap.crackFss==null, tip=na?'5.6.7 does not apply at this row (tension under Ms + Ps ≤ 0.8·fr)':'';
+            const put=(id,v,kind,d)=>{const el=document.getElementById(id);if(!el)return;el.textContent=(v==null||na)?'\u2014':F(fromEngine(v,kind),d);el.title=tip;};
+            put('ck_fss_'+n,cap.crackFss,'stress',2);
+            const fssEl=document.getElementById('ck_fss_'+n);
+            if(fssEl){ fssEl.classList.toggle('dc-warn',!!cap.crackFssOver); if(cap.crackFssOver) fssEl.title='> 0.6·fy (5.6.7 limit) \u2014 warning'; }
+            put('ck_fssu_'+n,cap.crackFssUsed,'stress',2);
+            put('ck_s_'+n,cap.crackS,'length',2);
+            put('ck_smax_'+n,cap.crackSlim,'length',2);
           }
           // ── PT stress cells: σ_c / σ_c,lim / D/C and σ_t / σ_t,lim / D/C ──
           if(_ptRow && cap.pt_stress){
@@ -5171,6 +5410,8 @@ function runAllCalculations(){
           }
         });
         applyDemandColVisibility();
+        if(demandSubtab==='service') rebuildDemandThead();
+        try{ runExtreme(inputs, demandRows); }catch(e){ console.error('runExtreme error:',e); }
         // Post-render unit conversion: walk all .result-unit/.rpt-unit spans
         // and convert engine values + labels into the user's display units.
         // Spans inside .no-unit-convert (equation breakdowns) are skipped.
@@ -6174,8 +6415,12 @@ function drawPMChart(dataSag, dataHog, Pu, Mu){
   // Mn values are already signed: sag positive, hog negative (from calc engine)
   const sagMn=dataSag.map(d=>d.Mn), sagMr=dataSag.map(d=>d.Mr);
   const hogMn=dataHog.map(d=>d.Mn), hogMr=dataHog.map(d=>d.Mr);
-  const allM=sagMn.concat(sagMr).concat(hogMn).concat(hogMr).concat([Mu*1.15, -Math.abs(Mu)*1.15, 0]);
-  const allP=dataSag.map(d=>d.Pn).concat(dataSag.map(d=>d.Pr)).concat(dataHog.map(d=>d.Pn)).concat(dataHog.map(d=>d.Pr)).concat([Pu]);
+  // Extreme Event overlay (factored curve with the Extreme setup + Extreme demand points)
+  const _ex=pmChartExt;
+  const exM=_ex?_ex.sag.map(d=>d.Mr).concat(_ex.hog.map(d=>d.Mr)).concat(_ex.pts.map(p=>p.M)):[];
+  const exP=_ex?_ex.sag.map(d=>d.Pr).concat(_ex.hog.map(d=>d.Pr)).concat(_ex.pts.map(p=>p.P)):[];
+  const allM=sagMn.concat(sagMr).concat(hogMn).concat(hogMr).concat([Mu*1.15, -Math.abs(Mu)*1.15, 0]).concat(exM);
+  const allP=dataSag.map(d=>d.Pn).concat(dataSag.map(d=>d.Pr)).concat(dataHog.map(d=>d.Pn)).concat(dataHog.map(d=>d.Pr)).concat([Pu]).concat(exP);
 
   const Mmax=Math.max(...allM)*1.05||100, Mmin=Math.min(...allM)*1.05||-100;
   const Pmax=Math.max(...allP)*1.1||100, Pmin=Math.min(...allP)*1.1;
@@ -6228,6 +6473,13 @@ function drawPMChart(dataSag, dataHog, Pu, Mu){
   drawEnvelope(dataSag, dataHog, 'Mn', 'Pn', '#3498db', 1.5);
   // Factored envelope (red)
   drawEnvelope(dataSag, dataHog, 'Mr', 'Pr', '#e74c3c', 2.5);
+  if(_ex && _ex.sag && _ex.hog){
+    ctx.setLineDash([7,4]);
+    drawEnvelope(_ex.sag, _ex.hog, 'Mr', 'Pr', '#8e44ad', 2);
+    ctx.setLineDash([]);
+    ctx.fillStyle='#8e44ad';
+    _ex.pts.forEach(p=>{ const x=tX(p.M), y=tY(p.P); ctx.beginPath(); ctx.moveTo(x,y-6); ctx.lineTo(x+6,y); ctx.lineTo(x,y+6); ctx.lineTo(x-6,y); ctx.closePath(); ctx.fill(); });
+  }
 
   // Demand point — signed: Mu>=0 means sagging (+M), Mu<0 means hogging (-M)
   const demandM = Mu;  // already signed from input
@@ -6263,6 +6515,10 @@ function drawPMChart(dataSag, dataHog, Pu, Mu){
   // Key point markers legend
   ctx.fillStyle='#f39c12';ctx.beginPath();ctx.arc(lx+14,ly+48,4,0,2*Math.PI);ctx.fill();
   ctx.fillText('Key Points',lx+34,ly+52);
+  if(_ex){
+    ctx.strokeStyle='#8e44ad';ctx.lineWidth=2;ctx.setLineDash([7,4]);ctx.beginPath();ctx.moveTo(lx,ly+64);ctx.lineTo(lx+28,ly+64);ctx.stroke();ctx.setLineDash([]);
+    ctx.fillStyle='#333';ctx.fillText('Extreme Event (Pr\u2013Mr) \u25C6 demands',lx+34,ly+68);
+  }
 
   // Draw key point markers on factored curve
   if(pmKeyPointsCache && pmKeyPointsCache.length){
@@ -8382,6 +8638,33 @@ function generateReport(){
     }
   }
 
+  // ===================== 15. EXTREME EVENT ROWS =====================
+  if(ck('rpt_extreme') && _lastExtreme){
+    const X=_lastExtreme, ex=X.ex;
+    const k=shearCapacityMethod==='simp'?1:(shearCapacityMethod==='b5'?3:2);
+    h2+=`<h2>15 &mdash; Extreme Event Limit State</h2>`;
+    h2+=`<div class="rpt-note">Demands on the Demands &amp; Results &rarr; Extreme subtab. Same flexure, P&ndash;M, shear, torsion and longitudinal-steel calculations as the Strength rows (sections 2&ndash;12 show the active Strength row), with the settings below. Rows without Extreme demands are not listed. The detailed equations above are for the Strength limit state.</div>`;
+    h2+=`<h3>15.1 Extreme Event settings</h3>`;
+    h2+=RR('&phi;<sub>f</sub> (tension-controlled)',F(ex.phi_f,2));
+    h2+=RR('&phi;<sub>c</sub> (compression-controlled)',F(ex.phi_c,2));
+    h2+=RR('&phi;<sub>v</sub> (shear and torsion)',F(ex.phi_v,2));
+    h2+=`<div class="rpt-note">Default &phi; = 1.0 for the Extreme Event limit state: Art. 1.3.2.1, as quoted in Art. 5.12.5.3.4b. Columns in Seismic Zones 2&ndash;4: Art. 5.5.5.2 refers to Arts. 5.11.3 / 5.11.4.1.2 for modified factors. Values other than 1.0 above are user overrides.</div>`;
+    h2+=RR('Flexure: expected yield',ex.exp_s?('<b>YES</b> &mdash; f<sub>ye</sub> = '+F(ex.fye,2)+' ksi (M<sub>n</sub>, M<sub>r</sub>, P&ndash;M, P<sub>n,max</sub> only; &phi; strain limits, crack control and the A<sub>l</sub> check keep f<sub>y</sub>)'):'NO &mdash; specified f<sub>y</sub>');
+    if(ex.exp_s) h2+=`<div class="rpt-note">Expected yield is not an AASHTO BDS strength provision; it is used per project criteria (default f<sub>ye</sub>: 68 ksi for f<sub>y</sub> = 60 ksi, 86 ksi for f<sub>y</sub> = 80 ksi, otherwise 68/60&middot;f<sub>y</sub>).</div>`;
+    h2+=`<h3>15.2 Extreme Event rows (shear capacity: ${({1:'Simplified',2:'General Procedure',3:'Appendix B5'})[k]})</h3>`;
+    h2+=`<table class="rpt-table"><thead><tr><th>Row</th><th>P<sub>u</sub> (kip)</th><th>M<sub>u</sub> (kip-in)</th><th>V<sub>u</sub> (kip)</th><th>T<sub>u</sub> (kip-in)</th><th>M<sub>r</sub> (kip-in)</th><th>V<sub>r</sub> (kip)</th><th>T<sub>r</sub> (kip-in)</th><th>D/C M</th><th>D/C V</th><th>D/C T</th><th>D/C long.</th><th>Flexure</th><th>Shear</th></tr></thead><tbody>`;
+    const dcTxt=(dem,cap)=>cap===0?(dem===0?'&mdash;':'&infin;'):F(Math.abs(dem)/Math.abs(cap),3);
+    X.res.row_results.forEach((cap,i)=>{
+      if(!X.checked[i]) return;
+      const d=X.rows[i], Vr=cap['Vr'+k], ld=cap['long_dc_'+k];
+      h2+=`<tr><td>${i+1}</td><td>${F(d.Pu,1)}</td><td>${F(d.Mu,1)}</td><td>${F(d.Vu,1)}</td><td>${F(d.Tu,1)}</td>`
+        +`<td>${F(Math.abs(cap.Mr),1)}</td><td>${F(Vr,1)}</td><td>${F(cap.Tr,1)}</td>`
+        +`<td>${cap.pmOutside?'&infin;':dcTxt(d.Mu,cap.Mr)}</td><td>${dcTxt(d.Vu,Vr)}</td><td>${dcTxt(d.Tu,cap.Tr)}</td><td>${ld!=null?F(ld,3):'&mdash;'}</td>`
+        +`<td>${cap.flexStatus}</td><td>${cap.shearStatus==='NR'?'N/R':cap.shearStatus}</td></tr>`;
+    });
+    h2+=`</tbody></table><hr>`;
+  }
+
   const preview=document.getElementById('reportPreview');
   preview.innerHTML=h2;
   preview.style.display='block';
@@ -8442,7 +8725,8 @@ function CRACK_ROWS(fl,label,rowFn){
   let o='';
   o+=rf('Gross tension f<sub>t</sub> vs 0.8f<sub>r</sub> <small>(5.6.7 scope)</small>',F(fl.crack_f_t,3)+' '+(fl.crack_applies?'&gt;':'&le;')+' '+F(fl.crack_f_lim,3)+' ksi &rarr; '+(fl.crack_applies?'5.6.7 applies':'5.6.7 does not apply'));
   o+=rf(label||'Bar spacing s <small>(layer closest to the tension face)</small>',F(fl.crack_s_bar,2)+' in'+(fl.crack_s_note?' <small>('+fl.crack_s_note+')</small>':''));
-  o+=rf('s &le; s<sub>crack</sub> and f<sub>ss</sub> &le; 0.6f<sub>y</sub>',fl.crack_applies?(rep?RCHK(fl.crack_ok):BG(fl.crack_ok)):'n/a');
+  o+=rf('s &le; s<sub>crack</sub>',fl.crack_applies?(rep?RCHK(fl.crack_ok):BG(fl.crack_ok)):'n/a');
+  if(fl.fss_over_limit) o+=rf('<b>&#9888; f<sub>ss</sub> &gt; 0.6f<sub>y</sub></b>','<b style="color:#b9770e">Warning</b> &mdash; f<sub>ss</sub> = '+F(Math.max(fl.fss,0),2)+' ksi &gt; 0.6f<sub>y</sub> (5.6.7: f<sub>ss</sub> not to exceed 0.60f<sub>y</sub>); s<sub>crack</sub> uses the calculated f<sub>ss</sub>. Not counted as NG (user decision).');
   return o;
 }
 // Mirrors circ_engine.circ_layout (engine units: in). Bundles are placed at the bundle centroid.
@@ -8635,7 +8919,7 @@ function updatePTFields(){
   // For PT sections, AASHTO 5.6.7 crack-spacing check is replaced by 5.9.2.3 fiber
   // stress checks → hide the RC cracked-section card + crack-mode selector.
   const rcGrid=document.getElementById('rcServiceGrid');
-  const rcCard=document.getElementById('rcCrackModeCard');
+  const rcCard=document.getElementById('crackModeSlot');  // fss selector, moved to the Inputs tab 2026-12-10
   if(rcGrid) rcGrid.style.display=isNP?'':'none';
   if(rcCard) rcCard.style.display=isNP?'':'none';
 }
@@ -8698,6 +8982,9 @@ document.getElementById('sectionType').addEventListener('change',()=>{updateSect
 ['Ec_ovr','fpy_ovr','d_bot_ovr','d_top_ovr'].forEach(id=>{
   document.getElementById(id).addEventListener('change',()=>runAllCalculations());
 });
+document.querySelectorAll('.ext-ovr-cb, #ext_exp_s').forEach(cb=>cb.addEventListener('change',()=>{applyExtremeDefaults();runAllCalculations();}));
+['fy','fy_ovr','astm_spec'].forEach(id=>document.getElementById(id).addEventListener('change',()=>applyExtremeDefaults()));
+applyExtremeDefaults();
 document.querySelectorAll('#tab-inputs input:not(.ovr-cb), #tab-inputs select').forEach(el=>{
   const fn=()=>{document.getElementById('recalcBanner').style.display='';drawCrossSection();};
   el.addEventListener('input',fn);

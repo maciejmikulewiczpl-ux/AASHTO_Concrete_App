@@ -111,7 +111,10 @@ def state_from_form(form: dict, demand_rows: list[dict], units: dict) -> dict:
         "spacing_bot": V("n_bars_bot") if raw("bar_mode_bot") == "spacing" else None,
         "d_top_ovr": chk("d_top_ovr"), "d_bot_ovr": chk("d_bot_ovr"), "Ec_ovr": chk("Ec_ovr"),
         "fpy_ovr": chk("fpy_ovr"), "ecl_ovr": chk("ecl_ovr"), "etl_ovr": chk("etl_ovr"),
-        "fy_ovr": chk("fy_ovr"), "fy_trans_ovr": chk("fy_trans_ovr"), "flex_exp_s": chk("flex_exp_s"),
+        "fy_ovr": chk("fy_ovr"), "fy_trans_ovr": chk("fy_trans_ovr"), "ext_exp_s": chk("ext_exp_s"),
+        **{k: chk(k) if k.endswith("_ovr") else raw(k)
+           for k in ("ext_fye_ovr", "ext_fye", "ext_phi_f_ovr", "ext_phi_f", "ext_phi_c_ovr", "ext_phi_c",
+                     "ext_phi_v_ovr", "ext_phi_v")},
         "fy_val": raw("fy"), "fy_trans_val": raw("fy_trans"), "Ec_val": raw("Ec"),
         "fpy_val": raw("fpy"), "ecl_val": raw("ecl"), "etl_val": raw("etl"),
         "d_top_val": raw("d_top_override"), "d_bot_val": raw("d_bot_override"),
@@ -131,6 +134,9 @@ def state_from_form(form: dict, demand_rows: list[dict], units: dict) -> dict:
     rows = []
     for d in demand_rows:
         row = {k: from_engine(float(d.get(k) or 0), kind, units) for k, kind in DEMAND_KINDS.items()}
+        # Extreme Event demands (blank = not checked), as the page's PuE / MuE / VuE / TuE cells
+        row.update({k + "E": from_engine(float(d[k + "E"]), DEMAND_KINDS[k], units) if d.get(k + "E") is not None
+                    else None for k in ("Pu", "Mu", "Vu", "Tu")})
         row.update({"x": None, "dp": None, "fpe": None, "ptMode": "layout", "loadCase": "service_I_full"})
         rows.append(row)
     return {"units": dict(units), "inputs": inputs, "demandRows": rows,

@@ -33,24 +33,55 @@ def test_fy_flex_only_changes_flexural_strength(build):
     assert exp["shear"]["long_cap"] == pytest.approx(nom["shear"]["long_cap"])
 
 
-def test_batch_setting_sets_fye_68_over_60():
+def test_strength_rows_nominal_and_extreme_settings_defaults():
+    """2026-12-10: expected yield moved to the Extreme Event setup. Strength inputs never carry fy_flex;
+    'extreme' holds the setup (φ default 1.0; fye from fy: 60 -> 68, 80 -> 86, else 68/60·fy)."""
+    from batch.inputs import extreme_inputs
     units = {"force": "kip", "length": "in"}
-    assert inputs_from_form(dict(FORM_DEFAULTS), units)["fy_flex"] is None
-    inp = inputs_from_form(dict(FORM_DEFAULTS, fy="60", flex_exp_s=True), units)
-    assert inp["fy"] == 60 and inp["fy_flex"] == pytest.approx(68.0)
+    inp = inputs_from_form(dict(FORM_DEFAULTS), units)
+    assert inp["fy_flex"] is None
+    assert inp["extreme"] == {"exp_s": True, "fye": 68.0, "phi_f": 1, "phi_c": 1, "phi_v": 1}
+    for fy, fye in (("80", 86.0), ("75", 85.0)):
+        assert inputs_from_form(dict(FORM_DEFAULTS, fy=fy), units)["extreme"]["fye"] == pytest.approx(fye)
+    ovr = inputs_from_form(dict(FORM_DEFAULTS, ext_fye_ovr=True, ext_fye="70", ext_phi_f_ovr=True,
+                                ext_phi_f="0.9", ext_exp_s=True), units)
+    assert ovr["extreme"]["fye"] == 70 and ovr["extreme"]["phi_f"] == 0.9 and ovr["extreme"]["phi_v"] == 1
+    x = extreme_inputs(dict(ovr, factor_overrides={"gamma3_f": 0.75}))
+    assert x["fy_flex"] == 70
+    assert x["factor_overrides"] == {"gamma3_f": 0.75, "phi_f_f": 0.9, "phi_c_f": 1, "phi_v_f": 1}
+    off = inputs_from_form(dict(FORM_DEFAULTS, ext_exp_s=False), units)
+    assert extreme_inputs(off)["fy_flex"] is None
 
 
-def test_app_checkbox_wired_and_saved():
-    """App Materials tab: checkbox -> gatherInputs fy_flex (same rule as batch), saved / restored with the
-    section; the batch project file carries it so the app reproduces batch results."""
+def test_extreme_run_uses_phi_1_and_fye():
+    """Extreme overlay through the unchanged engine: φv = 1.0 lifts Vr by 1/0.9 (Vn unchanged), and
+    flexure uses fye = 68 with φ = 1.0."""
+    from batch.inputs import extreme_inputs
+    units = {"force": "kip", "length": "in"}
+    inp = inputs_from_form(dict(FORM_DEFAULTS), units)
+    dem = [demand(Pu=0, Mu=2500, Vu=60, Tu=0)]
+    s = calculate_all(inp, dem, 0)["row_results"][0]
+    x = calculate_all(extreme_inputs(inp), dem, 0)["row_results"][0]
+    assert x["Vr2"] == pytest.approx(s["Vr2"] / 0.9, rel=1e-6)
+    ref = calculate_all(dict(inp, fy_flex=68, factor_overrides={"phi_f_f": 1.0, "phi_c_f": 1.0}), dem, 0)
+    assert abs(x["Mr"]) == pytest.approx(abs(ref["row_results"][0]["Mr"]))
+    assert abs(x["Mr"]) > abs(s["Mr"])
+
+
+def test_app_extreme_setup_wired_and_saved():
+    """App Inputs tab, Extreme Event card: gatherInputs / buildInputsFromState emit 'extreme' (same rule as
+    the batch); saved / restored with the section; the Strength 'flex_exp_s' checkbox is gone; the batch
+    project file carries the setup so the app reproduces batch results."""
     from pathlib import Path
     from batch.project import state_from_form
     html = (Path(__file__).resolve().parents[1] / "index.html").read_text(encoding="utf-8")
-    assert 'id="flex_exp_s"' in html
-    assert "fy_flex: document.getElementById('flex_exp_s').checked ? (68/60)*fy : null" in html
-    assert "flex_exp_s: document.getElementById('flex_exp_s').checked" in html
-    assert "document.getElementById('flex_exp_s').checked = !!inp.flex_exp_s" in html
-    assert "fy_flex: inp.flex_exp_s ? (68/60)*fy : null" in html  # buildInputsFromState (Project Summary)
+    assert 'id="flex_exp_s"' not in html
+    for k in ("ext_exp_s", "ext_fye_ovr", "ext_fye", "ext_phi_f", "ext_phi_c", "ext_phi_v"):
+        assert f'id="{k}"' in html, k
+    assert "extreme: extremeSettings(fy, id=>document.getElementById(id), v=>toEngine(v,'stress'))" in html
+    assert "ext_exp_s: document.getElementById('ext_exp_s').checked" in html
+    assert "document.getElementById('ext_exp_s').checked = inp.ext_exp_s !== false" in html
     units = {"force": "kip", "length": "in"}
-    assert state_from_form(dict(FORM_DEFAULTS, flex_exp_s=True), [], units)["inputs"]["flex_exp_s"] is True
-    assert state_from_form(dict(FORM_DEFAULTS), [], units)["inputs"]["flex_exp_s"] is False
+    st = state_from_form(dict(FORM_DEFAULTS, ext_phi_v_ovr=True, ext_phi_v="0.9"), [], units)["inputs"]
+    assert st["ext_exp_s"] is True and st["ext_phi_v_ovr"] is True and st["ext_phi_v"] == "0.9"
+    assert "flex_exp_s" not in st

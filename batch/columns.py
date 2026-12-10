@@ -123,18 +123,30 @@ SETTINGS_ROWS: list[Col] = [
     _c("Override unit weight wc", "wc_ovr", "bool", ALL, False, default=False, group="Materials"),
     _c("Unit weight wc", "wc", "unit_weight", ALL, False, default="0.145", group="Materials",
        note="Used only when the override is TRUE"),
-    _c("Flexure: expected steel yield", "flex_exp_s", "bool", ALL, False, default=False, group="Materials",
-       note="TRUE = Mn, P-M curve and Pn_max use fye = 68/60·fy (A706 expected, same rule as 'M-φ expected "
-            "steel'). Specified fy stays in the φ strain limits, crack control and the shear/torsion "
-            "longitudinal-steel check. Not an AASHTO BDS strength provision - use for Extreme Event / "
-            "capacity checks per project criteria."),
+    _c("Extreme: expected steel yield (flexure)", "ext_exp_s", "bool", ALL, False, default=True,
+       group="Extreme Event",
+       note="Rows from 'CSI Forces Extreme' only. TRUE = Mn, P-M curve and Pn_max use fye; the φ strain limits "
+            "and the shear/torsion longitudinal-steel check keep fy. Strength rows always use fy. Not an AASHTO "
+            "BDS strength provision - per project criteria (OPEN_VERIFICATION_ITEMS BT4)."),
+    _c("Extreme: override fye", "ext_fye_ovr", "bool", ALL, False, default=False, group="Extreme Event"),
+    _c("Extreme: fye", "ext_fye", "stress", ALL, False, default="", group="Extreme Event",
+       note="Used only when the override is TRUE. Default from fy: 60 -> 68 ksi, 80 -> 86 ksi, else 68/60·fy"),
+    *[x for k, lab in (("f", "φf (tension-controlled)"), ("c", "φc (compression-controlled)"),
+                       ("v", "φv (shear and torsion)"))
+      for x in (_c(f"Extreme: override {lab}", f"ext_phi_{k}_ovr", "bool", ALL, False, default=False,
+                   group="Extreme Event",
+                   note="FALSE = 1.0 (Art. 1.3.2.1, as quoted in Art. 5.12.5.3.4b). Columns in Seismic Zones 2-4: "
+                        "Art. 5.5.5.2 -> 5.11.3 / 5.11.4.1.2" if k != "v" else "FALSE = 1.0"),
+                _c(f"Extreme: {lab}", f"ext_phi_{k}", "dimensionless", ALL, False, default="1.0",
+                   group="Extreme Event", note="Used only when the override is TRUE"))],
     _c("φ for shear (φv)", "phi_v", "dimensionless", ALL, False, default="0.9", group="Factors"),
     _c("Exposure factor γe", "gamma_e", "choice", ALL, False, ("1.00", "0.75"), "0.75", group="Factors",
        note="1.00 = Class 1 exposure, 0.75 = Class 2 exposure"),
     _c("Crack-control mode", "crack_mode", "choice", ALL, False, ("capped", "actual"), "capped", group="Service",
-       note="capped = fss capped at 0.6·fy (conservative shortcut), actual = fss from the cracked section by "
-            "strain compatibility under Ms + Ps together (linear concrete, no tension, all bars; prestressed "
-            "sections: Ps superposed on the pure-bending cracked section)"),
+       note="capped = fss = 0.6·fy, or the calculated fss where that is higher; actual = fss from the cracked "
+            "section by strain compatibility under Ms + Ps together (linear concrete, no tension, all bars; "
+            "prestressed sections: Ps superposed on the pure-bending cracked section). A calculated fss above "
+            "0.6·fy (5.6.7 limit) is a warning in Message, not NG"),
     _c("Vp (prestress shear component)", "vp_mode", "choice", ALL, False, ("beneficial", "ignore"), "beneficial",
        group="Factors", note="beneficial = row Vp used as resisting (AASHTO 5.7.3.3); ignore = Vp = 0. "
                              "Enter a negative Vp where the tendon slope adds to the shear"),
@@ -143,11 +155,10 @@ _FACTOR_LABELS = {"phi_v_f": "φv", "phi_f_f": "φf", "phi_c_f": "φc", "gamma_e
                   "lambda_duct_f": "λduct", "gamma1_f": "γ1", "gamma2_f": "γ2", "gamma3_f": "γ3",
                   "alpha1_f": "α1", "beta1_f": "β1"}
 _FACTOR_DEFAULTS = {"phi_c_f": "0.75", "gamma1_f": "1.6", "gamma2_f": "1.1"}
-_FACTOR_NOTES = {k: "Flexure / axial resistance factor. Extreme Event: may be overridden to 1.0 (Art. 1.3.2.1, as "
-                    "quoted in Art. 5.12.5.3.4b: resistance factor for concrete design = 1.0). Exception: Art. "
-                    "5.5.5.2 sends columns in Seismic Zones 2-4 to Arts. 5.11.3 / 5.11.4.1.2 for modified φ "
-                    "(e.g. 0.9 for biaxial column checks)."
+_FACTOR_NOTES = {k: "Flexure / axial resistance factor of the Strength rows (rows from 'CSI Forces Extreme' use "
+                    "the 'Extreme: φ' settings)."
                  for k in ("phi_f_f", "phi_c_f")}
+LEGACY_FLEX_EXP_LABEL = "Flexure: expected steel yield"  # before 2026-12-10 (Strength rows); now ext_exp_s
 for _k, _lab in _FACTOR_LABELS.items():
     SETTINGS_ROWS.append(_c(f"Override {_lab}", _k + "_ovr", "bool", ALL, False, default=False, group="Factor overrides",
                             note=_FACTOR_NOTES.get(_k, "")))
@@ -164,6 +175,10 @@ SETTINGS_ROWS += [
     _c("Ieff at Mu", "ieff_at_mu", "bool", ALL, False, default=True, group="Run",
        note="FALSE = skip the M-φ curve at each row's Mu / Pu (Results 'Ieff at Mu' columns left blank). "
             "It is about 95% of the run time for large CSI pastes."),
+    _c("Ieff at Ms", "ieff_at_ms", "bool", ALL, False, default=True, group="Run",
+       note="FALSE = skip the M-φ curve at each row's Ms / Ps (Results 'Ieff at Ms' and moment-curvature "
+            "columns blank on rows with service demands). About 80% of the time of a service row. Crack control "
+            "(fss, s,max, status) is unaffected - its fss comes from its own strain-compatibility solve."),
     _c("Project file", "project_path", "text", ALL, False, default="", group="Run",
        note="Blank = <workbook name>.aashto.json next to the workbook"),
     _c("Overwrite project file", "overwrite_project", "bool", ALL, False, default=True, group="Run"),
@@ -173,8 +188,8 @@ SETTINGS_ROWS += [
             "shear, torsion, crack control (s/s,max) and longitudinal steel D/C, plus every NG row"),
 ]
 
-RUN_KEYS = ("shear_method", "mphi_model", "mphi_exp_c", "mphi_exp_s", "ieff_at_mu", "project_path", "overwrite_project",
-            "project_rows", "unit_force", "unit_length")
+RUN_KEYS = ("shear_method", "mphi_model", "mphi_exp_c", "mphi_exp_s", "ieff_at_mu", "ieff_at_ms", "project_path",
+            "overwrite_project", "project_rows", "unit_force", "unit_length")
 # Settings labels of older workbooks (before 2026-12-03 the units also applied to the inputs)
 LEGACY_SETTING_LABELS = {"Force unit": "unit_force", "Length unit": "unit_length"}
 
@@ -224,8 +239,15 @@ RESULT_COLUMNS: list[RCol] = (
          ("Tu", "calc.Tu", "moment"), ("Tr (row)", "calc.Tr", "moment"),
          ("D/C torsion", "calc.dc_T", "dimensionless"))
     + _r("Crack control / service",
+         ("Ps", "calc.Ps", "force"), ("Ms", "calc.Ms", "moment"),
          ("fss", "res.flexure.fss_used", "stress"), ("s,max crack", "res.flexure.s_crack", "length"),
-         ("s actual", "res.flexure.s_crack_actual", "length"), ("Crack status", "row.crackStatus", "text"),
+         ("s actual", "res.flexure.s_crack_actual", "length"),
+         ("Crack check applies", "row.crackApplies", "text"),
+         ("fss calc.", "row.crackFss", "stress"), ("fss for s,max", "row.crackFssUsed", "stress"),
+         ("fss > 0.6·fy (warning)", "row.crackFssOver", "text"),
+         ("s bars (crack)", "row.crackS", "length"), ("s,max (crack, row)", "row.crackSlim", "length"),
+         ("D/C crack (s / s,max)", "calc.dc_crack", "dimensionless"),
+         ("Crack status", "row.crackStatus", "text"),
          ("Icr", "res.flexure.Icr", "fixed:in⁴"), ("Ieff", "res.flexure.Ieff", "fixed:in⁴"),
          ("Ig", "res.flexure.Ig", "fixed:in⁴"))
     + _r("Moment-curvature",

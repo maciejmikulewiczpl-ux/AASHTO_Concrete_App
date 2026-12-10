@@ -2062,13 +2062,16 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
         s_crack_actual = (700 * gamma_e) / (beta_s * fss_actual) - 2 * dc
     else:
         s_crack_actual = 0
-    if crack_mode == "actual":
+    if crack_mode == "actual" or fss_actual > fss_simp:
+        # capped mode never uses less than the calculated stress (user decision 2026-12-10)
         fss_used, s_crack = fss_actual, s_crack_actual
     else:
         fss_used, s_crack = fss_simp, s_crack_capped
     crack_f_t, crack_applies_v = crack_applies(I, Ms, Ps, fr)
+    # fss > 0.6·fy (the 5.6.7 "not to exceed" limit) is reported as a warning, not NG (user decision 2026-12-10)
+    fss_over_limit = bool(crack_applies_v and s_As > 0 and fss_actual > 0.6 * I["fy_long"])
     crack_ok = (not crack_applies_v) or (s_As <= 0) or (
-        s_crack > 0 and ck_s <= s_crack and fss_actual <= 0.6 * I["fy_long"])
+        s_crack > 0 and ck_s <= s_crack)
 
     # Full equation breakdown for the crack-control report
     breakdown_crack = EqBreakdown("Crack Control per AASHTO 5.6.7")
@@ -2101,9 +2104,15 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
             "max bar spacing using actual fss (Eq. 5.6.7-1)",
             s_crack_actual, "in")
     breakdown_crack.add(
-        f"crack_mode = '{crack_mode}'",
+        f"crack_mode = '{crack_mode}'" + (" (calculated fss > 0.6·fy: s_max uses the calculated fss)"
+                                          if crack_mode != "actual" and fss_actual > fss_simp else ""),
         f"governing s_crack = {fmt_num(s_crack, 2)} in",
         s_crack, "in")
+    if fss_over_limit:
+        breakdown_crack.add(
+            f"WARNING: fss = {fmt_num(fss_actual, 2)} ksi > 0.6·fy = {fmt_num(fss_simp, 2)} ksi",
+            "5.6.7: fss not to exceed 0.60·fy - reported as a warning, status from the spacing check",
+            fss_actual, "ksi")
     breakdown_crack.add(
         "f_t (gross section, service tension face, incl. Ps and prestress) vs 0.8·fr",
         f"0.8·fr = {fmt_num(0.8 * fr, 3)} ksi → {'5.6.7 applies' if crack_applies_v else '5.6.7 does not apply'}",
@@ -2199,6 +2208,7 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
         "s_min_ck": s_min_ck, "s_max_ck": s_max_ck,
         "crack_s_bar": ck_s, "crack_n_bars": ck_n, "crack_s_note": ck_note,
         "crack_f_t": crack_f_t, "crack_f_lim": 0.8 * fr, "crack_applies": crack_applies_v, "crack_ok": crack_ok,
+        "fss_over_limit": fss_over_limit,
         # Cracked section
         "n_mod": n_mod, "nAs": nAs, "n_pt": n_pt, "nAps": nAps,
         "c_cr": c_cr, "Icr": Icr, "c_serv": c_serv,
@@ -3576,6 +3586,8 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
     fr_ck = 0.24 * I.get("lam", 1.0) * math.sqrt(fc) if fc > 0 else 0
     crack_f_t_r, crack_applies_r = crack_applies(I, Ms, Ps, fr_ck)
     crack_status = "OK"
+    crack_fss_r = crack_fss_used_r = None  # row fss (strain compatibility) / fss behind s_max, when 5.6.7 applies
+    crack_fss_over_r = False
     if s_As_r > 0 and crack_applies_r:
         nAs_c = s_As_r * n_mod
         n_pt_c = Ept / Ec if Aps > 0 and Ec > 0 else 0
@@ -3614,10 +3626,11 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
         svc_r = service_state(I, Ms, Ps)
         if svc_r is not None:
             fss_act = max(min(svc_r["eps"](s_ds_r) * I["Es"], I["fy_long"]), -I["fy_long"])
-        if fss_act > 0.6 * I["fy_long"]:
-            crack_status = "NG"
-        if (I.get("crack_mode") or "capped") == "actual":
+        crack_fss_over_r = fss_act > 0.6 * I["fy_long"]  # warning only, not NG (user decision 2026-12-10)
+        crack_fss_r, crack_fss_used_r = fss_act, fss_simp
+        if (I.get("crack_mode") or "capped") == "actual" or fss_act > fss_simp:
             s_crack_val = ((700 * gamma_e) / (beta_s_val * fss_act) - 2 * dc) if fss_act > 0 else s_crack_val
+            crack_fss_used_r = fss_act
         if s_crack_val <= 0 or ck_s_r > s_crack_val:
             crack_status = "NG"
 
@@ -3768,6 +3781,7 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
         "Vn2_uncapped": Vn2_uncapped, "Vn2_capped": Vn2_capped,
         "Vn3_uncapped": Vn3_uncapped, "Vn3_capped": Vn3_capped,
         "crackStatus": crack_status, "crackS": ck_s_r, "crackSlim": s_crack_val, "crackApplies": crack_applies_r,
+        "crackFss": crack_fss_r, "crackFssUsed": crack_fss_used_r, "crackFssOver": crack_fss_over_r,
         "flexStatus": flex_status, "pmOutside": pm_outside, "shearStatus": shear_status,
         "ptStressStatus": pt_stress_status,
         "ptStressFtop": pt_stress_ftop, "ptStressFbot": pt_stress_fbot,

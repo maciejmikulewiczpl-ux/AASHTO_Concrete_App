@@ -48,6 +48,37 @@ def _or(v, dflt):
     return dflt if (v is None or v == 0 or (isinstance(v, float) and math.isnan(v))) else v
 
 
+def extreme_fye_default(fy: float) -> float:
+    """extremeFyeDefault: expected yield (ksi) of the Extreme rows - Gr 60 -> 68, Gr 80 -> 86 (user
+    decisions 2026-12-09 / 2026-12-10), other grades 68/60·fy. OPEN_VERIFICATION_ITEMS BT4."""
+    if abs(fy - 60) < 1e-6:
+        return 68.0
+    if abs(fy - 80) < 1e-6:
+        return 86.0
+    return FYE_RATIO * fy
+
+
+def extreme_settings(fy: float, F, units: dict) -> dict:
+    """extremeSettings: the Extreme Event setup (expected yield, fye in ksi, φf / φc / φv; φ default 1.0)."""
+    def num(k, d):
+        v = js_parse_float(F.raw(k))
+        return d if math.isnan(v) else v
+
+    fye = to_engine(num("ext_fye", NAN), "stress", units) if F.checked("ext_fye_ovr") else NAN
+    return {"exp_s": F.checked("ext_exp_s"),
+            "fye": extreme_fye_default(fy) if math.isnan(fye) else fye,
+            **{f"phi_{k}": num(f"ext_phi_{k}", 1) if F.checked(f"ext_phi_{k}_ovr") else 1 for k in "fcv"}}
+
+
+def extreme_inputs(inputs: dict) -> dict:
+    """extremeInputs: engine inputs of the Extreme rows - fy_flex = fye when expected yield is on, and
+    the factor overrides phi_f_f / phi_c_f / phi_v_f = the Extreme φ."""
+    ex = inputs["extreme"]
+    return dict(inputs, fy_flex=ex["fye"] if ex["exp_s"] else None,
+                factor_overrides=dict(inputs.get("factor_overrides") or {}, phi_f_f=ex["phi_f"],
+                                      phi_c_f=ex["phi_c"], phi_v_f=ex["phi_v"]))
+
+
 class _Form:
     def __init__(self, form: dict, units: dict):
         self.f, self.u = form, units
@@ -221,7 +252,7 @@ def inputs_from_form(form: dict, units: dict) -> dict:
         fci = F.pickF("pt_fci", fc)
 
     out = {"fc": fc, "fci": fci, "fy": fy, "fy_trans": fy_trans, "Ec": Ec, "wc": wc, "K1": K1,
-           "fy_flex": FYE_RATIO * fy if F.checked("flex_exp_s") else None,
+           "fy_flex": None, "extreme": extreme_settings(fy, F, units),
            "concType": F.raw("concType"), "Es": Es, "fpu": fpu, "fpy": fpy, "Ept": Ept,
            "ecl": ecl, "etl": etl, "ecl_override": F.checked("ecl_ovr"),
            "etl_override": F.checked("etl_ovr"), "ag": ag, "lam": lam, "phi_v": phi_v,

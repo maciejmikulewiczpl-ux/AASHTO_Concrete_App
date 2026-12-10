@@ -13,6 +13,7 @@ check.
 | Quick sanity after small refactor | `python run_test_suite.py --quick` |
 | Before committing changes to `calc_engine.py` or `pt_engine.py` | `python run_test_suite.py` |
 | Before tagging a release / building a new `.exe` | `python run_test_suite.py --full` |
+| Same, while the column-on-shaft tool is not in use (user, 2026-12-10) | `python run_test_suite.py --full --skip-colshaft` (keeps the CSI paste-parser tests, skips the ~2-4 min colshaft tests) |
 | Investigating a single regression | `pytest tests/<specific>.py -v` |
 
 The orchestrator exits with code `0` only if every stage passes. CI
@@ -168,7 +169,9 @@ batch" buttons, plain .xlsx built by `batch/xlsx_io.py`):
 - `test_batch_runner.py`: whole runs (result columns, errors per row, project file). The strict xfail
   `test_row_and_active_flexure_mr_agree` pins engine finding BT2 (OPEN_VERIFICATION_ITEMS.md).
 - `test_batch_xlsx.py`: .xlsx template, read, run and Results sheet (same results as the TSV route); circular
-  sections via 'Circular' (definitions) + 'Frame Map' + 'CSI Forces' (frame ends, envelope P min / P max, notes).
+  sections via 'Circular' (definitions) + 'Frame Map' + 'CSI Forces Strength' (flexure / shear / torsion)
+  + 'CSI Forces Extreme' (same checks, Extreme Event φ / expected yield) + 'CSI Forces Service' (crack control)
+  (frame ends, envelope P min / P max, notes, Limit state column, older force-sheet names renamed on the run).
 - `test_project_run_options.py`: the app saves / restores `project.runOptions` (shear method, M-phi options).
 - `test_build_inputs_from_state.py`: `buildInputsFromState(state)` (Project Summary D/C, optimiser) builds the same
   engine inputs as `gatherInputs()` for every case and unit system, including a state saved in other units.

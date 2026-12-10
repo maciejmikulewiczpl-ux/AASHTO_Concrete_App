@@ -105,11 +105,17 @@ def main():
                     help="Include full_verification.py, adsec_comparison.py, deep_audit.py")
     ap.add_argument("--pytest-only", action="store_true",
                     help="Only run pytest discovery in tests/")
+    ap.add_argument("--skip-colshaft", action="store_true",
+                    help="Skip the column-on-shaft tests (not in use); the CSI paste parser tests still run")
     args = ap.parse_args()
 
     results = []
 
     for label, files in PYTEST_STAGES:
+        if args.skip_colshaft and "column on shaft" in label:
+            files = [f for f in files if "colshaft" not in f]
+            label = "Pytest:  CSI import (colshaft skipped)"
+            results.append(("Pytest:  column on shaft", "SKIP (--skip-colshaft)", 0.0))
         cmd = [sys.executable, "-m", "pytest", "-q", "--tb=short", *files]
         results.append(run(label, cmd))
 

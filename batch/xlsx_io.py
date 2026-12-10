@@ -28,12 +28,18 @@ from openpyxl.worksheet.datavalidation import DataValidation
 import csi_import
 from batch import columns as C
 from batch.form import BARS, from_engine
+from batch import runner
 from batch.runner import run_rows
 from batch.sheet_io import INPUT_UNITS, parse_settings
 
 COMBOS = ("kip|in", "kip|ft", "lbf|in", "lbf|ft")
 SHEET_RI, SHEET_CIRC = "Rect & I", "Circular"
-SHEET_MAP, SHEET_FORCES = "Frame Map", "CSI Forces"
+SHEET_MAP, SHEET_FORCES = "Frame Map", "CSI Forces Strength"
+SHEET_FORCES_EXT, SHEET_FORCES_SVC = "CSI Forces Extreme", "CSI Forces Service"
+# Older strength-sheet names (renamed on the next run): single sheet before 2026-12-10, then strength + extreme
+LEGACY_FORCES = ("CSI Forces", "CSI Forces Strength-Extreme")
+FORCES_SHEETS = ((SHEET_FORCES, runner.STRENGTH), (SHEET_FORCES_EXT, runner.EXTREME),
+                 (SHEET_FORCES_SVC, runner.SERVICE))
 FORCES_FIRST_ROW = 3      # row 1 = paste note; the CSI table (header + units + data) goes from row 3
 # Frame Map: (header, note shown in the units row, width); "Rows checked" is written by the run.
 MAP_COLUMNS = (("Frame", "CSI frame label", 14), ("Section ID", "from 'Circular'", 16),
@@ -41,16 +47,21 @@ MAP_COLUMNS = (("Frame", "CSI frame label", 14), ("Section ID", "from 'Circular'
 # Results-sheet columns (sources into C.RESULT_COLUMNS, in display order); the TSV route keeps them all.
 # "meta.*" columns exist only on the .xlsx Results sheet (CSI frame / end / case of a circular row).
 XLSX_RESULT_SOURCES = (
-    "calc.section_id", "meta.bent", "meta.frame", "meta.location", "meta.case",
+    "calc.section_id", "meta.bent", "meta.frame", "meta.location", "meta.case", "meta.limit_state",
     "calc.input_row", "calc.status", "calc.message",
     "calc.Pu", "calc.Mu", "calc.phi_Pu", "calc.Mn_Pu", "row.Mr", "calc.dc_M",
     "calc.Vu", "calc.Vc", "calc.Vs", "calc.Vr", "calc.dc_V",
     "calc.Tu", "calc.Tr", "calc.dc_T",
+    "calc.Ps", "calc.Ms", "row.crackApplies", "row.crackFss", "row.crackFssUsed", "row.crackFssOver",
+    "row.crackS", "row.crackSlim",
+    "calc.dc_crack", "row.crackStatus",
     "mphi.service.Ieff", "calc.mphi_Ieff_Ig_service", "mphi_u.service.Ieff", "calc.mphi_Ieff_Ig_Mu",
 )
 _META_HEADERS = {"meta.bent": "Bent", "meta.frame": "Frame", "meta.location": "Location",
-                 "meta.case": "Load case"}
-_XLSX_HEADERS = {"calc.Tr": "Tr"}  # the TSV route keeps the full header
+                 "meta.case": "Load case", "meta.limit_state": "Limit state"}
+_XLSX_HEADERS = {"calc.Tr": "Tr", "row.crackS": "s bars", "row.crackSlim": "s,max (crack)",
+                 "calc.dc_crack": "D/C crack"}  # the TSV route keeps the full header
+RI_LIMIT_STATE = "Strength + Service"  # 'Rect & I' rows carry Pu..Tu and Ps, Ms together
 _RC_INDEX = {c.source: i for i, c in enumerate(C.RESULT_COLUMNS)}
 XLSX_RESULT_IDX = [_RC_INDEX.get(s) for s in XLSX_RESULT_SOURCES]
 XLSX_RESULT_COLUMNS = [
@@ -67,7 +78,8 @@ HEADER_TEXT, UNITS_FILL, UNITS_TEXT, NOTE_TEXT = "FFFFFF", "F2F2F2", "595959", "
 INPUT_FILL, GRID, DC_BAD_FILL, DC_BAD_TEXT = "FFF9E5", "D0D7E5", "FFC7CE", "9C0006"
 GROUP_FILLS = ("DDEBF7", "E2EFDA", "FFF2CC", "FCE4D6", "EDE7F6", "DEEAF1", "EDEDED")
 TAB_COLORS = {"Instructions": "1F4E78", SHEET_RI: "2E75B6", SHEET_CIRC: "2E75B6",
-              SHEET_MAP: "7030A0", SHEET_FORCES: "7030A0", "Settings": "BF8F00", "Results": "548235"}
+              SHEET_MAP: "7030A0", SHEET_FORCES: "7030A0", SHEET_FORCES_EXT: "7030A0", SHEET_FORCES_SVC: "7030A0",
+              "Settings": "BF8F00", "Results": "548235"}
 _SIDE = Side(style="thin", color=GRID)
 BOX = Border(left=_SIDE, right=_SIDE, top=_SIDE, bottom=_SIDE)
 MPHI_NOTE = ("Moment-curvature values (SGS preset, AdSec-style secant EI) are pending verification - "
@@ -75,34 +87,47 @@ MPHI_NOTE = ("Moment-curvature values (SGS preset, AdSec-style secant EI) are pe
 INSTRUCTIONS = [
     "AASHTO concrete section batch",
     "",
-    "1. Settings sheet: every input is in kip, in, ksi (CSI Forces: the paste's own units row). The Results",
+    "1. Settings sheet: every input is in kip, in, ksi (CSI Forces sheets: the paste's own units row). The Results",
     "   force / length units there change only how the Results are shown (e.g. ft for moments in kip-ft).",
     "   Other AASHTO factors keep the app defaults unless you change them there.",
     "2. 'Rect & I' sheet: rectangular / I sections (pick the type in the Section type dropdown; greyed cells do",
     "   not apply to that type). One row per load case. Rows with the same Section ID are load cases of one",
     "   section; geometry and bars are read from that section's first row, later rows need only the ID and demands.",
-    "3. Circular sections (three sheets):",
+    "   Each row is checked for strength (Pu, Mu, Vu, Tu) and service (Ps, Ms) together (no Extreme Event rows).",
+    "3. Circular sections (five sheets):",
     "   - 'Circular': one row per section definition (Section ID, geometry, bars, hoops) - no demands.",
     "     The grey columns at its right end are calculated, not inputs: ρ ring 1 / ring 2 / total = As / Ag, and",
     "     s clear ring 1 / ring 2 = clear spacing between adjacent bars / bundles (red below the minimum).",
-    "   - 'CSI Forces': paste the CSiBridge 'Element Forces - Frames' table as copied (header and units rows",
-    "     included) from cell A3. Units are read from the table's units row.",
-    "   - 'Frame Map': one row per CSI frame -> Section ID (and an optional Bent label).",
-    "   Each mapped frame is checked at both ends (lowest and highest station) for every load case in the paste:",
-    "   Pu = P, Mu = hypot(M2, M3), Vu = hypot(V2, V3), Tu = |T|. Max/Min envelope cases are checked twice",
-    "   (P min and P max, each with the largest |M2|, |M3|, |V2|, |V3|, |T| of the envelope - conservative).",
-    "   No service demands come from the paste (Ps = Ms = 0), so crack control and Ieff at Ms are not checked.",
+    "   - 'CSI Forces Strength': paste the CSiBridge 'Element Forces - Frames' table of the Strength",
+    "     combinations as copied (header and units rows included) from cell A3. These rows get the flexure,",
+    "     shear and torsion checks: Pu = P, Mu = hypot(M2, M3), Vu = hypot(V2, V3), Tu = |T|.",
+    "   - 'CSI Forces Extreme': the same table for the Extreme Event combinations. Same checks as Strength",
+    "     with the Settings 'Extreme Event' group: φf, φc, φv (default 1.0) and expected steel yield fye for",
+    "     flexure (default TRUE; fye from fy: 60 -> 68 ksi, 80 -> 86 ksi, else 68/60·fy).",
+    "   - 'CSI Forces Service': the same table for the Service combinations. These rows get the crack control",
+    "     (service steel stress fss and bar spacing) check and Ieff at Ms: Ps = P (tension +), Ms = hypot(M2, M3).",
+    "     Units are read from each table's units row.",
+    "   - 'Frame Map': one row per CSI frame -> Section ID (and an optional Bent label); used by all three sheets.",
+    "   Each mapped frame is checked at both ends (lowest and highest station) for every load case in each paste.",
+    "   Max/Min envelope cases are checked twice (P min and P max, each with the largest |M2|, |M3|, |V2|, |V3|,",
+    "   |T| of the envelope - conservative). Results column 'Limit state' tells the two kinds of row apart.",
     "4. Save and CLOSE the workbook, then in the app press 'Run Excel batch' and pick this file.",
     "5. The app writes the Results sheet into this workbook (one row per check; 'Input row' names the sheet",
     "   and row; ERROR rows carry the reason in Message), fills 'Rows checked' on the Frame Map, lists unmapped",
-    "   frames and other notes below the results, writes 'DC Summary' (per bent: worst flexure, shear and",
-    "   torsion D/C with load case, frame, end and a link to the Results row), saves <workbook name>.aashto.json",
-    "   next to it and opens those sections in the app.",
+    "   frames and other notes below the results, writes 'DC Summary' (per bent: worst flexure, shear,",
+    "   torsion and crack-control D/C with load case, frame, end and a link to the Results row), saves",
+    "   <workbook name>.aashto.json next to it and opens those sections in the app.",
     "",
     "Notes",
     "- Flexure: Mr = φ·Mn at the row's axial load Pu (from the P-M interaction curve, as the app's demand",
     "  table shows); D/C flexure = |Mu| / Mr. Mn at Pu = Mr / φ. Pu: compression negative. D/C shear = |Vu| / Vr,",
     "  D/C torsion = |Tu| / Tr.",
+    "- Crack control (Art. 5.6.7): D/C crack = bar spacing s / s,max at the row's Ps, Ms. 'Crack check applies'",
+    "  is FALSE (D/C crack blank) when the tension under Ps, Ms is at most 0.8·fr. 'fss calc.' = steel stress",
+    "  from the cracked section under Ps, Ms; 'fss for s,max' = 0.6·fy or the calculated fss if higher",
+    "  (Settings 'Crack-control mode' = capped), or the calculated fss (actual). A calculated fss above 0.6·fy",
+    "  (5.6.7 limit) is a warning ('fss > 0.6·fy' = TRUE and a note in Message), not NG: Crack status comes",
+    "  from s <= s,max (project decision, OPEN_VERIFICATION_ITEMS CC1).",
     "- " + MPHI_NOTE,
 ]
 
@@ -260,16 +285,37 @@ def _add_circ_calc(ws, ag: str = "0.75") -> bool:
                           "Red when below max(1.5·d_eq, 1.5·ag, 1.5 in), d_eq = db·√(bars per bundle) "
                           "(Art. 5.10.3.1.5: a bundle counts as one bar of the equivalent area). Not an input."
                           for k in (1, 2)), "in", "0.00", 12, s_row)
-        lr = fr + N_DATA_ROWS - 1
-        g = cells(fr)
-        for k in (1, 2):
-            col = get_column_letter(first + k - 1)
-            _, nb, _, db, _ = ring(g, k)
-            rule = (f"AND(ISNUMBER({col}{fr}),{col}{fr}<MAX(1.5*{db}*SQRT({nb}),1.5*{ag},1.5))")
-            ws.conditional_formatting.add(f"{col}{fr}:{col}{lr}", FormulaRule(
-                formula=[rule], fill=PatternFill(bgColor=DC_BAD_FILL), font=Font(bold=True, color=DC_BAD_TEXT)))
+        headers.update({h: first + k for k, h in enumerate(CIRC_SCLEAR)})
         added = True
+    _sclear_format(ws, [headers[h] for h in CIRC_SCLEAR], ring(cells(fr), 1), ring(cells(fr), 2), ag,
+                   keys, diams)
     return added
+
+
+def _sclear_format(ws, cols, ring1, ring2, ag, keys, diams) -> None:
+    """(Re)create the red 'below minimum' rule on the s clear columns. Excel rejects array constants
+    and other-sheet references inside conditional-format formulas (the workbook opens as corrupt), so
+    the bar table and ag go through defined names. Replaces any earlier rule on these columns (workbooks
+    written 2026-12-09 carried the rejected form)."""
+    from openpyxl.formatting.formatting import ConditionalFormattingList
+    wb = ws.parent
+    _name(wb, "CircBarSizes", keys)
+    _name(wb, "CircBarDiams", diams)
+    _name(wb, "CircAggSize", ag)
+    fr, lr = C.INPUT_FIRST_DATA_ROW, C.INPUT_FIRST_DATA_ROW + N_DATA_ROWS - 1
+    ranges = {f"{get_column_letter(c)}{fr}:{get_column_letter(c)}{lr}" for c in cols}
+    old = ws.conditional_formatting
+    ws.conditional_formatting = ConditionalFormattingList()
+    for cf in old:
+        if str(cf.sqref) not in ranges:
+            for rule in cf.rules:
+                ws.conditional_formatting.add(str(cf.sqref), rule)
+    for c, (_, nb, bar, _, _) in zip(cols, (ring1, ring2)):
+        col = get_column_letter(c)
+        db = f"LOOKUP({bar},CircBarSizes,CircBarDiams)"
+        rule = f"AND(ISNUMBER({col}{fr}),{col}{fr}<MAX(1.5*{db}*SQRT({nb}),1.5*CircAggSize,1.5))"
+        ws.conditional_formatting.add(f"{col}{fr}:{col}{lr}", FormulaRule(
+            formula=[rule], fill=PatternFill(bgColor=DC_BAD_FILL), font=Font(bold=True, color=DC_BAD_TEXT)))
 
 
 def _unit_formula(kind: str) -> str:
@@ -298,7 +344,29 @@ DROPDOWN_SHEETS = ("Settings", SHEET_RI, SHEET_CIRC)
 
 def _upgrade_layout(wb) -> None:
     """Older workbooks: the Settings units used to apply to the inputs too, and the units rows were
-    formulas following them. Rename the unit settings and write the fixed input units."""
+    formulas following them. Rename the unit settings and write the fixed input units. An older strength
+    sheet ('CSI Forces' before 2026-12-10, 'CSI Forces Strength-Extreme' on 2026-12-10) becomes
+    'CSI Forces Strength'; missing 'CSI Forces Extreme' / 'CSI Forces Service' sheets are added after it.
+    The Instructions sheet is rewritten with the current text."""
+    if "Instructions" in wb.sheetnames:
+        _write_instructions(wb["Instructions"])
+    old = next((n for n in LEGACY_FORCES if n in wb.sheetnames), None)
+    if old and SHEET_FORCES not in wb.sheetnames:
+        ws = wb[old]
+        ws.title = SHEET_FORCES
+        if _text(ws.cell(1, 1).value).startswith(("Paste the CSiBridge", "Strength / Extreme")):
+            _setup_forces(ws, runner.STRENGTH)
+    prev = SHEET_FORCES
+    for name, limit in FORCES_SHEETS[1:]:
+        if prev in wb.sheetnames and name not in wb.sheetnames:
+            _setup_forces(wb.create_sheet(name, wb.sheetnames.index(prev) + 1), limit)
+        prev = name
+    if "Settings" in wb.sheetnames:
+        ws = wb["Settings"]
+        for r in range(C.SETTINGS_FIRST_ROW, ws.max_row + 1):
+            if ws.cell(r, 1).value == C.LEGACY_FLEX_EXP_LABEL:
+                ws.cell(r, 4).value = ("Not used since 2026-12-10: expected yield applies to the Extreme rows only - "
+                                       "see 'Extreme: expected steel yield (flexure)'")
     if "Settings" in wb.sheetnames:
         ws = wb["Settings"]
         by_key = {s.key: s for s in C.SETTINGS_ROWS}
@@ -456,14 +524,12 @@ def _col_width(header: str, lo: int = 10, hi: int = 18) -> int:
     return max(lo, min(hi, len(header) + 3))
 
 
-def build_template(path: str) -> str:
-    wb = Workbook()
-    ws_i = wb.active
-    ws_i.title = "Instructions"
-    inputs_ri, inputs_ci, fmap, forces, settings, results, lists = (
-        wb.create_sheet(n) for n in (SHEET_RI, SHEET_CIRC, SHEET_MAP, SHEET_FORCES, "Settings", "Results",
-                                     "_Lists"))
-
+def _write_instructions(ws_i) -> None:
+    """(Re)write the Instructions sheet (app-owned text): by the template and by every run, so older
+    workbooks follow the current behaviour."""
+    for row in ws_i.iter_rows():
+        for c in row:
+            c.value, c.font, c.fill, c.border = None, Font(), PatternFill(), Border()
     for i, line in enumerate(INSTRUCTIONS, 1):
         ws_i.cell(i, 1, line)
     title = ws_i.cell(1, 1)
@@ -479,6 +545,17 @@ def build_template(path: str) -> str:
             ws_i.cell(i, 1).font = Font(bold=True)
     ws_i.column_dimensions["A"].width = 120
     ws_i.sheet_view.showGridLines = False
+
+
+def build_template(path: str) -> str:
+    wb = Workbook()
+    ws_i = wb.active
+    ws_i.title = "Instructions"
+    inputs_ri, inputs_ci, fmap, forces, forces_ext, forces_svc, settings, results, lists = (
+        wb.create_sheet(n) for n in (SHEET_RI, SHEET_CIRC, SHEET_MAP, SHEET_FORCES, SHEET_FORCES_EXT,
+                                     SHEET_FORCES_SVC, "Settings", "Results", "_Lists"))
+
+    _write_instructions(ws_i)
 
     # _Lists: unit-label table, then one column per dropdown list.
     lists.cell(1, 1, "kind")
@@ -606,12 +683,9 @@ def build_template(path: str) -> str:
     dv.add(f"B{fr}:B{lr}")
     fmap.freeze_panes = fmap.cell(fr, 1)
 
-    # CSI Forces: free paste area; the parser finds the table's header row itself.
-    note = forces.cell(1, 1, "Paste the CSiBridge 'Element Forces - Frames' table here, from cell A3 "
-                             "(header and units rows included). Everything from row 3 down is read.")
-    note.font = Font(bold=True, color=GROUP_TEXT)
-    for c in range(1, 15):
-        forces.column_dimensions[get_column_letter(c)].width = 13
+    _setup_forces(forces, runner.STRENGTH)
+    _setup_forces(forces_ext, runner.EXTREME)
+    _setup_forces(forces_svc, runner.SERVICE)
 
     _results_header(results, None)
     lists.sheet_state = "hidden"
@@ -620,6 +694,20 @@ def build_template(path: str) -> str:
         wb[name].sheet_properties.tabColor = color
     wb.save(path)
     return path
+
+
+def _setup_forces(ws, limit: str) -> None:
+    """CSI Forces sheet: free paste area; the parser finds the table's header row itself."""
+    what = {runner.STRENGTH: "Strength combinations - flexure, shear and torsion checks",
+            runner.EXTREME: "Extreme Event combinations - flexure, shear and torsion checks with the Settings "
+                            "'Extreme Event' φ and expected yield",
+            runner.SERVICE: "Service combinations - crack control (fss, bar spacing) and Ieff at Ms"}[limit]
+    note = ws.cell(1, 1, f"{what}. Paste the CSiBridge 'Element Forces - Frames' table here, from cell A3 "
+                         "(header and units rows included). Everything from row 3 down is read.")
+    note.font = Font(bold=True, color=GROUP_TEXT)
+    for c in range(1, 15):
+        ws.column_dimensions[get_column_letter(c)].width = 13
+    ws.sheet_properties.tabColor = TAB_COLORS[SHEET_FORCES]
 
 
 def _results_header(ws, unit_line) -> None:
@@ -746,6 +834,19 @@ def frame_end_demands(rows: list, frame: str, units: dict) -> list[tuple[str, st
     return out
 
 
+def _extreme_note(form: dict) -> str:
+    """Results note: the Extreme Event setup the 'CSI Forces Extreme' rows used."""
+    phi = {k: (form.get(f"ext_phi_{k}") or "1.0") if form.get(f"ext_phi_{k}_ovr") is True else "1.0" for k in "fcv"}
+    if form.get("ext_exp_s") is False:
+        fye = "specified fy (expected yield off)"
+    elif form.get("ext_fye_ovr") is True and str(form.get("ext_fye") or "").strip():
+        fye = f"fye = {form['ext_fye']} ksi (override)"
+    else:
+        fye = "fye from fy (60 -> 68 ksi, 80 -> 86 ksi, else 68/60·fy)"
+    return (f"Extreme Event rows: φf = {phi['f']}, φc = {phi['c']}, φv = {phi['v']}; flexure uses {fye}. "
+            "Expected yield is not an AASHTO BDS strength provision (OPEN_VERIFICATION_ITEMS BT4).")
+
+
 def _read(path: str) -> _Job:
     wb = load_workbook(path, data_only=True)
     full = [c.header for c in C.INPUT_COLUMNS]
@@ -757,16 +858,21 @@ def _read(path: str) -> _Job:
         meta.append(m)
 
     try:
-        for name in (SHEET_RI, SHEET_CIRC, SHEET_MAP, SHEET_FORCES, "Settings"):
+        legacy = next((n for n in LEGACY_FORCES if n in wb.sheetnames), None)
+        forces_names = {SHEET_FORCES: legacy if SHEET_FORCES not in wb.sheetnames and legacy else SHEET_FORCES}
+        for name in (SHEET_RI, SHEET_CIRC, SHEET_MAP, forces_names[SHEET_FORCES], "Settings"):
             if name not in wb.sheetnames:
                 raise ValueError(f"Workbook has no '{name}' sheet - create it with 'Excel template'")
         ws = wb["Settings"]
         settings = [[_text(v) for v in row] for row in ws.iter_rows(
             min_row=C.SETTINGS_FIRST_ROW - 1, max_col=2, values_only=True)]
         settings_form, units = parse_settings(settings)[:2]
-        if settings_form.get("flex_exp_s") is True:
-            notes.append("Flexure: expected steel yield = TRUE - Mn, Mr, P-M and Pn_max use fye = 68/60·fy; "
-                         "φ strain limits, crack control and the longitudinal-steel check use the specified fy.")
+        for row in settings:
+            lab, val = (row + ["", ""])[:2]
+            if lab.strip() == C.LEGACY_FLEX_EXP_LABEL and val.strip().upper() == "TRUE":
+                notes.append(f"Settings '{C.LEGACY_FLEX_EXP_LABEL} = TRUE' (older workbook) is no longer used: "
+                             "Strength rows use the specified fy; expected yield applies to the 'CSI Forces Extreme' "
+                             "rows ('Extreme: expected steel yield (flexure)', default TRUE).")
         for row in settings:
             lab, val = (row + ["", ""])[:2]
             if lab.strip() in C.LEGACY_SETTING_LABELS and val.strip().lower() not in ("", "kip", "in"):
@@ -775,7 +881,7 @@ def _read(path: str) -> _Job:
                              "setting now changes only the Results units (renamed 'Results ...').")
 
         for r, vals in _sheet_rows(wb[SHEET_RI], SHEET_RI):
-            add([vals.get(h.lower(), "") for h in full], f"{SHEET_RI} row {r}", {})
+            add([vals.get(h.lower(), "") for h in full], f"{SHEET_RI} row {r}", {"limit_state": RI_LIMIT_STATE})
 
         # Circular definitions (first row of an ID wins)
         defs: dict[str, tuple[int, list[str]]] = {}
@@ -814,47 +920,62 @@ def _read(path: str) -> _Job:
                 seen[frame] = r
                 fmap.append((r, frame, sid, bent))
 
-        text = _forces_text(wb[SHEET_FORCES])
-        csi_rows: list = []
-        if text.strip():
-            try:
-                pr = csi_import.parse_csi_frame_forces(text)
-            except ValueError as e:
-                raise ValueError(f"'{SHEET_FORCES}' sheet: {e}") from None
-            csi_rows = pr.rows
-            notes += [f"{SHEET_FORCES}: {w}" for w in pr.warnings]
-        elif fmap:
-            notes.append(f"'{SHEET_FORCES}' sheet is empty - no circular section checked")
+        csi: dict[str, list] = {}  # forces sheet -> parsed CSI rows
+        for sheet, limit in FORCES_SHEETS:
+            src = forces_names.get(sheet, sheet)
+            text = _forces_text(wb[src]) if src in wb.sheetnames else ""
+            csi[sheet] = []
+            if text.strip():
+                try:
+                    pr = csi_import.parse_csi_frame_forces(text)
+                except ValueError as e:
+                    raise ValueError(f"'{sheet}' sheet: {e}") from None
+                csi[sheet] = pr.rows
+                notes += [f"{sheet}: {w}" for w in pr.warnings]
+            elif fmap:
+                what = {runner.STRENGTH: "no flexure / shear / torsion check",
+                        runner.EXTREME: "no Extreme Event check",
+                        runner.SERVICE: "no crack-control check"}[limit]
+                notes.append(f"'{sheet}' sheet is empty - {what} for circular sections")
+        if csi[SHEET_FORCES_EXT] and fmap:
+            notes.append(_extreme_note(settings_form))
 
         started: set[str] = set()
         for r, frame, sid, bent in fmap:
-            checks = frame_end_demands(csi_rows, frame, units)
+            checks = []
+            for sheet, limit in FORCES_SHEETS:
+                got = frame_end_demands(csi[sheet], frame, units)
+                if not got and csi[sheet]:
+                    notes.append(f"{SHEET_MAP} row {r}: frame {frame} has no rows on '{sheet}'")
+                checks += [(limit, *c) for c in got]
             if not checks:
-                if csi_rows:
-                    notes.append(f"{SHEET_MAP} row {r}: frame {frame} has no rows on '{SHEET_FORCES}'")
                 continue
             map_counts[r] = len(checks)
             def_row, def_vals = defs[sid]
-            for loc, case, d in checks:
+            for limit, loc, case, d in checks:
                 if sid in started:
                     out = [""] * len(full)
                     out[0], out[type_i] = sid, "CIRCULAR"
                 else:
                     out = list(def_vals)
                     started.add(sid)
-                for k, kind in (("Pu", "force"), ("Mu", "moment"), ("Vu", "force"), ("Tu", "moment")):
+                keys = ((("Pu", "Pu", "force"), ("Mu", "Mu", "moment"), ("Vu", "Vu", "force"),
+                         ("Tu", "Tu", "moment")) if limit in (runner.STRENGTH, runner.EXTREME)
+                        else (("Ps", "Pu", "force"), ("Ms", "Mu", "moment")))
+                for k, src_k, kind in keys:
                     out[full.index(next(c.header for c in C.INPUT_COLUMNS if c.key == k))] = \
-                        _num_text(from_engine(d[k], kind, INPUT_UNITS))
+                        _num_text(from_engine(d[src_k], kind, INPUT_UNITS))
                 add(out, f"{SHEET_CIRC} row {def_row}", {"bent": bent, "frame": frame, "location": loc,
-                                                        "case": case})
+                                                        "case": case, "limit_state": limit})
         for sid, (r, _) in defs.items():
             if not any(m[2] == sid for m in fmap):
                 notes.append(f"{SHEET_CIRC} row {r}: Section {sid} is not mapped to any frame on "
                              f"'{SHEET_MAP}' - not checked")
-        unmapped = sorted({x.frame for x in csi_rows} - set(seen))
-        if unmapped:
-            shown = ", ".join(unmapped[:30]) + (f" ... ({len(unmapped)} in total)" if len(unmapped) > 30 else "")
-            notes.append(f"Frames on '{SHEET_FORCES}' not in '{SHEET_MAP}' (not checked): {shown}")
+        for sheet, _ in FORCES_SHEETS:
+            unmapped = sorted({x.frame for x in csi[sheet]} - set(seen))
+            if unmapped:
+                shown = ", ".join(unmapped[:30]) + (f" ... ({len(unmapped)} in total)" if len(unmapped) > 30 else "")
+                notes.append(f"Frames on '{sheet}' not in '{SHEET_MAP}' (not checked): {shown}")
     finally:
         wb.close()
     return _Job(rows, settings, labels, meta, notes, map_counts)
@@ -862,7 +983,7 @@ def _read(path: str) -> _Job:
 
 def read_workbook(path: str) -> tuple[list[list[str]], list[list[str]], dict[int, str]]:
     """-> (combined input rows: full header + 'Rect & I' rows, then one row per circular check built from
-    'Circular' + 'Frame Map' + 'CSI Forces', Settings rows, {combined row number: 'Sheet row N'}).
+    'Circular' + 'Frame Map' + the two CSI Forces sheets, Settings rows, {combined row number: 'Sheet row N'}).
     Combined row n is INPUT_FIRST_DATA_ROW + index."""
     job = _read(path)
     return job.rows, job.settings, job.labels
@@ -1007,7 +1128,8 @@ def _dc_value(v: str):
 
 
 SUMMARY_SHEET = "DC Summary"   # Excel sheet names cannot contain '/'
-SUMMARY_CHECKS = (("Flexure", "D/C flexure"), ("Shear", "D/C shear"), ("Torsion", "D/C torsion"))
+SUMMARY_CHECKS = (("Flexure", "D/C flexure"), ("Shear", "D/C shear"), ("Torsion", "D/C torsion"),
+                  ("Crack control", "D/C crack"))
 SUMMARY_PER_CHECK = ("D/C", "Load case", "Frame", "Location", "Results row")
 
 
@@ -1120,7 +1242,8 @@ def _check_writable(path: str) -> None:
 
 
 def run_workbook(path: str) -> dict:
-    """Run every 'Rect & I' row and every circular check (Circular + Frame Map + CSI Forces), write the
+    """Run every 'Rect & I' row and every circular check (Circular + Frame Map + the strength and service
+    CSI Forces sheets), write the
     Results sheet into the workbook and the project file. Returns the runner summary (sections, rows,
     errors, project, project_error) plus 'notes' (also listed below the results)."""
     path = os.path.abspath(path)
@@ -1133,8 +1256,23 @@ def run_workbook(path: str) -> dict:
             if not os.path.isabs(s[1].strip()):
                 s[1] = os.path.join(folder, s[1].strip())
     lines, summary = run_rows(rows, settings, None, os.path.splitext(path)[0] + ".aashto.json",
-                              {C.INPUT_FIRST_DATA_ROW + i: m["bent"] for i, m in enumerate(job.meta) if m.get("bent")})
+                              {C.INPUT_FIRST_DATA_ROW + i: m["bent"] for i, m in enumerate(job.meta) if m.get("bent")},
+                              {C.INPUT_FIRST_DATA_ROW + i: m["limit_state"] for i, m in enumerate(job.meta)
+                               if m.get("limit_state") in (runner.STRENGTH, runner.EXTREME, runner.SERVICE)})
     _relabel(lines, labels)
     write_results(path, lines, job.meta, job.notes, job.map_counts)
     summary["notes"] = job.notes
+    summary["error_summary"] = error_summary(lines)
     return summary
+
+
+def error_summary(lines: list[list[str]], top: int = 5) -> list[list]:
+    """[[message, rows], ...] for the ERROR rows of the Results lines (RESULT_COLUMNS order), most common
+    first (at most `top`), so the app can say what went wrong instead of only how many rows failed."""
+    st = next(i for i, c in enumerate(C.RESULT_COLUMNS) if c.source == "calc.status")
+    msg = next(i for i, c in enumerate(C.RESULT_COLUMNS) if c.source == "calc.message")
+    counts: dict[str, int] = {}
+    for line in lines[2:]:
+        if len(line) > st and line[st] == "ERROR":
+            counts[line[msg]] = counts.get(line[msg], 0) + 1
+    return [[m, n] for m, n in sorted(counts.items(), key=lambda kv: -kv[1])[:top]]

@@ -13,7 +13,10 @@ FORM_DEFAULTS: dict[str, str | bool] = {
     "ag": "0.75", "lambda": "1", "phi_v": "0.9", "gamma_e": "0.75", "K1": "1.0",
     "wc": "0.145", "wc_ovr": False, "Ec": "0", "Ec_ovr": False, "fpy": "243", "fpy_ovr": False,
     "ecl": "0.002", "ecl_ovr": False, "etl": "0.005", "etl_ovr": False,
-    "fy_ovr": False, "fy_trans_ovr": False, "flex_exp_s": False,
+    "fy_ovr": False, "fy_trans_ovr": False,
+    # Extreme Event setup (index.html Extreme Event card)
+    "ext_exp_s": True, "ext_fye_ovr": False, "ext_fye": "68", "ext_phi_f_ovr": False, "ext_phi_f": "1.0",
+    "ext_phi_c_ovr": False, "ext_phi_c": "1.0", "ext_phi_v_ovr": False, "ext_phi_v": "1.0",
     "codeEdition": "CA", "sectionClass": "NP", "astm_spec": "A615_60", "concType": "NORMAL",
     # Section
     "sectionType": "RECTANGULAR", "memberType": "BEAM",
@@ -54,7 +57,7 @@ FIELD_KINDS: dict[str, str] = {
     "hf_top": "length", "hf_bot": "length", "cover": "length",
     "circ_D": "length", "circ_Dr2": "length",
     "ag": "length",
-    "fc": "stress", "fy": "stress", "fy_trans": "stress",
+    "fc": "stress", "fy": "stress", "fy_trans": "stress", "ext_fye": "stress",
     "Ec": "stress", "Es": "stress", "fpu": "stress", "fpy": "stress",
     "Ept": "stress", "fpe": "stress", "fci": "stress",
     "wc": "unit_weight",

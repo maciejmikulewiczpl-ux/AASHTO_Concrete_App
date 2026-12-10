@@ -15,7 +15,7 @@ import calc_engine
 import mphi_engine
 from batch.columns import INPUT_COLUMNS, INPUT_FIRST_DATA_ROW, RESULT_COLUMNS, unit_label
 from batch.form import from_engine
-from batch.inputs import inputs_from_form
+from batch.inputs import extreme_inputs, inputs_from_form
 from batch.project import build_project, state_from_form, write_project
 from batch.sheet_io import INPUT_UNITS, default_base_form, group_rows, parse_settings, read_tsv
 
@@ -56,7 +56,28 @@ def _fmt(v, kind: str, units: dict) -> str:
     return str(v).replace("\t", " ").replace("\r", " ").replace("\n", " ")
 
 
-def _calc_fields(res, rr, mp, demand, method, status_parts):
+def _crack_dc(rr):
+    s, lim = _num(rr.get("crackS")), _num(rr.get("crackSlim"))
+    if not rr.get("crackApplies") or s is None or lim is None:
+        return None
+    return math.inf if lim <= 0 else s / lim
+
+
+# Limit state of a row (CSI route): strength / extreme rows run flexure / shear / torsion only (extreme rows
+# with the Extreme Event overlay, batch.inputs.extreme_inputs), service rows crack control only. None (the
+# 'Rect & I' sheet, the TSV route) = strength + service, as before.
+STRENGTH, EXTREME, SERVICE = "Strength", "Extreme", "Service"
+_MPHI_AT_MS = ("mphi.service.Ieff", "calc.mphi_Ieff_Ig_service", "mphi.service.EI")
+_MPHI_AT_MU = ("mphi_u.service.Ieff", "calc.mphi_Ieff_Ig_Mu")
+_HIDDEN = {
+    STRENGTH: {c.source for c in RESULT_COLUMNS if c.group == "Crack control / service"} | set(_MPHI_AT_MS),
+    SERVICE: {c.source for c in RESULT_COLUMNS if c.group in ("Flexure", "Shear", "Torsion")} | set(_MPHI_AT_MU),
+}
+_HIDDEN[EXTREME] = _HIDDEN[STRENGTH]
+_STRENGTH_LIKE = (STRENGTH, EXTREME)
+
+
+def _calc_fields(res, rr, mp, demand, method, status_parts, limit=None):
     k = _METHOD_K[method]
     sh = res.get("shear", {})
     vr = rr.get(f"Vr{k}")
@@ -68,7 +89,9 @@ def _calc_fields(res, rr, mp, demand, method, status_parts):
                     _dc(demand["Mu"], abs(rr["Mr"]) if rr.get("Mr") is not None else None),
             "dc_V": _dc(demand["Vu"], vr),
             "dc_T": _dc(demand["Tu"], rr.get("Tr")),
-            "Pu": demand["Pu"], "Mu": demand["Mu"], "Vu": demand["Vu"], "Tu": demand["Tu"], "Tr": rr.get("Tr")}
+            "dc_crack": _crack_dc(rr),
+            "Pu": demand["Pu"], "Mu": demand["Mu"], "Vu": demand["Vu"], "Tu": demand["Tu"], "Tr": rr.get("Tr"),
+            "Ps": demand["Ps"], "Ms": demand["Ms"]}
     # φ at Pu from the P-M state at Pu; Mn at Pu = Mr/φ so that Mr = φ·Mn holds exactly on the sheet
     # (φ and Mn interpolated separately differ from the interpolated Mr by up to ~0.02% in the transition zone).
     eq = (res.get("flexure") or {}).get("pm_eq") or {}
@@ -86,30 +109,38 @@ def _calc_fields(res, rr, mp, demand, method, status_parts):
     svc = mp.get("service") or {}
     if svc.get("Ieff") is not None and mp.get("Ig"):
         calc["mphi_Ieff_Ig_service"] = svc["Ieff"] / mp["Ig"]
+    if limit == SERVICE:
+        calc.update(dc_M=None, dc_V=None, dc_T=None, long_dc=None, long_ok=None)
+    elif limit in _STRENGTH_LIKE:
+        calc["dc_crack"] = None
     for key in ("dc_M", "dc_V", "dc_T"):
         v = calc[key]
         if v == "inf" or (isinstance(v, float) and v > 1.0):
             status_parts.append(key)
-    if rr.get("pmOutside"):
-        status_parts.append("flexure NG: (Pu, Mu) beyond the opposite side of the P-M diagram")
-    elif rr.get("flexStatus") in ("NG", "MIN"):
-        status_parts.append("flexure " + rr["flexStatus"])
-    if rr.get("crackStatus") == "NG":
+    if limit != SERVICE:
+        if rr.get("pmOutside"):
+            status_parts.append("flexure NG: (Pu, Mu) beyond the opposite side of the P-M diagram")
+        elif rr.get("flexStatus") in ("NG", "MIN"):
+            status_parts.append("flexure " + rr["flexStatus"])
+    if limit not in _STRENGTH_LIKE and rr.get("crackStatus") == "NG":
         status_parts.append("crack control")
-    if rr.get("shearStatus") == "NG":
+    if limit not in _STRENGTH_LIKE and rr.get("crackFssOver"):
+        calc["warning"] = "Warning: fss > 0.6·fy (5.6.7 limit; not counted as NG)"
+    if limit != SERVICE and rr.get("shearStatus") == "NG":
         status_parts.append("shear (engine)")
     return calc
 
 
-def _run_section(sec, units, run):
+def _run_section(sec, units, run, limits=None):
     """-> list of per-row contexts {res, row, mphi, calc}. Raises on engine failure.
 
     Each row is run alone (calculate_all(inputs, [row], 0)): the engine's row results depend only on
     that row, so this equals the app's active-row result and avoids an all-rows loop per row
     (O(n^2) for sections with hundreds of load cases). M-phi results are cached per section on their
-    exact (moment, axial) inputs."""
+    exact (moment, axial) inputs. limits: per demand row, STRENGTH / SERVICE / None (both)."""
     inputs = inputs_from_form(sec.form, units)
     rows = [dict(d, Vp=0, x=None, dp=None, fpe=None, load_case="service_I_full") for d in sec.demands]
+    limits = limits or [None] * len(rows)
     m = run["mphi"]
     cache: dict = {}
 
@@ -127,25 +158,34 @@ def _run_section(sec, units, run):
         return cache[key]
 
     out = []
-    for demand in rows:
-        res = calc_engine.calculate_all(inputs, [demand], 0)
+    inputs_x = extreme_inputs(inputs) if EXTREME in limits else None
+    for demand, limit in zip(rows, limits):
+        res = calc_engine.calculate_all(inputs_x if limit == EXTREME else inputs, [demand], 0)
         rr = res["row_results"][0]
+        skip_ms = not run.get("ieff_at_ms", True) and bool(demand["Ms"] or demand["Ps"])
         try:
-            mp = mphi(demand["Ms"], demand["Ps"])
+            mp = mphi(0.0, 0.0) if skip_ms else mphi(demand["Ms"], demand["Ps"])
         except Exception as e:  # M-phi problems are notes, never a section failure
             mp = {"available": False, "reason": f"M-phi failed: {e}"}
         if not mp.get("available", False):
             mp = {"available": False, "reason": mp.get("reason", "")}
-        mp_u = _mphi_at_mu(demand, mphi) if mp.get("available") and run.get("ieff_at_mu", True) else {}
+        ref = mp  # section M-phi (availability, Ig) for Ieff at Mu
+        if skip_ms:  # Settings 'Ieff at Ms' = FALSE: no curve at this row's Ms / Ps (crack control unaffected)
+            mp = {"available": False, "reason": "Ieff at Ms switched off (Settings)"}
+        mp_u = (_mphi_at_mu(demand, mphi) if ref.get("available") and run.get("ieff_at_mu", True)
+                and limit != SERVICE else {})
         parts = []
-        calc = _calc_fields(res, rr, mp, demand, run["shearCapacityMethod"], parts)
+        calc = _calc_fields(res, rr, mp, demand, run["shearCapacityMethod"], parts, limit)
+        calc["limit_state"] = limit
         ieff_u = (mp_u.get("service") or {}).get("Ieff")
-        if ieff_u is not None and mp.get("Ig"):
-            calc["mphi_Ieff_Ig_Mu"] = ieff_u / mp["Ig"]
+        if ieff_u is not None and ref.get("Ig"):
+            calc["mphi_Ieff_Ig_Mu"] = ieff_u / ref["Ig"]
         if mp_u.get("error"):
             calc["mphi_note"] = "; ".join(x for x in (calc["mphi_note"], mp_u["error"]) if x)
         calc["status"] = "NG" if parts else "OK"
         calc["message"] = ("Not satisfied: " + ", ".join(parts)) if parts else ""
+        if calc.get("warning"):
+            calc["message"] = "; ".join(x for x in (calc["message"], calc["warning"]) if x)
         if mp_u.get("error"):
             calc["message"] = "; ".join(x for x in (calc["message"], "Ieff at Mu: " + mp_u["error"]) if x)
         row_ctx = dict(rr)
@@ -177,11 +217,7 @@ def _num(v) -> float | None:
 
 
 def _crack_ratio(ctx):
-    row = ctx.get("row") or {}
-    s, lim = _num(row.get("crackS")), _num(row.get("crackSlim"))
-    if not row.get("crackApplies") or s is None or lim is None:
-        return None
-    return math.inf if lim <= 0 else s / lim
+    return _num(ctx["calc"].get("dc_crack"))
 
 
 # Measures that pick the governing rows kept in the project ("Project rows = governing").
@@ -236,10 +272,14 @@ def run_batch(inputs_tsv: str, settings_tsv: str, results_tsv: str, progress_pat
 
 def run_rows(rows: list[list[str]], settings_rows: list[list[str]], progress_path: str | None = None,
              default_project_path: str | None = None,
-             groups: dict[int, str] | None = None) -> tuple[list[list[str]], dict]:
+             groups: dict[int, str] | None = None,
+             limit_states: dict[int, str] | None = None) -> tuple[list[list[str]], dict]:
     """Inputs rows (header + data, as strings) and Settings rows -> (Results lines, summary).
     Results lines: header, units, then one line per input data row (blank rows stay blank).
-    groups: {input row number: bent label} for 'Project rows = governing' (default: the Section ID)."""
+    groups: {input row number: bent label} for 'Project rows = governing' (default: the Section ID).
+    limit_states: {input row number: STRENGTH / SERVICE}; such a row runs and shows only that limit
+    state's checks (other rows: both)."""
+    limit_states = limit_states or {}
     settings_form, units, run = parse_settings(settings_rows)  # units: Results display only
     sections, errors = group_rows(rows, default_base_form(settings_form, INPUT_UNITS), INPUT_UNITS)
 
@@ -255,7 +295,7 @@ def run_rows(rows: list[list[str]], settings_rows: list[list[str]], progress_pat
     for n, sec in enumerate(sections, 1):
         _write_progress(progress_path, f"{n}/{len(sections)} {sec.id}")
         try:
-            ctxs = _run_section(sec, INPUT_UNITS, run)
+            ctxs = _run_section(sec, INPUT_UNITS, run, [limit_states.get(rn) for rn in sec.row_numbers])
         except Exception as e:
             msg = f"engine error: {e}"
             bad_ids.setdefault(sec.id, []).append(msg)
@@ -273,10 +313,12 @@ def run_rows(rows: list[list[str]], settings_rows: list[list[str]], progress_pat
     states = {}
     n_project_rows = 0
     for sid, (sec, pairs) in ran.items():
-        demands = sec.demands
+        # Extreme rows go to the project as the page's Extreme demands (PuE..TuE), Strength cells 0
+        demands = [dict(d, Pu=0, Mu=0, Vu=0, Tu=0, PuE=d["Pu"], MuE=d["Mu"], VuE=d["Vu"], TuE=d["Tu"])
+                   if limit_states.get(rn) == EXTREME else d for d, rn in zip(sec.demands, sec.row_numbers)]
         if keep is not None:
             kept = {rn for rn, _ in pairs if rn in keep} or {_worst_row(pairs)}
-            demands = [d for d, (rn, _) in zip(sec.demands, pairs) if rn in kept]
+            demands = [d for d, (rn, _) in zip(demands, pairs) if rn in kept]
         n_project_rows += len(demands)
         states[sid] = state_from_form(sec.form, demands, INPUT_UNITS)
 
@@ -300,7 +342,9 @@ def run_rows(rows: list[list[str]], settings_rows: list[list[str]], progress_pat
             ctx = {"calc": {"status": "ERROR", "message": "; ".join(msgs)}}
         ctx["calc"]["section_id"] = sid
         ctx["calc"]["input_row"] = str(row_no)
-        lines.append([_fmt(_get(ctx, c.source), c.kind, units) for c in RESULT_COLUMNS])
+        hide = _HIDDEN.get(ctx["calc"].get("limit_state"), ())
+        lines.append(["" if c.source in hide else _fmt(_get(ctx, c.source), c.kind, units)
+                      for c in RESULT_COLUMNS])
 
     summary = {"sections": len(sections) + len({e.section_id for e in errors if e.section_id} - {s.id for s in sections}),
                "rows": n_rows, "errors": n_err, "project": None, "project_error": "",
