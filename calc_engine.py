@@ -232,6 +232,13 @@ def phi_flex_overrides(I):
     return fo.get("phi_c_f"), fo.get("phi_f_f")
 
 
+def fy_flex(I):
+    """Longitudinal yield for flexural strength only (Mn, P-M curve, Pn_max): the optional input 'fy_flex'
+    (batch "Flexure: expected steel yield", 68/60*fy, 2026-12-09) or fy_long. Strain limits (ecl/etl),
+    crack control and the Eq. 5.7.3.6.3-1 longitudinal check always use the specified fy_long."""
+    return I.get("fy_flex") or I["fy_long"]
+
+
 def vp_effective(I, Vp):
     """M7 (2026-12-04, user decision): vp_mode "beneficial" (default) uses the row Vp as entered (positive =
     resisting, Art. 5.7.3.3; a negative entry stays detrimental); "ignore" takes Vp = 0."""
@@ -502,7 +509,7 @@ def build_pm_curve(I, comp_face="top"):
     """Build factored P-M interaction diagram data (40-point sweep).
     Supports multiple reinforcement rows per face.
     comp_face: 'top' for sagging, 'bottom' for hogging."""
-    fc, fy_long, Es, Ept = I["fc"], I["fy_long"], I["Es"], I["Ept"]
+    fc, fy_long, Es, Ept = I["fc"], fy_flex(I), I["Es"], I["Ept"]
     fpu, fpy, ecl = I["fpu"], I["fpy"], I["ecl"]
     alpha1, beta1, k_pt, etl = I["alpha1"], I["beta1"], I["k_pt"], I["etl"]
     fpe = I.get("fpe", 0)
@@ -884,7 +891,7 @@ def build_pm_curve(I, comp_face="top"):
 
 def compute_pm_key_points(I, pm_curve, comp_face="top", Pu=0):
     """Compute key named points on the PM curve with detailed calculation steps."""
-    fc, fy_long, Es = I["fc"], I["fy_long"], I["Es"]
+    fc, fy_long, Es = I["fc"], fy_flex(I), I["Es"]
     alpha1, beta1 = I["alpha1"], I["beta1"]
     ecl, etl = I["ecl"], I["etl"]
     b, h, bw = I["b"], I["h"], I["bw"]
@@ -1306,7 +1313,7 @@ def compute_pm_key_points(I, pm_curve, comp_face="top", Pu=0):
 
 def build_pm_curve_display(I, comp_face="top"):
     """Build the 20-point P-M curve used for the display table (with Pn_max row)."""
-    fc, fy_long, Es, Ept = I["fc"], I["fy_long"], I["Es"], I["Ept"]
+    fc, fy_long, Es, Ept = I["fc"], fy_flex(I), I["Es"], I["Ept"]
     fpu, fpy, ecl = I["fpu"], I["fpy"], I["ecl"]
     alpha1, beta1, k_pt, etl = I["alpha1"], I["beta1"], I["k_pt"], I["etl"]
     has_pt = I["hasPT"]
@@ -1543,7 +1550,7 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
       Positive Mu -> top in compression, bottom in tension (sagging)
       Negative Mu -> bottom in compression, top in tension (hogging)
     """
-    fc, fy_long, Es, Ept = I["fc"], I["fy_long"], I["Es"], I["Ept"]
+    fc, fy_long, Es, Ept = I["fc"], fy_flex(I), I["Es"], I["Ept"]
     fpu, fpy, ecl = I["fpu"], I["fpy"], I["ecl"]
     alpha1, beta1, k_pt, etl = I["alpha1"], I["beta1"], I["k_pt"], I["etl"]
     is_rect, b, h, bw = I["isRect"], I["b"], I["h"], I["bw"]
@@ -1610,7 +1617,7 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
         c_trial = numer_with / denom_R if denom_R > 0 else 0.01
         if c_trial <= 0:
             c_trial = 0.01
-        comp_steel_yields = (c_trial >= 3 * d_s_comp) and (fy_long <= 60)
+        comp_steel_yields = (c_trial >= 3 * d_s_comp) and (I["fy_long"] <= 60)
 
         if comp_steel_yields:
             c = c_trial
@@ -1623,7 +1630,7 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
             if c <= 0:
                 c = 0.01
             na_breakdown.add(f"Trial c with A's·fy_long: c = {fmt_num(c_trial, 4)} in",
-                            f"c ≥ 3·d's = {fmt_num(3*d_s_comp, 3)}? {'YES' if c_trial >= 3*d_s_comp else 'NO'}, fy_long ≤ 60? {'YES' if fy_long <= 60 else 'NO'} → A's excluded",
+                            f"c ≥ 3·d's = {fmt_num(3*d_s_comp, 3)}? {'YES' if c_trial >= 3*d_s_comp else 'NO'}, fy_long ≤ 60? {'YES' if I['fy_long'] <= 60 else 'NO'} → A's excluded",
                             c_trial, "in")
             na_breakdown.add(f"Re-solve c without A's",
                             f"c = ({fmt_num(As, 2)}·{fmt_num(fy_long, 0)} + {fmt_num(Aps, 2)}·{fmt_num(fpu, 0)}) / {fmt_num(denom_R, 2)}",
@@ -1729,6 +1736,10 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
 
     # ── Mn (pure bending) ──
     mn_breakdown = EqBreakdown("Moment Capacity (Mn at Pu = 0)")
+    if fy_long != I["fy_long"]:
+        mn_breakdown.add(f"fy (flexure) = expected yield = {fmt_num(fy_long, 1)} ksi",
+                         f"specified fy = {fmt_num(I['fy_long'], 1)} ksi kept for φ strain limits, crack control "
+                         "and the longitudinal (shear/torsion) check", fy_long, "ksi")
 
     # Compression steel contribution to Mn (AASHTO Eq. 5.6.3.2.2-1):
     # Mn = As·fy_long·(ds−a/2) + Aps·fps·(dp−a/2) + A's·f's·(a/2 − d's)
@@ -1923,7 +1934,7 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
     ck_n, ck_db, ck_s, ck_note = crack_layer(I, "bot" if Ms >= 0 else "top")
     dc = cover + (I["shBar_d"] if I["Av"] > 0 else 0) + ck_db / 2
     beta_s = 1 + dc / (0.7 * (h - dc)) if (h - dc) > 0 else 1
-    fss_simp = 0.6 * fy_long
+    fss_simp = 0.6 * I["fy_long"]
     s_crack = (700 * gamma_e) / (beta_s * fss_simp) - 2 * dc if (beta_s * fss_simp) > 0 else 0
     # Crack-mode toggle (AASHTO 5.6.7-1): user chooses whether spacing limit uses
     # the capped 0.6*fy shortcut or the actual cracked-section fss (computed below).
@@ -2025,7 +2036,7 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
         fss_used, s_crack = fss_simp, s_crack_capped
     crack_f_t, crack_applies_v = crack_applies(I, Ms, Ps, fr)
     crack_ok = (not crack_applies_v) or (s_As <= 0) or (
-        s_crack > 0 and ck_s <= s_crack and fss_actual <= 0.6 * fy_long)
+        s_crack > 0 and ck_s <= s_crack and fss_actual <= 0.6 * I["fy_long"])
 
     # Full equation breakdown for the crack-control report
     breakdown_crack = EqBreakdown("Crack Control per AASHTO 5.6.7")
@@ -2038,7 +2049,7 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
         "crack distribution factor (Eq. 5.6.7-2)",
         beta_s, "")
     breakdown_crack.add(
-        f"fss,capped = 0.6·fy = 0.6·{fmt_num(fy_long, 1)}",
+        f"fss,capped = 0.6·fy = 0.6·{fmt_num(I['fy_long'], 1)}",
         "simplified rebar stress shortcut",
         fss_simp, "ksi")
     breakdown_crack.add(
@@ -3255,7 +3266,7 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
     `dr_row` (optional): the full demand-row dict. Currently used to read the
     row's `load_case` for the per-row PT service-stress check (AASHTO 5.9.2.3).
     """
-    fc, fy_long, Es, Ept = I["fc"], I["fy_long"], I["Es"], I["Ept"]
+    fc, fy_long, Es, Ept = I["fc"], fy_flex(I), I["Es"], I["Ept"]
     fy_trans = I["fy_trans"]
     fpu, fpy, ecl = I["fpu"], I["fpy"], I["ecl"]
     alpha1, beta1, k_pt, etl = I["alpha1"], I["beta1"], I["k_pt"], I["etl"]
@@ -3526,7 +3537,7 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
     ck_n_r, ck_db_r, ck_s_r, _ck_note_r = crack_layer(I, "bot" if Ms >= 0 else "top")
     dc = cover + (I["shBar_d"] if I["Av"] > 0 else 0) + ck_db_r / 2
     beta_s_val = 1 + dc / (0.7 * (h - dc)) if (h - dc) > 0 else 1
-    fss_simp = 0.6 * fy_long
+    fss_simp = 0.6 * I["fy_long"]
     s_crack_val = (700 * gamma_e) / (beta_s_val * fss_simp) - 2 * dc if (beta_s_val * fss_simp) > 0 else 0
     fr_ck = 0.24 * I.get("lam", 1.0) * math.sqrt(fc) if fc > 0 else 0
     crack_f_t_r, crack_applies_r = crack_applies(I, Ms, Ps, fr_ck)
@@ -3565,7 +3576,7 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
         if Icr_c > 0:
             fss_act = ((M_serv_c + addlBM_c) * (s_ds_r - c_cr_c) / Icr_c * n_mod
                        + Ps / (nAs_c + nAps_c + A_conc_c) * n_mod)
-        if fss_act > 0.6 * fy_long:
+        if fss_act > 0.6 * I["fy_long"]:
             crack_status = "NG"
         if (I.get("crack_mode") or "capped") == "actual":
             s_crack_val = ((700 * gamma_e) / (beta_s_val * fss_act) - 2 * dc) if fss_act > 0 else s_crack_val
@@ -3674,7 +3685,7 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
     ld_M_row = abs(Mu) / (dv * phi_f_row) if (dv * phi_f_row) > 0 else 0
     # φ for the Nu term is sign-dependent, as in do_shear (audit D1)
     ld_N_row = 0.5 * Pu / (phi_c_row if Pu < 0 else phi_f_row)
-    long_cap_row = As * fy_long + (Aps_tens * fps_calc if Aps_tens > 0 else 0)
+    long_cap_row = As * I["fy_long"] + (Aps_tens * fps_calc if Aps_tens > 0 else 0)
 
     # Torsion longitudinal component (SRSS per 5.7.3.6.3)
     if torsion_consider_row and tors_Ao > 0:

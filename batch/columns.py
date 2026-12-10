@@ -116,6 +116,11 @@ SETTINGS_ROWS: list[Col] = [
     _c("Override unit weight wc", "wc_ovr", "bool", ALL, False, default=False, group="Materials"),
     _c("Unit weight wc", "wc", "unit_weight", ALL, False, default="0.145", group="Materials",
        note="Used only when the override is TRUE"),
+    _c("Flexure: expected steel yield", "flex_exp_s", "bool", ALL, False, default=False, group="Materials",
+       note="TRUE = Mn, P-M curve and Pn_max use fye = 68/60·fy (A706 expected, same rule as 'M-φ expected "
+            "steel'). Specified fy stays in the φ strain limits, crack control and the shear/torsion "
+            "longitudinal-steel check. Not an AASHTO BDS strength provision - use for Extreme Event / "
+            "capacity checks per project criteria."),
     _c("φ for shear (φv)", "phi_v", "dimensionless", ALL, False, default="0.9", group="Factors"),
     _c("Exposure factor γe", "gamma_e", "choice", ALL, False, ("1.00", "0.75"), "0.75", group="Factors",
        note="1.00 = Class 1 exposure, 0.75 = Class 2 exposure"),
@@ -129,8 +134,14 @@ _FACTOR_LABELS = {"phi_v_f": "φv", "phi_f_f": "φf", "phi_c_f": "φc", "gamma_e
                   "lambda_duct_f": "λduct", "gamma1_f": "γ1", "gamma2_f": "γ2", "gamma3_f": "γ3",
                   "alpha1_f": "α1", "beta1_f": "β1"}
 _FACTOR_DEFAULTS = {"phi_c_f": "0.75", "gamma1_f": "1.6", "gamma2_f": "1.1"}
+_FACTOR_NOTES = {k: "Flexure / axial resistance factor. Extreme Event: may be overridden to 1.0 (Art. 1.3.2.1, as "
+                    "quoted in Art. 5.12.5.3.4b: resistance factor for concrete design = 1.0). Exception: Art. "
+                    "5.5.5.2 sends columns in Seismic Zones 2-4 to Arts. 5.11.3 / 5.11.4.1.2 for modified φ "
+                    "(e.g. 0.9 for biaxial column checks)."
+                 for k in ("phi_f_f", "phi_c_f")}
 for _k, _lab in _FACTOR_LABELS.items():
-    SETTINGS_ROWS.append(_c(f"Override {_lab}", _k + "_ovr", "bool", ALL, False, default=False, group="Factor overrides"))
+    SETTINGS_ROWS.append(_c(f"Override {_lab}", _k + "_ovr", "bool", ALL, False, default=False, group="Factor overrides",
+                            note=_FACTOR_NOTES.get(_k, "")))
     SETTINGS_ROWS.append(_c(f"{_lab} value", _k + "_ovr_val", "dimensionless", ALL, False,
                             default=_FACTOR_DEFAULTS.get(_k, ""), group="Factor overrides"))
 SETTINGS_ROWS += [
@@ -147,10 +158,14 @@ SETTINGS_ROWS += [
     _c("Project file", "project_path", "text", ALL, False, default="", group="Run",
        note="Blank = <workbook name>.aashto.json next to the workbook"),
     _c("Overwrite project file", "overwrite_project", "bool", ALL, False, default=True, group="Run"),
+    _c("Project rows", "project_rows", "choice", ALL, False, ("all", "governing"), "all", group="Run",
+       note="Demand rows written to the app project file (the Results sheet always lists every row). "
+            "all = every row; governing = per bent (Section ID when Bent is blank) the worst row for flexure, "
+            "shear, torsion, crack control (s/s,max) and longitudinal steel D/C, plus every NG row"),
 ]
 
 RUN_KEYS = ("shear_method", "mphi_model", "mphi_exp_c", "mphi_exp_s", "ieff_at_mu", "project_path", "overwrite_project",
-            "unit_force", "unit_length")
+            "project_rows", "unit_force", "unit_length")
 # Settings labels of older workbooks (before 2026-12-03 the units also applied to the inputs)
 LEGACY_SETTING_LABELS = {"Force unit": "unit_force", "Length unit": "unit_length"}
 

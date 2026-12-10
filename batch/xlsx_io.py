@@ -9,10 +9,16 @@ from __future__ import annotations
 import math
 import os
 import re
+import zipfile
 from typing import NamedTuple
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.comments import Comment
+from openpyxl.packaging.manifest import Manifest
+from openpyxl.packaging.relationship import get_dependents, get_rels_path
+from openpyxl.packaging.workbook import WorkbookPackage
+from openpyxl.reader.excel import _find_workbook_part
+from openpyxl.xml.functions import fromstring
 from openpyxl.formatting.rule import CellIsRule, FormulaRule
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
@@ -152,6 +158,25 @@ def _upgrade_layout(wb) -> None:
                 ws.cell(r, 4).value = s.note
             elif label in by_label and by_label[label].kind in UNIT_KINDS:
                 ws.cell(r, 3).value = _unit_formula(by_label[label].kind)
+        present = {ws.cell(r, 1).value for r in range(C.SETTINGS_FIRST_ROW, ws.max_row + 1)}
+        missing = [s for s in C.SETTINGS_ROWS if s.header not in present]
+        if missing:
+            r = ws.max_row + 2
+            ws.cell(r, 1, "Added by app update (blank / FALSE = previous behaviour)").font = \
+                Font(bold=True, color=GROUP_TEXT)
+            for r, s in enumerate(missing, r + 1):
+                ws.cell(r, 1, s.header).alignment = Alignment(indent=1, vertical="center")
+                cell = ws.cell(r, 2)
+                if s.kind == "bool":
+                    cell.value = bool(s.default)
+                elif s.kind not in UNIT_KINDS and _default_text(s):
+                    cell.number_format = "@"
+                    cell.value = _default_text(s)
+                cell.fill = _fill(INPUT_FILL)
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+                if _unit_formula(s.kind):
+                    ws.cell(r, 3, _unit_formula(s.kind))
+                ws.cell(r, 4, s.note or "").font = Font(color=NOTE_TEXT)
     for sheet in (SHEET_RI, SHEET_CIRC):
         if sheet not in wb.sheetnames:
             continue
@@ -205,8 +230,8 @@ def _apply_dropdowns(wb) -> None:
             s = by_label.get(ws.cell(r, 1).value)
             if s is not None:
                 targets["Settings"].append((f"B{r}", s))
-                if s.note and s.kind == "choice" and not ws.cell(r, 4).value:
-                    ws.cell(r, 4, s.note)  # older workbooks: explain the choices
+                if s.note and not ws.cell(r, 4).value:
+                    ws.cell(r, 4, s.note)  # older workbooks: explain the setting
     lr = C.INPUT_FIRST_DATA_ROW + N_DATA_ROWS - 1
     for sheet in (SHEET_RI, SHEET_CIRC):
         if sheet not in targets:
@@ -573,7 +598,10 @@ def _read(path: str) -> _Job:
         ws = wb["Settings"]
         settings = [[_text(v) for v in row] for row in ws.iter_rows(
             min_row=C.SETTINGS_FIRST_ROW - 1, max_col=2, values_only=True)]
-        units = parse_settings(settings)[1]
+        settings_form, units = parse_settings(settings)[:2]
+        if settings_form.get("flex_exp_s") is True:
+            notes.append("Flexure: expected steel yield = TRUE - Mn, Mr, P-M and Pn_max use fye = 68/60·fy; "
+                         "φ strain limits, crack control and the longitudinal-steel check use the specified fy.")
         for row in settings:
             lab, val = (row + ["", ""])[:2]
             if lab.strip() in C.LEGACY_SETTING_LABELS and val.strip().lower() not in ("", "kip", "in"):
@@ -709,6 +737,7 @@ def write_results(path: str, lines: list[list[str]], meta: list | None = None, n
 
     lines = [pick(n, line) for n, line in enumerate(lines)]
     wb = load_workbook(path)
+    _relink_external_books(wb, path)
     if "Results" in wb.sheetnames:
         idx = wb.sheetnames.index("Results")
         del wb["Results"]
@@ -770,6 +799,36 @@ def write_results(path: str, lines: list[list[str]], meta: list | None = None, n
         wb.save(path)
     except PermissionError:
         raise WorkbookLocked(f"Cannot write {os.path.basename(path)} - close it in Excel and run again") from None
+
+
+def _relink_external_books(wb, path: str) -> None:
+    """Keep links to other workbooks (e.g. CSI Forces formulas pointing at an extractor file) valid
+    through the openpyxl round trip. openpyxl keeps only the FIRST relationship of each external-link
+    part, but Excel may write several and point <externalBook r:id> at a later one (seen with OneDrive
+    paths); the re-saved file then has a dangling r:id and Excel refuses to open it."""
+    links = [ln for ln in getattr(wb, "_external_links", []) if ln.externalBook is not None]
+    if not links:
+        return
+    try:
+        with zipfile.ZipFile(path) as z:
+            manifest = Manifest.from_tree(fromstring(z.read("[Content_Types].xml")))
+            wb_part = _find_workbook_part(manifest).PartName[1:]
+            wb_rels = get_dependents(z, get_rels_path(wb_part)).to_dict()
+            refs = WorkbookPackage.from_tree(fromstring(z.read(wb_part))).externalReferences
+            parts = [wb_rels[r.id].Target for r in refs if r.id in wb_rels]
+            for link, part in zip(wb._external_links, parts):
+                if link.externalBook is None:
+                    continue
+                match = next((r for r in get_dependents(z, get_rels_path(part)) if r.Id == link.externalBook.id),
+                             None)
+                if match is not None:
+                    link.file_link = match
+    except (KeyError, ValueError, TypeError, zipfile.BadZipFile):
+        pass
+    # Fallback (and repair of a file already saved with the mismatch): point the book at the kept rel.
+    for link in links:
+        if link.file_link is not None and link.externalBook.id != link.file_link.Id:
+            link.externalBook.id = link.file_link.Id
 
 
 def _dc_value(v: str):
@@ -908,7 +967,8 @@ def run_workbook(path: str) -> dict:
         if len(s) > 1 and s[0].strip().lower() == "project file" and s[1].strip():
             if not os.path.isabs(s[1].strip()):
                 s[1] = os.path.join(folder, s[1].strip())
-    lines, summary = run_rows(rows, settings, None, os.path.splitext(path)[0] + ".aashto.json")
+    lines, summary = run_rows(rows, settings, None, os.path.splitext(path)[0] + ".aashto.json",
+                              {C.INPUT_FIRST_DATA_ROW + i: m["bent"] for i, m in enumerate(job.meta) if m.get("bent")})
     _relabel(lines, labels)
     write_results(path, lines, job.meta, job.notes, job.map_counts)
     summary["notes"] = job.notes

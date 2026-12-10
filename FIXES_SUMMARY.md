@@ -2,6 +2,14 @@
 
 ---
 
+## Excel batch: expected steel yield for flexure + φ Extreme Event note — 2026-12-09 (BT4)
+
+User request + decisions 2026-12-09: Settings row "Flexure: expected steel yield" (`flex_exp_s`, default FALSE). TRUE sends `fy_flex = 68/60·fy` (`mphi_engine.FYE_RATIO`) to the engine; `calc_engine.fy_flex(I)` feeds it to Mn, Mr, the P–M curve and Pn,max (rect/I and circular). ε<sub>cl</sub>/ε<sub>tl</sub>, crack control (0.6·fy) and the Eq. 5.7.3.6.3-1 longitudinal check keep the specified fy. When TRUE the Mn breakdown and the Results notes say so. Without `fy_flex` results are unchanged (`test_rect_i_unchanged` passes untouched). The "Override φf" / "Override φc" Settings rows now carry a note: Extreme Event φ = 1.0 per Art. 1.3.2.1 as quoted in Art. 5.12.5.3.4b (verified in the BDS-10 Ch. 5 text), except columns in Seismic Zones 2–4 (Art. 5.5.5.2 → 5.11.3 / 5.11.4.1.2). Older workbooks: the run appends missing Settings rows and fills empty notes. Same option in the app (user request 2026-12-09): Materials tab checkbox "Flexure: expected yield" (`flex_exp_s`) → `gatherInputs` / `buildInputsFromState` send `fy_flex`; saved and restored with the section state; `batch/project.py` writes it so a batch project opens with the same results. Tests: `tests/test_fy_flex.py`, `tests/test_batch_xlsx.py::test_flexure_expected_yield_setting`, parity case `flexure_expected_yield` (node).
+
+## Excel batch: workbook with links to another workbook would not open after the run — 2026-12-09
+
+A batch workbook whose CSI Forces formulas reference another workbook (e.g. the extractor results file) ran without errors but Excel could not open it afterwards. openpyxl 3.1.5 keeps only the first relationship of each external-link part, but Excel can write several (seen with OneDrive paths) and point `<externalBook r:id>` at a later one, so the re-saved file had a dangling `r:id`. `batch/xlsx_io._relink_external_books` (called in `write_results`) re-attaches each link to the relationship its `externalBook` references, or aligns the id with the kept relationship when the file was already saved with the mismatch. Pinned by `tests/test_batch_xlsx.py::test_external_link_relationship_survives_run`.
+
 ## Crack control: actual bar spacing vs Eq. 5.6.7-1, 0.8 fr scope, single bar — 2026-12-04 (F5b, D-C1)
 
 The crack-control status never compared the actual spacing of the layer closest to the tension face with the

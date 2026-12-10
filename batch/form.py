@@ -13,7 +13,7 @@ FORM_DEFAULTS: dict[str, str | bool] = {
     "ag": "0.75", "lambda": "1", "phi_v": "0.9", "gamma_e": "0.75", "K1": "1.0",
     "wc": "0.145", "wc_ovr": False, "Ec": "0", "Ec_ovr": False, "fpy": "243", "fpy_ovr": False,
     "ecl": "0.002", "ecl_ovr": False, "etl": "0.005", "etl_ovr": False,
-    "fy_ovr": False, "fy_trans_ovr": False,
+    "fy_ovr": False, "fy_trans_ovr": False, "flex_exp_s": False,
     "codeEdition": "CA", "sectionClass": "NP", "astm_spec": "A615_60", "concType": "NORMAL",
     # Section
     "sectionType": "RECTANGULAR", "memberType": "BEAM",

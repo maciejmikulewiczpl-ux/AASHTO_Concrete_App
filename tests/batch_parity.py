@@ -43,6 +43,7 @@ CASES = [
     ("torsion_add_bar", {"at_add_bar": "5", "at_add_s": "6"}, KIP_IN),
     ("overrides_wc_Ec_fy", {"wc_ovr": True, "wc": "0.15", "Ec_ovr": True, "Ec": "4500", "fy_ovr": True,
                             "fy": "65", "K1": "0.9"}, KIP_IN),
+    ("flexure_expected_yield", {"flex_exp_s": True, "fy": "60"}, KIP_IN),
 ]
 
 

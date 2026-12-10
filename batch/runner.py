@@ -170,6 +170,52 @@ def _mphi_at_mu(demand, mphi) -> dict:
     return {"service": r.get("service")}
 
 
+def _num(v) -> float | None:
+    if v == "inf":
+        return math.inf
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _crack_ratio(ctx):
+    row = ctx.get("row") or {}
+    s, lim = _num(row.get("crackS")), _num(row.get("crackSlim"))
+    if not row.get("crackApplies") or s is None or lim is None:
+        return None
+    return math.inf if lim <= 0 else s / lim
+
+
+# Measures that pick the governing rows kept in the project ("Project rows = governing").
+GOVERNING_MEASURES = (
+    ("flexure", lambda c: _num(c["calc"].get("dc_M"))),
+    ("shear", lambda c: _num(c["calc"].get("dc_V"))),
+    ("torsion", lambda c: _num(c["calc"].get("dc_T"))),
+    ("crack control", _crack_ratio),
+    ("longitudinal steel", lambda c: _num(c["calc"].get("long_dc"))),
+)
+
+
+def governing_rows(entries) -> set:
+    """entries: (row_no, group, ctx) in input order -> row numbers to keep in the project: per group the
+    first row with the largest value of each GOVERNING_MEASURES measure, plus every NG row."""
+    keep, best = set(), {}
+    for row_no, group, ctx in entries:
+        if ctx["calc"].get("status") == "NG":
+            keep.add(row_no)
+        for name, measure in GOVERNING_MEASURES:
+            v = measure(ctx)
+            if v is not None and ((group, name) not in best or v > best[(group, name)][0]):
+                best[(group, name)] = (v, row_no)
+    return keep | {r for _, r in best.values()}
+
+
+def _worst_row(pairs) -> int:
+    """Row with the largest value of any governing measure (the first row when none has one)."""
+    def score(ctx):
+        vals = [v for v in (m(ctx) for _, m in GOVERNING_MEASURES) if v is not None]
+        return max(vals) if vals else -math.inf
+    return max(pairs, key=lambda p: score(p[1]))[0]
+
+
 def _write_progress(path, text):
     if not path:
         return
@@ -189,9 +235,11 @@ def run_batch(inputs_tsv: str, settings_tsv: str, results_tsv: str, progress_pat
 
 
 def run_rows(rows: list[list[str]], settings_rows: list[list[str]], progress_path: str | None = None,
-             default_project_path: str | None = None) -> tuple[list[list[str]], dict]:
+             default_project_path: str | None = None,
+             groups: dict[int, str] | None = None) -> tuple[list[list[str]], dict]:
     """Inputs rows (header + data, as strings) and Settings rows -> (Results lines, summary).
-    Results lines: header, units, then one line per input data row (blank rows stay blank)."""
+    Results lines: header, units, then one line per input data row (blank rows stay blank).
+    groups: {input row number: bent label} for 'Project rows = governing' (default: the Section ID)."""
     settings_form, units, run = parse_settings(settings_rows)  # units: Results display only
     sections, errors = group_rows(rows, default_base_form(settings_form, INPUT_UNITS), INPUT_UNITS)
 
@@ -203,7 +251,7 @@ def run_rows(rows: list[list[str]], settings_rows: list[list[str]], progress_pat
         if e.section_id:
             bad_ids.setdefault(e.section_id, []).append(e.message)
 
-    states = {}
+    ran = {}
     for n, sec in enumerate(sections, 1):
         _write_progress(progress_path, f"{n}/{len(sections)} {sec.id}")
         try:
@@ -215,7 +263,22 @@ def run_rows(rows: list[list[str]], settings_rows: list[list[str]], progress_pat
             continue
         for row_no, ctx in zip(sec.row_numbers, ctxs):
             by_row[row_no] = ctx
-        states[sec.id] = state_from_form(sec.form, sec.demands, INPUT_UNITS)
+        ran[sec.id] = (sec, list(zip(sec.row_numbers, ctxs)))
+
+    keep = None
+    if run.get("project_rows") == "governing":
+        groups = groups or {}
+        keep = governing_rows((rn, groups.get(rn) or sid, ctx) for sid, (_, pairs) in ran.items()
+                              for rn, ctx in pairs)
+    states = {}
+    n_project_rows = 0
+    for sid, (sec, pairs) in ran.items():
+        demands = sec.demands
+        if keep is not None:
+            kept = {rn for rn, _ in pairs if rn in keep} or {_worst_row(pairs)}
+            demands = [d for d, (rn, _) in zip(sec.demands, pairs) if rn in kept]
+        n_project_rows += len(demands)
+        states[sid] = state_from_form(sec.form, demands, INPUT_UNITS)
 
     # Output: one line per input data row, same order; blank lines stay blank.
     id_idx = next((i for i, h in enumerate(rows[0]) if h.strip().lower() ==
@@ -240,7 +303,8 @@ def run_rows(rows: list[list[str]], settings_rows: list[list[str]], progress_pat
         lines.append([_fmt(_get(ctx, c.source), c.kind, units) for c in RESULT_COLUMNS])
 
     summary = {"sections": len(sections) + len({e.section_id for e in errors if e.section_id} - {s.id for s in sections}),
-               "rows": n_rows, "errors": n_err, "project": None, "project_error": ""}
+               "rows": n_rows, "errors": n_err, "project": None, "project_error": "",
+               "project_rows": n_project_rows}
     project_path = run.get("project_path") or default_project_path
     if states and project_path:
         run_opts = {"shearCapacityMethod": run["shearCapacityMethod"], "mphi": run["mphi"]}

@@ -11,6 +11,7 @@ import math
 import re
 
 from batch.form import BARS, FACTOR_KEYS, FIELD_KINDS, to_engine
+from mphi_engine import FYE_RATIO
 
 _FLOAT = re.compile(r"^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)")
 _INT = re.compile(r"^\s*([+-]?\d+)")
@@ -218,6 +219,7 @@ def inputs_from_form(form: dict, units: dict) -> dict:
         fci = F.pickF("pt_fci", fc)
 
     out = {"fc": fc, "fci": fci, "fy": fy, "fy_trans": fy_trans, "Ec": Ec, "wc": wc, "K1": K1,
+           "fy_flex": FYE_RATIO * fy if F.checked("flex_exp_s") else None,
            "concType": F.raw("concType"), "Es": Es, "fpu": fpu, "fpy": fpy, "Ept": Ept,
            "ecl": ecl, "etl": etl, "ecl_override": F.checked("ecl_ovr"),
            "etl_override": F.checked("etl_ovr"), "ag": ag, "lam": lam, "phi_v": phi_v,

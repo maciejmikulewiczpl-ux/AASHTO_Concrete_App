@@ -201,3 +201,53 @@ def test_project_not_overwritten_reported(tmp_path):
     inp, st, res = write_job(tmp_path, [row(**RECT)], {"project_path": str(p), "overwrite_project": "FALSE"})
     s = run_batch(inp, st, res)
     assert s["project"] is None and "exists" in s["project_error"] and p.read_text(encoding="utf-8") == "{}"
+
+
+def _ctx(status="OK", **calc):
+    return {"calc": dict(status=status, **calc), "row": {}}
+
+
+def test_governing_rows_per_group_ties_ng_and_inf():
+    from batch.runner import governing_rows
+    entries = [
+        (1, "A", _ctx(dc_M=0.8, dc_V=0.2)),
+        (2, "A", _ctx(dc_M=0.8, dc_V=0.5)),          # tie on flexure: first row (1) wins
+        (3, "A", _ctx(dc_M=0.1, dc_V=0.1)),          # governs nothing -> dropped
+        (4, "A", _ctx("NG", dc_M=0.1)),              # NG rows always kept
+        (5, "A", _ctx(dc_T="inf")),                  # zero torsion capacity governs torsion
+        (6, "B", _ctx(dc_M=0.3)),                    # other bent has its own governing rows
+        (7, "A", {"calc": {"status": "OK"}, "row": {"crackApplies": True, "crackS": 6, "crackSlim": 5}}),
+        (8, "A", _ctx(long_dc=0.4)),
+    ]
+    assert governing_rows(entries) == {1, 2, 4, 5, 6, 7, 8}
+
+
+GOV_ROWS = [row(**RECT, Tu=0), row(section_id="B1", Mu=500, Vu=90), row(section_id="B1", Mu=100, Vu=5),
+            row(section_id="B1", Mu=100, Vu=5, Tu=60), row(**dict(CIRC, Mu=2000))]
+
+
+def _gov_run(tmp_path, mode, groups=None):
+    from batch.runner import run_rows
+    p = tmp_path / f"{mode}.aashto.json"
+    settings = [["Setting", "Value"], [LAB["project_path"], str(p)], [LAB["ieff_at_mu"], "FALSE"],
+                [LAB["project_rows"], mode]]
+    lines, summary = run_rows([HDR] + GOV_ROWS, settings, groups=groups)
+    proj = json.loads(p.read_text(encoding="utf-8"))
+    return lines, summary, {k: [(d["Mu"], d["Vu"], d["Tu"]) for d in s["demandRows"]]
+                            for k, s in proj["sections"].items()}
+
+
+def test_project_rows_governing_keeps_worst_rows_results_unchanged(tmp_path):
+    lines_all, s_all, all_rows = _gov_run(tmp_path, "all")
+    lines_gov, s_gov, gov = _gov_run(tmp_path, "governing")
+    assert lines_gov == lines_all  # Results are never filtered
+    assert len(all_rows["B1"]) == 4 and s_all["project_rows"] == 5
+    assert gov["B1"] == [all_rows["B1"][i] for i in (0, 1, 3)]  # flexure, shear, torsion; row 3 dropped
+    assert gov["C1"] == all_rows["C1"] and s_gov["project_rows"] == 4
+
+
+def test_project_rows_governing_by_bent_keeps_worst_row_of_each_section(tmp_path):
+    """B1 and C1 in one bent: C1 governs nothing there but still keeps its single row in the project."""
+    groups = {C.INPUT_FIRST_DATA_ROW + i: "Bent 1" for i in range(len(GOV_ROWS))}
+    _, _, gov = _gov_run(tmp_path, "governing", groups)
+    assert len(gov["C1"]) == 1 and 1 <= len(gov["B1"]) <= 3

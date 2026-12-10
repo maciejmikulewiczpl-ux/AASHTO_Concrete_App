@@ -111,7 +111,7 @@ def state_from_form(form: dict, demand_rows: list[dict], units: dict) -> dict:
         "spacing_bot": V("n_bars_bot") if raw("bar_mode_bot") == "spacing" else None,
         "d_top_ovr": chk("d_top_ovr"), "d_bot_ovr": chk("d_bot_ovr"), "Ec_ovr": chk("Ec_ovr"),
         "fpy_ovr": chk("fpy_ovr"), "ecl_ovr": chk("ecl_ovr"), "etl_ovr": chk("etl_ovr"),
-        "fy_ovr": chk("fy_ovr"), "fy_trans_ovr": chk("fy_trans_ovr"),
+        "fy_ovr": chk("fy_ovr"), "fy_trans_ovr": chk("fy_trans_ovr"), "flex_exp_s": chk("flex_exp_s"),
         "fy_val": raw("fy"), "fy_trans_val": raw("fy_trans"), "Ec_val": raw("Ec"),
         "fpy_val": raw("fpy"), "ecl_val": raw("ecl"), "etl_val": raw("etl"),
         "d_top_val": raw("d_top_override"), "d_bot_val": raw("d_bot_override"),

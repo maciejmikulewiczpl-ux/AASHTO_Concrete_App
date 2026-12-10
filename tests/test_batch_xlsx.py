@@ -459,6 +459,84 @@ def test_old_circular_layout_rejected(tmp_path):
         xlsx_io.run_workbook(p)
 
 
+def _add_external_link(path):
+    """Mimic Excel (OneDrive file): one external-link part with TWO relationships, and the
+    externalBook pointing at the second one (rId2)."""
+    import re
+    import zipfile
+    rel_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    link = (f'<externalLink xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="{rel_ns}">'
+            '<externalBook r:id="rId2"><sheetNames><sheetName val="Forces"/></sheetNames></externalBook>'
+            '</externalLink>')
+    link_rels = ('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                 f'<Relationship Id="rId1" Type="{rel_ns}/externalLinkPath" '
+                 'Target="https://example.sharepoint.com/Forces.xlsx" TargetMode="External"/>'
+                 f'<Relationship Id="rId2" Type="{rel_ns}/externalLinkPath" '
+                 'Target="Forces.xlsx" TargetMode="External"/></Relationships>')
+    with zipfile.ZipFile(path) as z:
+        parts = {n: z.read(n) for n in z.namelist()}
+    parts["xl/externalLinks/externalLink1.xml"] = link.encode()
+    parts["xl/externalLinks/_rels/externalLink1.xml.rels"] = link_rels.encode()
+    parts["[Content_Types].xml"] = parts["[Content_Types].xml"].replace(
+        b"</Types>", b'<Override PartName="/xl/externalLinks/externalLink1.xml" ContentType="application/'
+                     b'vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml"/></Types>')
+    parts["xl/_rels/workbook.xml.rels"] = parts["xl/_rels/workbook.xml.rels"].replace(
+        b"</Relationships>", f'<Relationship Id="rIdX1" Type="{rel_ns}/externalLink" '
+                             f'Target="/xl/externalLinks/externalLink1.xml"/></Relationships>'.encode())
+    parts["xl/workbook.xml"] = re.sub(rb"(</sheets>)", rb'\1<externalReferences><externalReference '
+                                      rb'r:id="rIdX1"/></externalReferences>', parts["xl/workbook.xml"])
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, d in parts.items():
+            z.writestr(n, d)
+
+
+def test_external_link_relationship_survives_run(tmp_path):
+    """Regression 2026-12-09: a workbook with formulas linking to another workbook could not be opened
+    in Excel after the run (externalBook r:id pointed at a relationship openpyxl had dropped)."""
+    import re
+    import zipfile
+    p = str(tmp_path / "linked.xlsx")
+    xlsx_io.build_template(p)
+    _fill(p, ROWS)
+    _add_external_link(p)
+    assert len(load_workbook(p)._external_links) == 1
+    xlsx_io.run_workbook(p)
+    with zipfile.ZipFile(p) as z:
+        book_id = re.search(rb'<externalBook r:id="([^"]+)"', z.read("xl/externalLinks/externalLink1.xml"))
+        rels = z.read("xl/externalLinks/_rels/externalLink1.xml.rels")
+    targets = dict((i, t) for t, i in re.findall(rb'Target="([^"]+)"[^>]*Id="([^"]+)"', rels)) | \
+        dict(re.findall(rb'Id="([^"]+)"[^>]*Target="([^"]+)"', rels))
+    assert targets.get(book_id.group(1)) == b"Forces.xlsx"
+
+
+def test_flexure_expected_yield_setting(tmp_path, ran):
+    """2026-12-09: Settings 'Flexure: expected steel yield' (fye = 68/60 fy in Mn / P-M only); an older
+    workbook without the row gets it appended by the run; φf / φc override rows carry the Extreme Event note."""
+    p = str(tmp_path / "fye.xlsx")
+    xlsx_io.build_template(p)
+    wb = load_workbook(p)
+    ws = wb["Settings"]
+    label = "Flexure: expected steel yield"
+    r = next(x for x in range(1, ws.max_row + 1) if ws.cell(x, 1).value == label)
+    ws.cell(r, 1).value = ws.cell(r, 2).value = ws.cell(r, 4).value = None
+    wb.save(p)
+    _fill(p, ROWS)
+    xlsx_io.run_workbook(p)
+    ws = load_workbook(p)["Settings"]
+    added = [x for x in range(1, ws.max_row + 1) if ws.cell(x, 1).value == label]
+    assert len(added) == 1 and ws.cell(added[0], 2).value is False
+    notes = {ws.cell(x, 1).value: ws.cell(x, 4).value or "" for x in range(1, ws.max_row + 1)}
+    assert "5.12.5.3.4b" in notes["Override φf"] and "5.12.5.3.4b" in notes["Override φc"]
+
+    _fill(p, ROWS, {"flex_exp_s": True})
+    xlsx_io.run_workbook(p)
+    exp, nom = list(_results(p).values()), list(_results(ran[1]).values())
+    pairs = [(abs(a["Mr"]), abs(b["Mr"])) for a, b in zip(exp, nom)]
+    assert all(e >= n for e, n in pairs) and sum(e > n for e, n in pairs) == 3  # B1 hogging: no top bars
+    res = load_workbook(p)["Results"]
+    assert any("expected steel yield = TRUE" in str(c.value) for c in res["A"])
+
+
 def test_ui_buttons_wired():
     html = (Path(__file__).resolve().parents[1] / "index.html").read_text(encoding="utf-8")
     assert 'onclick="runExcelBatch()"' in html and 'onclick="excelBatchTemplate()"' in html

@@ -437,6 +437,9 @@ No effect on strength (flexure, P–M, Vc).">K<sub>1</sub></label><input type="n
         <div class="form-row"><span></span><label>Longitudinal Reinforcement ASTM</label><select id="astm_spec" class="wide"><option value="A615_60" selected>ASTM A615 (Grade 60)</option><option value="A615_75">ASTM A615 (Grade 75)</option><option value="A615_80">ASTM A615 (Grade 80)</option><option value="A706_60">ASTM A706 (Grade 60)</option><option value="A706_80">ASTM A706 (Grade 80)</option><option value="A1035_100">ASTM A1035 (Grade 100)</option></select><span></span></div>
         <div class="form-row"><label class="ovr-label"><input type="checkbox" id="fy_ovr" class="ovr-cb" title="Override fy (longitudinal) from ASTM grade"></label><label>f<sub>y</sub> (longitudinal)</label><input type="number" id="fy" value="60" step="any" readonly class="auto-calc"><span class="unit">ksi</span><span class="note" id="fy_note">ASTM A615 Grade 60</span></div>
         <div class="form-row"><label class="ovr-label"><input type="checkbox" id="fy_trans_ovr" class="ovr-cb" title="Override fy,trans (stirrups) from ASTM grade"></label><label>f<sub>y,trans</sub> (stirrups)</label><input type="number" id="fy_trans" value="60" step="any" readonly class="auto-calc"><span class="unit">ksi</span><span class="note" id="fy_trans_note">ASTM A615 Grade 60</span></div>
+        <div class="form-row"><span></span><label title="Expected yield for flexural strength only: Mn, Mr, the P-M curve and Pn,max use fye = 68/60·fy (A706 expected, same rule as the M-φ 'Expected steel' box).
+The specified fy stays in the φ strain limits (εcl, εtl), crack control (0.6·fy) and the shear/torsion longitudinal-steel check (Eq. 5.7.3.6.3-1).
+Not an AASHTO BDS strength provision — for Extreme Event / capacity checks per project criteria (see OPEN_VERIFICATION_ITEMS BT4).">Flexure: expected yield</label><label style="justify-self:start"><input type="checkbox" id="flex_exp_s"> f<sub>ye</sub> = 68/60&middot;f<sub>y</sub></label><span class="unit"></span><span class="note">Mn / P&ndash;M only; &phi; limits, crack control, A<sub>l</sub> check keep f<sub>y</sub></span></div>
         <div class="form-row"><label class="ovr-label"><input type="checkbox" id="Ec_ovr" class="ovr-cb"></label><label>E<sub>c</sub></label><input type="number" id="Ec" value="0" step="any" readonly class="auto-calc"><span class="unit">ksi</span><span class="note" id="ecNote">120000&middot;K<sub>1</sub>&middot;w<sub>c</sub><sup>2</sup>&middot;f'<sub>c</sub><sup>0.33</sup> (AASHTO 5.4.2.4-1)</span></div>
         <div class="form-row"><span></span><label>E<sub>s</sub></label><input type="number" id="Es" value="29000" step="any"><span class="unit">ksi</span><span></span></div>
         <div class="form-row"><span></span><label>f<sub>pu</sub></label><input type="number" id="fpu" value="270" step="any"><span class="unit">ksi</span><span></span></div>
@@ -1282,7 +1285,7 @@ function getDefaultSectionState(){
       secType:'RECTANGULAR', b:16.38, h:27.5, bw_input:12, hf_top:8, hf_bot:12, cover:2,
       barN_top:7, nBars_top:5, barN_bot:7, nBars_bot:5,
       d_top_ovr:false, d_bot_ovr:false, Ec_ovr:false, fpy_ovr:false, ecl_ovr:false, etl_ovr:false,
-      fy_ovr:false, fy_trans_ovr:false, fy_val:'', fy_trans_val:'',
+      fy_ovr:false, fy_trans_ovr:false, fy_val:'', fy_trans_val:'', flex_exp_s:false,
       Ec_val:'', fpy_val:'', ecl_val:'', etl_val:'', d_top_val:'', d_bot_val:'',
       nStrands:10, strand_area:0.217, dp_mode:'layout', dp_input:15.5, fpe_mode:'layout', fpe_input:0, duct_dia:6,
       shN:4, shear_legs:2, shear_s:4, at_add_bar_N:0, at_add_s:12,
@@ -1355,6 +1358,7 @@ function saveCurrentSectionState(){
     etl_ovr: document.getElementById('etl_ovr').checked,
     fy_ovr: document.getElementById('fy_ovr').checked,
     fy_trans_ovr: document.getElementById('fy_trans_ovr').checked,
+    flex_exp_s: document.getElementById('flex_exp_s').checked,
     fy_val: document.getElementById('fy').value,
     fy_trans_val: document.getElementById('fy_trans').value,
     Ec_val: document.getElementById('Ec').value,
@@ -1491,6 +1495,7 @@ function loadSectionState(name){
   document.getElementById('d_bot_ovr').checked = !!inp.d_bot_ovr;
   document.getElementById('fy_ovr').checked = !!inp.fy_ovr;
   document.getElementById('fy_trans_ovr').checked = !!inp.fy_trans_ovr;
+  document.getElementById('flex_exp_s').checked = !!inp.flex_exp_s;
   if(inp.fy_val) setV('fy', inp.fy_val);
   if(inp.fy_trans_val) setV('fy_trans', inp.fy_trans_val);
   // Sync fy / fy_trans to ASTM (or restore overridden values)
@@ -3328,6 +3333,7 @@ function buildInputsFromState(state){
   }
   const concType=inp.concType||'NORMAL';
   return Object.assign({fc,fy,Ec,wc,K1,concType,Es,fpu,fpy,Ept,ecl,etl,ecl_override:!!inp.ecl_ovr,etl_override:!!inp.etl_ovr,
+    fy_flex: inp.flex_exp_s ? (68/60)*fy : null,
     ag,lam,phi_v,gamma_e,codeEdition,sectionClass,secType,memberType,
     b,h,bw_input,hf_top,hf_bot,cover,barN_top,nBars_top,d_top,barN_bot,nBars_bot,d_bot,
     nStrands,strand_area,dp,fpe,ductDia,
@@ -4797,6 +4803,7 @@ function gatherInputs(){
   const fci=pickF('pt_fci_chk',null)??pickF('pt_fci',fc);
 
   return Object.assign({fc,fci,fy,fy_trans,Ec,wc,K1,concType,Es,fpu,fpy,Ept,ecl,etl,ecl_override,etl_override,ag,lam,phi_v,gamma_e,codeEdition,sectionClass,secType,memberType,
+    fy_flex: document.getElementById('flex_exp_s').checked ? (68/60)*fy : null,
     astm_spec,factor_overrides,
     b,h,bw_input,hf_top,hf_bot,cover,barN_top,nBars_top,d_top,barN_bot,nBars_bot,d_bot,nStrands,strand_area,dp,fpe,ductDia:ductDia,
     shN:(shN===0)?4:shN,shear_legs,s_shear,tN,s_torsion,at_add_bar_N,s_at_add,As_top_ovr,As_bot_ovr,mr_rows_bot,mr_rows_top,

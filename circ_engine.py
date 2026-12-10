@@ -240,7 +240,7 @@ def _steel_stress(es, Es, fy):
 
 
 def _pn_max(I):
-    fc, fy, Ept = I["fc"], I["fy_long"], I["Ept"]
+    fc, fy, Ept = I["fc"], ce.fy_flex(I), I["Ept"]
     Aps, fpe = I["Aps"], I.get("fpe", 0)
     Ast = I["circ_Ast"]
     kc = I["alpha1"]
@@ -267,7 +267,7 @@ def _pm_geometry(I, comp_face):
 
 
 def _pm_point(I, g, c, Pn_max):
-    fc, fy, Es, Ept = I["fc"], I["fy_long"], I["Es"], I["Ept"]
+    fc, fy, Es, Ept = I["fc"], ce.fy_flex(I), I["Es"], I["Ept"]
     fpy, alpha1, beta1 = I["fpy"], I["alpha1"], I["beta1"]
     Aps = I["Aps"]
     eps_pe = I.get("fpe", 0) / Ept if Ept > 0 else 0
@@ -325,7 +325,7 @@ def build_pm_curve_circ(I, comp_face="top"):
     """40-point factored P-M curve for a circular section (same point schema as rect/I)."""
     g = _pm_geometry(I, comp_face)
     D, dt = g["D"], g["dt"]
-    beta1, fy, Es = I["beta1"], I["fy_long"], I["Es"]
+    beta1, fy, Es = I["beta1"], ce.fy_flex(I), I["Es"]
     Pn_max = _pn_max(I)[0]
     dt = max(dt, 0.1)
     g["dt"] = dt
@@ -376,7 +376,7 @@ def compute_pm_key_points_circ(I, pm_curve, comp_face="top", Pu=0):
     g = _pm_geometry(I, comp_face)
     g["dt"] = max(g["dt"], 0.1)
     D, R, dt = g["D"], g["R"], g["dt"]
-    fc, fy, Es = I["fc"], I["fy_long"], I["Es"]
+    fc, fy, Es = I["fc"], ce.fy_flex(I), I["Es"]
     alpha1, beta1 = I["alpha1"], I["beta1"]
     ecl, etl = I["ecl"], I["etl"]
     Aps, Ept, fpy = I["Aps"], I["Ept"], I["fpy"]
@@ -466,7 +466,7 @@ def compute_pm_key_points_circ(I, pm_curve, comp_face="top", Pu=0):
 # ─── Flexure (pure bending, Pu = 0) ─────────────────────────────────
 
 def _flex_state(I, rows, c, dp_cf, with_pt):
-    fc, fy, Es = I["fc"], I["fy_long"], I["Es"]
+    fc, fy, Es = I["fc"], ce.fy_flex(I), I["Es"]
     alpha1, beta1 = I["alpha1"], I["beta1"]
     R = I["D"] / 2.0
     a = min(beta1 * c, I["D"])
@@ -558,7 +558,7 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
     """Circular flexure: strain-compatibility Mn at Pu = 0, φ, dv/de/bv, Mcr, crack control,
     cracked-section service stress. `pm` = (sag, hog) curves to reuse; built when None."""
     fc, fy, Es, Ept = I["fc"], I["fy_long"], I["Es"], I["Ept"]
-    fpu = I["fpu"]
+    fpu, fyf = I["fpu"], ce.fy_flex(I)
     alpha1, beta1, k_pt = I["alpha1"], I["beta1"], I["k_pt"]
     ecl, etl = I["ecl"], I["etl"]
     D = I["D"]
@@ -608,6 +608,10 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
               f"Tps = {ce.fmt_num(st['Tp'], 1)} kip", c, "in")
 
     mn_bd = ce.EqBreakdown("Moment Capacity (Mn at Pu = 0) — circular")
+    if fyf != fy:
+        mn_bd.add(f"fy (flexure) = expected yield = {ce.fmt_num(fyf, 1)} ksi",
+                  f"specified fy = {ce.fmt_num(fy, 1)} ksi kept for φ strain limits, crack control "
+                  "and the longitudinal (shear/torsion) check", fyf, "ksi")
     Mn = st["Mn"] if (As_total > 0 or Aps > 0) else 0.0
     mn_bd.add("Mn = Cc·(D/2 − ȳc) + ΣF·(d − D/2) + Tps·(dp − D/2)",
               f"= {ce.fmt_num(st['Cc'], 1)}·({ce.fmt_num(R, 2)} − {ce.fmt_num(st['y_cc'], 3)}) + "
@@ -642,9 +646,9 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
     ring_As = sum(rg["As"] for rg in rings)
     Dr_eff = sum(rg["As"] * rg["Dr"] for rg in rings) / ring_As if ring_As > 0 else 0.0
     de_s = R + Dr_eff / math.pi
-    tot_tens = As_t * fy + (Aps_tens * fps_calc if Aps_tens > 0 else 0)
+    tot_tens = As_t * fyf + (Aps_tens * fps_calc if Aps_tens > 0 else 0)
     if Aps_tens > 0 and As_t > 0:
-        de = (Aps_tens * fps_calc * dp + As_t * fy * de_s) / tot_tens
+        de = (Aps_tens * fps_calc * dp + As_t * fyf * de_s) / tot_tens
     elif Aps_tens > 0:
         de = dp
     else:

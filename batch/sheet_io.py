@@ -136,7 +136,8 @@ def parse_settings(rows: list[list[str]]) -> tuple[dict, dict, dict]:
            "mphi": {"model": vals["mphi_model"], "expected_concrete": bool(vals["mphi_exp_c"]),
                     "expected_steel": bool(vals["mphi_exp_s"])},
            "ieff_at_mu": vals["ieff_at_mu"] is not False,
-           "project_path": vals["project_path"] or "", "overwrite_project": bool(vals["overwrite_project"])}
+           "project_path": vals["project_path"] or "", "overwrite_project": bool(vals["overwrite_project"]),
+           "project_rows": vals["project_rows"]}
     return form, units, run
 
 
