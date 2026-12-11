@@ -2,6 +2,20 @@
 
 ---
 
+## Excel batch: per-limit-state frame labels, flexure D/C limit, DC Summary charts — 2026-12-11
+
+User request + decisions 2026-12-11 (batch workbook only; no engine / app change).
+- **Frame Map** has three new columns, read by header. Older maps get them on the next run (`_upgrade_map`).
+  - 'Frame (Extreme)' / 'Frame (Service)' give the frame label on those CSI sheets when they come from other models; blank = 'Frame', which is the Strength label. Labels must be unique within each limit state.
+  - 'D/C limit flexure': blank = 1.00; 0.86, '86%' and 86 all read as 0.86 (`_parse_dc_limit`).
+- **Flexure D/C limit** (user decision: flexure only, on Strength and Extreme rows, Results rows marked NG too). The D/C shown stays the calculated value. A row with limit < D/C ≤ 1.0 becomes NG with "Not satisfied: flexure D/C x > limit y (Frame Map)" (`runner._apply_flex_limit`, `run_rows(flex_limits=)`). It is applied before the governing-row selection, so these rows are kept in the project file. The Results sheet has a new 'D/C limit flexure' column, and the D/C flexure cell turns red above it.
+- **DC Summary**: each check block has a 'Limit' column (1.00 except flexure). The governing row is the largest D/C / limit, and the D/C cell turns red above its limit. One bar chart per check sits below the table (user decision: separate charts): worst D/C per bent, red bars above the limit, and the limit as a dashed line (`_summary_charts`).
+- Tests: `tests/test_batch_xlsx.py::test_frame_map_labels_per_limit_state_and_flexure_limit`, `::test_parse_dc_limit`, `::test_old_frame_map_gets_new_columns`; the summary/column pins were updated for the new 'Limit' / 'D/C limit flexure' columns.
+
+## Excel batch: progress bar (% complete + limit state being checked) — 2026-12-11
+
+User request. While "Run Excel batch" runs, the app shows a progress overlay with the % complete, row n of N, the current Section ID, and a chip for the limit state being checked: Strength / Extreme / Service, or "Strength + Service" for 'Rect & I' rows. It also shows the "Reading workbook…" and "Writing Results sheet…" phases. Plumbing: `runner.run_rows(..., progress=None)` calls `progress({done, total, section, limit})` before each demand row (via `_run_section(on_row=)`) and once more at done == total. `xlsx_io.run_workbook(path, progress=None)` adds the `{phase}` messages. `api._batch_progress_reporter` pushes them to `batchProgress()` in index.html through `window.evaluate_js`. Row updates are throttled to 10/s; phase changes and the final update are always sent; errors are swallowed so a closed window can't break a run. No engine or Results change. Tests: `tests/test_batch_xlsx.py::test_run_progress_reports_rows_and_limit_states`, `::test_progress_reporter_throttles_and_pushes_to_page`, `::test_ui_buttons_wired`.
+
 ## Inputs tab: Extreme fye did not follow an ASTM grade change; layout — 2026-12-10
 
 User report (screenshot): with A706 Grade 80 (fy = 80) the Extreme Event fye stayed 68 instead of 86. Cause: fy is synced to the ASTM grade by the document-level `change` handler (`applyAstmFy`), which runs after element-level listeners - the Extreme refresh listener on `#astm_spec` ran first and read the old fy. Fix: `applyAstmFy` itself calls `applyExtremeDefaults()` at its end (every fy sync, whatever triggered it). Checked in a browser: A706 Grade 80 → fye 86, A615 Grade 75 → 85 (68/60·75). The batch was not affected (blank fy is filled from the ASTM grade before the inputs and the Extreme default are built). Layout: Material Properties card full width (its fixed label / input columns left no room for the notes in a half-width card - notes were clipped), Checks and Extreme Event cards side by side below (a third card had squeezed the auto-fit grid into three narrow columns); ASTM options without the "ASTM" prefix ("A706 Grade 80"); shorter crack-control option text. Test: `tests/test_fy_flex.py::test_app_extreme_setup_wired_and_saved` (applyAstmFy refreshes the fye default).

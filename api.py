@@ -4,6 +4,7 @@ Exposes `calculate` and `calculate_pt` methods that the JS frontend calls.
 """
 import json
 import os
+import time
 import webview
 import calc_engine
 import mphi_engine
@@ -150,6 +151,24 @@ class Api:
         except Exception as e:
             return json.dumps({"error": str(e)})
 
+    def _batch_progress_reporter(self, min_interval=0.1):
+        """-> callable(dict) that pushes batch progress to the page (JS batchProgress(p)). Row updates are
+        throttled to one per min_interval s; phase changes and the final row are always sent. Never raises."""
+        last = [0.0]
+
+        def report(p):
+            now = time.monotonic()
+            final = "phase" in p or p.get("done") == p.get("total")
+            if not final and now - last[0] < min_interval:
+                return
+            last[0] = now
+            try:
+                if self._window is not None:
+                    self._window.evaluate_js("window.batchProgress && batchProgress(%s)" % json.dumps(p))
+            except Exception:
+                pass
+        return report
+
     def run_excel_batch(self):
         """Pick a batch workbook, run every row, write its Results sheet and project file.
         Returns {summary, workbook, project} where project is the written project data (or null)."""
@@ -162,7 +181,7 @@ class Api:
             if not result:
                 return json.dumps({"cancelled": True})
             filepath = result if isinstance(result, str) else result[0]
-            summary = xlsx_io.run_workbook(filepath)
+            summary = xlsx_io.run_workbook(filepath, self._batch_progress_reporter())
             project = None
             if summary.get("project"):
                 with open(summary["project"], 'r', encoding='utf-8') as f:

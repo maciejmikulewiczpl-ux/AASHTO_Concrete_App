@@ -198,7 +198,7 @@ def test_results_match_tsv_route(ran, tmp_path):
         want = dict(zip(ALL_RH, want_all))
         for col in xlsx_io.XLSX_RESULT_COLUMNS:
             h = col.header
-            if h in ("Input row", "Bent", "Frame", "Location", "Load case", "Limit state"):
+            if h in ("Input row", "Bent", "Frame", "Location", "Load case", "Limit state", "D/C limit flexure"):
                 continue
             if got["Limit state"] == runner_mod.STRENGTH and h in hidden:
                 assert got[h] is None, h  # circular CSI rows: strength only, the TSV route runs both
@@ -223,7 +223,7 @@ def test_results_sheet_has_reduced_columns(ran):
     _, wb, _ = ran
     assert RH == ["Section ID", "Bent", "Frame", "Location", "Load case", "Limit state", "Input row", "Status",
                   "Message",
-                  "Pu", "Mu", "φ at Pu", "Mn at Pu", "Mr", "D/C flexure",
+                  "Pu", "Mu", "φ at Pu", "Mn at Pu", "Mr", "D/C flexure", "D/C limit flexure",
                   "Vu", "Vc", "Vs", "Vr (selected)", "D/C shear",
                   "Tu", "Tr", "D/C torsion",
                   "Ps", "Ms", "Crack check applies", "fss calc.", "fss for s,max", "fss > 0.6·fy (warning)",
@@ -452,16 +452,18 @@ def test_dc_summary_sheet(ran):
     assert [r["Bent"] for r in rows] == ["B1", "Bent 1"]
     res = _results(wb)
     for i, (name, col) in enumerate(xlsx_io.SUMMARY_CHECKS):
-        k = len(("Bent", "Section ID", "Frames", "Checks", "Errors", "Status", "Max D/C")) + 5 * i
+        k = len(("Bent", "Section ID", "Frames", "Checks", "Errors", "Status", "Max D/C")) + \
+            len(xlsx_io.SUMMARY_PER_CHECK) * i
         for s, ids in zip(rows, (("B1",), ("C1",))):
             cand = {r: v for r, v in res.items() if v["Section ID"] in ids and v[col] is not None}
             if not cand:
                 continue
             worst = max(cand, key=lambda r: cand[r][col])
-            got = [ws.cell(C.RESULTS_FIRST_DATA_ROW + rows.index(s), k + j).value for j in range(1, 6)]
-            assert got[0] == pytest.approx(cand[worst][col]) and got[4] == worst, name
-            assert got[1] == (cand[worst]["Load case"] or cand[worst]["Input row"])
-            assert got[3] == cand[worst]["Location"]
+            got = [ws.cell(C.RESULTS_FIRST_DATA_ROW + rows.index(s), k + j).value for j in range(1, 7)]
+            assert got[0] == pytest.approx(cand[worst][col]) and got[5] == worst, name
+            assert got[1] == 1.0  # no Frame Map limit
+            assert got[2] == (cand[worst]["Load case"] or cand[worst]["Input row"])
+            assert got[4] == cand[worst]["Location"]
     bent1 = rows[1]
     assert bent1["Section ID"] == "C1" and bent1["Frames"] == "7" and bent1["Checks"] == 2
     link = next(c for c in ws[C.RESULTS_FIRST_DATA_ROW + 1] if c.hyperlink)
@@ -706,10 +708,10 @@ def test_strength_and_service_force_sheets(tmp_path):
     assert book["Frame Map"].cell(C.INPUT_FIRST_DATA_ROW, 4).value == 3
     ws = book["DC Summary"]
     heads = [ws.cell(C.RESULTS_HEADER_ROW, c).value for c in range(1, ws.max_column + 1)]
-    k = 7 + 5 * [n for n, _ in xlsx_io.SUMMARY_CHECKS].index("Crack control")
-    got = [ws.cell(C.RESULTS_FIRST_DATA_ROW, k + j).value for j in range(1, 6)]
+    k = 7 + len(xlsx_io.SUMMARY_PER_CHECK) * [n for n, _ in xlsx_io.SUMMARY_CHECKS].index("Crack control")
+    got = [ws.cell(C.RESULTS_FIRST_DATA_ROW, k + j).value for j in range(1, 7)]
     assert heads[k] == "D/C" and got[0] == pytest.approx(sv1["D/C crack"])
-    assert got[1] == "SVC1" and got[4] == rows[1][0]
+    assert got[2] == "SVC1" and got[5] == rows[1][0]
     dem = json.loads((tmp_path / "svc.aashto.json").read_text(encoding="utf-8"))["sections"]["C1"]["demandRows"]
     assert [(float(d["Mu"]), float(d["Ms"])) for d in dem] == [(8000, 0), (0, 12000), (0, 2500)]
 
@@ -781,7 +783,124 @@ def test_extreme_force_sheet(tmp_path):
     assert proj["inputs"]["ext_exp_s"] is True
 
 
+def test_run_progress_reports_rows_and_limit_states(tmp_path):
+    """2026-12-11 (user request): run_workbook(progress) reports the reading / writing phases and, per demand
+    row, {done, total, section, limit} (the app's progress bar shows % and Strength / Extreme / Service)."""
+    p = str(tmp_path / "prog.xlsx")
+    xlsx_io.build_template(p)
+    st = [[7, 0, "S1", "Combination", None, -500, 30, 0, 0, 0, 8000]]
+    _fill(p, [RECT, CIRC], csi=st)
+    wb = load_workbook(p)
+    for sheet, line in ((xlsx_io.SHEET_FORCES_EXT, [7, 0, "EQ1", "Combination", None, -500, 30, 0, 0, 0, 9000]),
+                        (xlsx_io.SHEET_FORCES_SVC, [7, 0, "SV1", "Combination", None, 0, 0, 0, 0, 0, 3000])):
+        for i, ln in enumerate(CSI_HEAD + [line]):
+            for j, v in enumerate(ln):
+                wb[sheet].cell(xlsx_io.FORCES_FIRST_ROW + i, j + 1, v)
+    wb.save(p)
+    got = []
+    s = xlsx_io.run_workbook(p, got.append)
+    assert (s["rows"], s["errors"]) == (4, 0)
+    assert got[0] == {"phase": "Reading workbook"} and got[-1] == {"phase": "Writing Results sheet"}
+    rows = [g for g in got if "phase" not in g]
+    assert all(g["total"] == 4 for g in rows)
+    assert [g["done"] for g in rows] == [0, 1, 2, 3, 4]
+    assert [g["limit"] for g in rows[:-1]] == ["Strength + Service", "Strength", "Extreme", "Service"]
+    assert {g["section"] for g in rows[:-1]} == {RECT["section_id"], "C1"}
+
+
+def test_frame_map_labels_per_limit_state_and_flexure_limit(tmp_path):
+    """2026-12-11 (user request): Frame Map 'Frame (Extreme)' / 'Frame (Service)' name the frame on those
+    sheets (other models); 'D/C limit flexure' makes Strength / Extreme rows above it NG while the D/C shown
+    stays the calculated value; DC Summary shows the limit and draws one bar chart per check."""
+    import zipfile
+    p = str(tmp_path / "lim.xlsx")
+    xlsx_io.build_template(p)
+    st = [[7, 0, "S1", "Combination", None, -500, 30, 0, 0, 0, 8000]]
+    _fill(p, [CIRC], csi=st, fmap=[("7", "C1", "A8", None, "E7", "S7", "1%")])
+    wb = load_workbook(p)
+    for sheet, line in ((xlsx_io.SHEET_FORCES_EXT, [["E7", 0, "EQ1", "Combination", None, -500, 30, 0, 0, 0, 8000],
+                                                    [7, 0, "EQ1", "Combination", None, -500, 30, 0, 0, 0, 8000]]),
+                        (xlsx_io.SHEET_FORCES_SVC, [["S7", 0, "SV1", "Combination", None, 0, 0, 0, 0, 0, 2000]])):
+        for i, ln in enumerate(CSI_HEAD + line):
+            for j, v in enumerate(ln):
+                wb[sheet].cell(xlsx_io.FORCES_FIRST_ROW + i, j + 1, v)
+    wb.save(p)
+    s = xlsx_io.run_workbook(p)
+    assert (s["rows"], s["errors"]) == (3, 0)
+    assert any("not in 'Frame Map'" in n and xlsx_io.SHEET_FORCES_EXT in n and ": 7" in n for n in s["notes"])
+    st_r, ex_r, sv_r = _results(p).values()
+    assert [(v["Frame"], v["Limit state"]) for v in (st_r, ex_r, sv_r)] == [
+        ("7", "Strength"), ("E7", "Extreme"), ("S7", "Service")]
+    for v in (st_r, ex_r):
+        assert v["D/C limit flexure"] == pytest.approx(0.01) and 0.01 < v["D/C flexure"] <= 1
+        assert v["Status"] == "NG"
+        assert v["Message"].startswith(f"Not satisfied: flexure D/C {v['D/C flexure']:.3f} > limit 0.010 (Frame Map)")
+    assert sv_r["D/C limit flexure"] is None
+    ws = load_workbook(p)["DC Summary"]
+    heads = [ws.cell(C.RESULTS_HEADER_ROW, c).value for c in range(1, ws.max_column + 1)]
+    row = [ws.cell(C.RESULTS_FIRST_DATA_ROW, c).value for c in range(1, len(heads) + 1)]
+    assert row[0] == "A8" and row[heads.index("Status")] == "NG" and row[heads.index("Frames")] == "7, E7, S7"
+    assert heads[7:9] == ["D/C", "Limit"] and row[8] == pytest.approx(0.01)
+    assert row[8 + len(xlsx_io.SUMMARY_PER_CHECK)] == 1.0  # shear: no user limit
+    with zipfile.ZipFile(p) as z:
+        assert len([n for n in z.namelist() if n.startswith("xl/charts/chart")]) >= 2
+
+
+@pytest.mark.parametrize("cell, want", [(None, None), ("", None), (0.86, 0.86), ("86%", 0.86), (86, 0.86),
+                                        ("0.9", 0.9), ("abc", None), (0, None), (-0.5, None)])
+def test_parse_dc_limit(cell, want):
+    got, _ = xlsx_io._parse_dc_limit(cell)
+    assert got == (pytest.approx(want) if want is not None else None)
+
+
+def test_old_frame_map_gets_new_columns(tmp_path):
+    """A Frame Map from before 2026-12-11 (Frame, Section ID, Bent, Rows checked only) still runs and gets the
+    'Frame (Extreme)', 'Frame (Service)' and 'D/C limit flexure' columns on the run."""
+    p = str(tmp_path / "oldmap.xlsx")
+    xlsx_io.build_template(p)
+    _fill(p, [CIRC])
+    wb = load_workbook(p)
+    ws = wb[xlsx_io.SHEET_MAP]
+    for c in range(5, 8):
+        ws.cell(C.INPUT_HEADER_ROW, c).value = None
+        ws.cell(C.INPUT_HEADER_ROW + 1, c).value = None
+    wb.save(p)
+    assert xlsx_io.run_workbook(p)["errors"] == 0
+    ws = load_workbook(p)[xlsx_io.SHEET_MAP]
+    assert [ws.cell(C.INPUT_HEADER_ROW, c).value for c in range(1, 8)] == [m[0] for m in xlsx_io.MAP_COLUMNS]
+
+
+def test_progress_reporter_throttles_and_pushes_to_page():
+    """api._batch_progress_reporter: row updates throttled, phases and the final row always sent, and a
+    failing window never breaks the batch."""
+    import api
+
+    class Win:
+        def __init__(self):
+            self.js = []
+
+        def evaluate_js(self, s):
+            self.js.append(s)
+
+    a = api.Api()
+    a.window = Win()
+    rep = a._batch_progress_reporter(min_interval=3600)
+    rep({"phase": "Reading workbook"})
+    for i in range(5):
+        rep({"done": i, "total": 5, "section": "B1", "limit": "Strength"})
+    rep({"done": 5, "total": 5, "section": "", "limit": ""})
+    assert len(a.window.js) == 2 and all(s.startswith("window.batchProgress && batchProgress(") for s in a.window.js)
+    assert '"done": 5' in a.window.js[-1]
+
+    class Broken:
+        def evaluate_js(self, s):
+            raise RuntimeError("window closed")
+    a.window = Broken()
+    a._batch_progress_reporter()({"phase": "Writing Results sheet"})  # no exception
+
+
 def test_ui_buttons_wired():
     html = (Path(__file__).resolve().parents[1] / "index.html").read_text(encoding="utf-8")
     assert 'onclick="runExcelBatch()"' in html and 'onclick="excelBatchTemplate()"' in html
     assert "pywebview.api.run_excel_batch()" in html and "applyProjectData(r.project)" in html
+    assert 'id="batchProgress"' in html and "function batchProgress(p)" in html and "hideBatchProgress()" in html

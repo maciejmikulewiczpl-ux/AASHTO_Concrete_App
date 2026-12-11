@@ -22,6 +22,19 @@
 }
 * { margin:0; padding:0; box-sizing:border-box; }
 body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+/* Excel batch progress overlay (shown while run_excel_batch runs; fed by batchProgress()) */
+#batchProgress { display:none; position:fixed; inset:0; background:rgba(20,30,40,0.35); z-index:10000; align-items:center; justify-content:center; }
+#batchProgress.show { display:flex; }
+.bp-box { background:var(--card); border-radius:var(--radius); box-shadow:0 6px 24px rgba(0,0,0,0.25); padding:18px 22px; width:420px; max-width:90vw; }
+.bp-title { font-weight:600; color:var(--primary); margin-bottom:10px; }
+.bp-track { height:16px; background:var(--bg); border:1px solid var(--border); border-radius:8px; overflow:hidden; }
+.bp-fill { height:100%; width:0; background:var(--primary-light); transition:width 0.15s; }
+.bp-line { display:flex; justify-content:space-between; align-items:center; font-size:0.82rem; margin-top:8px; gap:8px; }
+.bp-sec { color:var(--text-light); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.bp-limit { font-size:0.75rem; font-weight:600; color:#fff; padding:1px 8px; border-radius:10px; background:var(--text-light); white-space:nowrap; }
+.bp-limit.Strength { background:var(--primary-light); }
+.bp-limit.Extreme { background:var(--accent); }
+.bp-limit.Service { background:var(--success); }
 
 .header { background: linear-gradient(135deg, var(--primary), var(--secondary)); color: white; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 12px rgba(0,0,0,0.15); position: sticky; top: 0; z-index: 100; }
 .header h1 { font-size: 1.2rem; font-weight: 600; margin:0; }
@@ -1854,6 +1867,27 @@ function excelBatchTemplate(){
   });
 }
 
+// Progress pushed from Python (api._batch_progress_reporter) while run_excel_batch runs:
+// {phase} while reading / writing the workbook, else {done, total, section, limit}.
+function batchProgress(p){
+  const g=id=>document.getElementById(id);
+  g('batchProgress').classList.add('show');
+  const lim=g('bpLimit');
+  if(p.phase){
+    g('bpSec').textContent=p.phase+'\u2026'; lim.style.display='none';
+    if(p.phase.indexOf('Reading')===0){g('bpFill').style.width='0%'; g('bpPct').textContent='0%'; g('bpCount').textContent='';}
+    return;
+  }
+  const pct=p.total?Math.floor(100*p.done/p.total):100;
+  g('bpFill').style.width=pct+'%';
+  g('bpPct').textContent=pct+'%';
+  g('bpCount').textContent=p.total?('row '+Math.min(p.done+1,p.total)+' of '+p.total):'';
+  g('bpSec').textContent=p.section?('Section '+p.section):'';
+  if(p.limit){lim.textContent=p.limit; lim.className='bp-limit '+p.limit.split(' ')[0]; if(p.limit.indexOf('+')>=0) lim.className='bp-limit'; lim.style.display='';}
+  else lim.style.display='none';
+}
+function hideBatchProgress(){ document.getElementById('batchProgress').classList.remove('show'); }
+
 function runExcelBatch(){
   if(!(window.pywebview && window.pywebview.api && window.pywebview.api.run_excel_batch)){
     alert('Excel batch needs the desktop app.'); return;
@@ -1862,6 +1896,7 @@ function runExcelBatch(){
   document.body.style.cursor='wait';
   window.pywebview.api.run_excel_batch().then(res=>{
     document.body.style.cursor='';
+    hideBatchProgress();
     try{
       const r=JSON.parse(res);
       if(r.error){alert('Excel batch failed: '+r.error);return;}
@@ -1879,7 +1914,7 @@ function runExcelBatch(){
       alert(msg);
       if(r.project) applyProjectData(r.project);
     }catch(e){alert('Excel batch error: '+e.message);}
-  }).catch(e=>{document.body.style.cursor=''; alert('Excel batch error: '+e);});
+  }).catch(e=>{document.body.style.cursor=''; hideBatchProgress(); alert('Excel batch error: '+e);});
 }
 
 // Run options stored in the project file (same shape as the Excel batch runner writes):
@@ -9712,5 +9747,11 @@ updateFileDisplay(null);
   document.addEventListener('mouseleave',()=>{ row=null; tip.style.display='none'; });
 })();
 </script>
+<div id="batchProgress" role="dialog" aria-live="polite"><div class="bp-box">
+  <div class="bp-title">Running Excel batch&hellip;</div>
+  <div class="bp-track"><div class="bp-fill" id="bpFill"></div></div>
+  <div class="bp-line"><span id="bpPct">0%</span><span id="bpCount"></span></div>
+  <div class="bp-line"><span class="bp-sec" id="bpSec"></span><span class="bp-limit" id="bpLimit" style="display:none"></span></div>
+</div></div>
 </body>
 </html>

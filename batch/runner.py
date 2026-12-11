@@ -131,13 +131,14 @@ def _calc_fields(res, rr, mp, demand, method, status_parts, limit=None):
     return calc
 
 
-def _run_section(sec, units, run, limits=None):
+def _run_section(sec, units, run, limits=None, on_row=None):
     """-> list of per-row contexts {res, row, mphi, calc}. Raises on engine failure.
 
     Each row is run alone (calculate_all(inputs, [row], 0)): the engine's row results depend only on
     that row, so this equals the app's active-row result and avoids an all-rows loop per row
     (O(n^2) for sections with hundreds of load cases). M-phi results are cached per section on their
-    exact (moment, axial) inputs. limits: per demand row, STRENGTH / SERVICE / None (both)."""
+    exact (moment, axial) inputs. limits: per demand row, STRENGTH / SERVICE / None (both).
+    on_row(limit): optional, called before each row is run (progress reporting)."""
     inputs = inputs_from_form(sec.form, units)
     rows = [dict(d, Vp=0, x=None, dp=None, fpe=None, load_case="service_I_full") for d in sec.demands]
     limits = limits or [None] * len(rows)
@@ -160,6 +161,8 @@ def _run_section(sec, units, run, limits=None):
     out = []
     inputs_x = extreme_inputs(inputs) if EXTREME in limits else None
     for demand, limit in zip(rows, limits):
+        if on_row:
+            on_row(limit)
         res = calc_engine.calculate_all(inputs_x if limit == EXTREME else inputs, [demand], 0)
         rr = res["row_results"][0]
         skip_ms = not run.get("ieff_at_ms", True) and bool(demand["Ms"] or demand["Ps"])
@@ -252,6 +255,22 @@ def _worst_row(pairs) -> int:
     return max(pairs, key=lambda p: score(p[1]))[0]
 
 
+def _apply_flex_limit(calc: dict, lim: float) -> None:
+    """User D/C limit for flexure (Excel Frame Map, e.g. 0.86 when moment magnification is checked outside
+    the batch): the D/C stays the calculated value; a Strength / Extreme row above the limit is NG."""
+    calc["dc_M_limit"] = lim
+    v = _num(calc.get("dc_M"))
+    if v is None or v <= lim or v > 1.0:  # above 1.0 the row is already NG for flexure
+        return
+    note = f"flexure D/C {v:.3f} > limit {lim:.3f} (Frame Map)"
+    msg = calc.get("message") or ""
+    if calc.get("status") == "NG" and msg.startswith("Not satisfied: "):
+        calc["message"] = "Not satisfied: " + note + ", " + msg[len("Not satisfied: "):]
+    else:
+        calc["message"] = "; ".join(x for x in ("Not satisfied: " + note, msg) if x)
+    calc["status"] = "NG"
+
+
 def _write_progress(path, text):
     if not path:
         return
@@ -273,13 +292,21 @@ def run_batch(inputs_tsv: str, settings_tsv: str, results_tsv: str, progress_pat
 def run_rows(rows: list[list[str]], settings_rows: list[list[str]], progress_path: str | None = None,
              default_project_path: str | None = None,
              groups: dict[int, str] | None = None,
-             limit_states: dict[int, str] | None = None) -> tuple[list[list[str]], dict]:
+             limit_states: dict[int, str] | None = None,
+             progress=None,
+             flex_limits: dict[int, float] | None = None) -> tuple[list[list[str]], dict]:
     """Inputs rows (header + data, as strings) and Settings rows -> (Results lines, summary).
     Results lines: header, units, then one line per input data row (blank rows stay blank).
     groups: {input row number: bent label} for 'Project rows = governing' (default: the Section ID).
     limit_states: {input row number: STRENGTH / SERVICE}; such a row runs and shows only that limit
-    state's checks (other rows: both)."""
+    state's checks (other rows: both).
+    progress: optional callable(dict) called before each demand row is run with
+    {done, total, section, limit} (limit: Strength / Extreme / Service / 'Strength + Service'),
+    and once at the end with done == total.
+    flex_limits: {input row number: D/C limit for flexure (< 1.0)} on Strength / Extreme rows; a row whose
+    D/C flexure exceeds it is NG (the D/C itself is unchanged)."""
     limit_states = limit_states or {}
+    flex_limits = flex_limits or {}
     settings_form, units, run = parse_settings(settings_rows)  # units: Results display only
     sections, errors = group_rows(rows, default_base_form(settings_form, INPUT_UNITS), INPUT_UNITS)
 
@@ -292,16 +319,29 @@ def run_rows(rows: list[list[str]], settings_rows: list[list[str]], progress_pat
             bad_ids.setdefault(e.section_id, []).append(e.message)
 
     ran = {}
+    total = sum(len(sec.demands) for sec in sections)
+    done = 0
     for n, sec in enumerate(sections, 1):
         _write_progress(progress_path, f"{n}/{len(sections)} {sec.id}")
+        start = done
+
+        def on_row(limit, sec=sec):
+            nonlocal done
+            if progress:
+                progress({"done": done, "total": total, "section": sec.id,
+                          "limit": limit or "Strength + Service"})
+            done += 1
         try:
-            ctxs = _run_section(sec, INPUT_UNITS, run, [limit_states.get(rn) for rn in sec.row_numbers])
+            ctxs = _run_section(sec, INPUT_UNITS, run, [limit_states.get(rn) for rn in sec.row_numbers], on_row)
         except Exception as e:
+            done = start + len(sec.demands)
             msg = f"engine error: {e}"
             bad_ids.setdefault(sec.id, []).append(msg)
             traceback.print_exc()
             continue
         for row_no, ctx in zip(sec.row_numbers, ctxs):
+            if row_no in flex_limits and ctx["calc"].get("limit_state") in _STRENGTH_LIKE:
+                _apply_flex_limit(ctx["calc"], flex_limits[row_no])
             by_row[row_no] = ctx
         ran[sec.id] = (sec, list(zip(sec.row_numbers, ctxs)))
 
@@ -359,4 +399,6 @@ def run_rows(rows: list[list[str]], settings_rows: list[list[str]], progress_pat
             summary["project_error"] = f"Project file not written: {e}" if not isinstance(
                 e, FileExistsError) else f"Project file not written: file exists ({project_path})"
     _write_progress(progress_path, f"{len(sections)}/{len(sections)} done")
+    if progress:
+        progress({"done": total, "total": total, "section": "", "limit": ""})
     return lines, summary
