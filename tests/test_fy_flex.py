@@ -81,6 +81,10 @@ def test_app_extreme_setup_wired_and_saved():
     assert "extreme: extremeSettings(fy, id=>document.getElementById(id), v=>toEngine(v,'stress'))" in html
     assert "ext_exp_s: document.getElementById('ext_exp_s').checked" in html
     assert "document.getElementById('ext_exp_s').checked = inp.ext_exp_s !== false" in html
+    # 2026-12-10 fix: the ASTM grade sync (document-level change handler) must refresh the fye default
+    # itself - a listener on the select ran before fy was updated and left fye = 68 for Grade 80.
+    sync = html[html.index("function applyAstmFy(){"):html.index("function extremeFyeDefault(")]
+    assert "applyExtremeDefaults();" in sync
     units = {"force": "kip", "length": "in"}
     st = state_from_form(dict(FORM_DEFAULTS, ext_phi_v_ovr=True, ext_phi_v="0.9"), [], units)["inputs"]
     assert st["ext_exp_s"] is True and st["ext_phi_v_ovr"] is True and st["ext_phi_v"] == "0.9"

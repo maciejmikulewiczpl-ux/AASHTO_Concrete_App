@@ -416,7 +416,7 @@ canvas { width: 100% !important; height: 100% !important; }
   </div>
   <div class="grid grid-2">
 
-    <div class="card">
+    <div class="card" style="grid-column:1/-1">  <!-- full width: its fixed label/input columns left no room for the notes -->
       <div class="card-header blue">Material Properties</div>
       <div class="card-body material-grid">
         <!-- Column header row: OVERRIDE label sits above the leftmost column -->
@@ -434,7 +434,7 @@ Used in: Ec = 120000·K1·wc²·f'c^0.33 (5.4.2.4-1), when the Ec override is of
 Through Ec it affects: the modular ratio n = Es/Ec (service steel stress, crack control, cracked-section properties), εx in shear Methods 2/3 when εx is negative, and the nominal moment–curvature curve.
 Addresses: the effect of the aggregate source on stiffness, which can move the actual Ec away from the predicted value.
 No effect on strength (flexure, P–M, Vc).">K<sub>1</sub></label><input type="number" id="K1" value="1.0" step="any"><span class="unit"></span><span class="note">aggregate correction factor (1.0 unless owner-specified)</span></div>
-        <div class="form-row"><span></span><label>Longitudinal Reinforcement ASTM</label><select id="astm_spec" class="wide"><option value="A615_60" selected>ASTM A615 (Grade 60)</option><option value="A615_75">ASTM A615 (Grade 75)</option><option value="A615_80">ASTM A615 (Grade 80)</option><option value="A706_60">ASTM A706 (Grade 60)</option><option value="A706_80">ASTM A706 (Grade 80)</option><option value="A1035_100">ASTM A1035 (Grade 100)</option></select><span></span></div>
+        <div class="form-row"><span></span><label>Longitudinal Reinforcement ASTM</label><select id="astm_spec" class="wide"><option value="A615_60" selected>A615 Grade 60</option><option value="A615_75">A615 Grade 75</option><option value="A615_80">A615 Grade 80</option><option value="A706_60">A706 Grade 60</option><option value="A706_80">A706 Grade 80</option><option value="A1035_100">A1035 Grade 100</option></select><span></span></div>
         <div class="form-row"><label class="ovr-label"><input type="checkbox" id="fy_ovr" class="ovr-cb" title="Override fy (longitudinal) from ASTM grade"></label><label>f<sub>y</sub> (longitudinal)</label><input type="number" id="fy" value="60" step="any" readonly class="auto-calc"><span class="unit">ksi</span><span class="note" id="fy_note">ASTM A615 Grade 60</span></div>
         <div class="form-row"><label class="ovr-label"><input type="checkbox" id="fy_trans_ovr" class="ovr-cb" title="Override fy,trans (stirrups) from ASTM grade"></label><label>f<sub>y,trans</sub> (stirrups)</label><input type="number" id="fy_trans" value="60" step="any" readonly class="auto-calc"><span class="unit">ksi</span><span class="note" id="fy_trans_note">ASTM A615 Grade 60</span></div>
         <div class="form-row"><label class="ovr-label"><input type="checkbox" id="Ec_ovr" class="ovr-cb"></label><label>E<sub>c</sub></label><input type="number" id="Ec" value="0" step="any" readonly class="auto-calc"><span class="unit">ksi</span><span class="note" id="ecNote">120000&middot;K<sub>1</sub>&middot;w<sub>c</sub><sup>2</sup>&middot;f'<sub>c</sub><sup>0.33</sup> (AASHTO 5.4.2.4-1)</span></div>
@@ -1084,7 +1084,8 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
 <script>(function(){const sel=document.getElementById('crack_mode'), slot=document.getElementById('crackModeSlot');
   slot.appendChild(sel.closest('.form-row'));
   const lbl=slot.querySelector('label'); if(lbl) lbl.innerHTML='Crack control f<sub>ss</sub> (5.6.7)';
-  sel.options[0].textContent='Capped at 0.6·fy (or calculated fss if higher)';
+  sel.options[0].textContent='Capped: 0.6·fy (or calc. fss if higher)';
+  sel.options[1].textContent='Actual: calc. fss (strain compat., Ms + Ps)';
   document.getElementById('rcCrackModeCard').style.display='none';})();</script>
 
 <!-- ==================== REPORT TAB ==================== -->
@@ -4529,6 +4530,8 @@ function applyAstmFy(){
       if(noteEl) noteEl.textContent = spec.note;
     }
   });
+  // fy changed -> refresh the Extreme fye default (runs after the sync, whatever triggered it)
+  applyExtremeDefaults();
 }
 
 /* ====== EXTREME EVENT LIMIT STATE ======
