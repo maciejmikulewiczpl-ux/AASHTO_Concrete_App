@@ -2,6 +2,26 @@
 
 ---
 
+## Crack control: three f<sub>ss</sub> modes (actual / capped / simplified), default actual — 2026-12-11
+
+User report: the batch run with 'capped' had far more crack-control NG than with 'actual' (user workbooks, 2,880 service rows: actual 1 NG, capped 243 NG; calculated f<sub>ss</sub> identical in both). Cause: since 2026-12-10 'capped' meant max(0.6·f<sub>y</sub>, calculated f<sub>ss</sub>), so 0.6·f<sub>y</sub> acted as a floor and every row below 36 ksi was checked at 36 ksi (e.g. Bent_A10 frame 1214: f<sub>ss</sub> 5–26 ksi, s<sub>max</sub> 11–119 in, at 36 ksi 6.29 in vs s = 6.48 in). User decisions 2026-12-11 (CC1):
+- Three modes (`calc_engine.CRACK_MODES` and `crack_fss_used`, shared by rect/I, row results and `circ_engine`):
+  - **actual** (default) = calculated f<sub>ss</sub>;
+  - **capped** = min(calculated, 0.6·f<sub>y</sub>);
+  - **simplified** = 0.6·f<sub>y</sub>.
+
+  An unknown or blank mode reads as 'actual'. Files saved as 'capped' now get the true cap.
+- Applicability (gross service tension > 0.8·f<sub>r</sub>) is unchanged and the same in every mode. The ⚠ warning (calculated f<sub>ss</sub> > 0.6·f<sub>y</sub>) shows in every mode.
+- Breakdown labels: "fss,capped" → "fss,0.6fy", "s_capped" → "s(0.6fy)". The result key `s_crack_capped` keeps its name and is s<sub>max</sub> at 0.6·f<sub>y</sub>.
+- App: dropdown with three options, tooltip, Service-table header, defaults 'actual'.
+- Batch: Settings choice actual / capped / simplified (default actual). Setting notes are refreshed on every run, so old workbooks lose the old 'capped' text. Instructions updated. s,max is blank where 5.6.7 does not apply (it showed 0 or 6.29 depending on the mode).
+- Golden rect/I baseline regenerated (H3). Numeric diff vs HEAD:
+  - cases with crack_mode = 'actual': label text only;
+  - default-mode cases: only s_crack, fss_used, crackSlim and crackFssUsed changed, and crack_ok went False → True in 2 cases (Rect_Wide_Shallow multirow), as expected from using the calculated stress.
+- Tests: `tests/test_crack_mode.py` (default actual, simplified, capped = min), `tests/test_service_fss.py` (warning in every mode, capped above 0.6·f<sub>y</sub> = simplified), `tests/test_batch_sheet_io.py` default, `tests/test_batch_xlsx.py` blank s,max.
+
+---
+
 ## Excel batch: per-limit-state frame labels, flexure D/C limit, DC Summary charts — 2026-12-11
 
 User request + decisions 2026-12-11 (batch workbook only; no engine / app change).

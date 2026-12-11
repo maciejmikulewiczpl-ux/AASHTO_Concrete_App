@@ -704,6 +704,7 @@ def test_strength_and_service_force_sheets(tmp_path):
     assert sv1["fss calc."] > 36 and sv1["fss for s,max"] == pytest.approx(sv1["fss calc."])
     assert sv1["fss > 0.6·fy (warning)"] == "TRUE"
     assert sv2["Crack check applies"] == "FALSE" and sv2["D/C crack"] is None and sv2["Status"] == "OK"
+    assert sv2["s,max (crack)"] is None  # 2026-12-11: no s,max where 5.6.7 does not apply
     book = load_workbook(p)
     assert book["Frame Map"].cell(C.INPUT_FIRST_DATA_ROW, 4).value == 3
     ws = book["DC Summary"]

@@ -731,7 +731,7 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
     beta_s = 1 + dc / (0.7 * (D - dc)) if (D - dc) > 0 else 1
     fss_simp = 0.6 * fy
     s_crack_capped = (700 * gamma_e) / (beta_s * fss_simp) - 2 * dc if beta_s * fss_simp > 0 else 0
-    crack_mode = I.get("crack_mode", "capped")
+    crack_mode = ce.crack_mode_of(I)
 
     s_min_ck = max(1.5 * outer["d_eq"], 1.5 * I["ag"], 1.5)
     s_max_ck = min(1.5 * D, 18)
@@ -788,11 +788,8 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
 
     fss_actual = max(fss, 0.0)
     s_crack_actual = (700 * gamma_e) / (beta_s * fss_actual) - 2 * dc if fss_actual * beta_s > 0 else 0
-    if crack_mode == "actual" or fss_actual > fss_simp:
-        # capped mode never uses less than the calculated stress (user decision 2026-12-10)
-        fss_used, s_crack = fss_actual, s_crack_actual
-    else:
-        fss_used, s_crack = fss_simp, s_crack_capped
+    fss_used = ce.crack_fss_used(crack_mode, fss_actual, fy)
+    s_crack = (700 * gamma_e) / (beta_s * fss_used) - 2 * dc if fss_used * beta_s > 0 else 0
     # D-C1 / F5b (2026-12-04): the arc spacing of the outer ring now drives the crack status (was information);
     # one bar -> s = D (width of the tension face, judgement). 5.6.7 applies where gross tension > 0.8 fr.
     s_bar = outer["s_arc"] if outer["n"] > 1 else D
@@ -806,16 +803,17 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
                  "extreme tension fibre to centre of closest bar (outermost bar of a bundle)", dc, "in")
     bd_crack.add(f"βs = 1 + dc/(0.7·(D − dc)) = 1 + {ce.fmt_num(dc, 2)}/(0.7·({ce.fmt_num(D, 2)} − {ce.fmt_num(dc, 2)}))",
                  "crack distribution factor (Eq. 5.6.7-2)", beta_s, "")
-    bd_crack.add(f"fss,capped = 0.6·fy = 0.6·{ce.fmt_num(fy, 1)}", "simplified rebar stress shortcut", fss_simp, "ksi")
+    bd_crack.add(f"fss,0.6fy = 0.6·fy = 0.6·{ce.fmt_num(fy, 1)}", "5.6.7 limit (fss not to exceed 0.60·fy)", fss_simp, "ksi")
     bd_crack.add("fss,actual (cracked circular section)", "", fss_actual, "ksi")
     if fss_simp * beta_s > 0:
-        bd_crack.add(f"s_capped = 700·γe/(βs·fss,capped) − 2·dc = 700·{ce.fmt_num(gamma_e, 2)}/({ce.fmt_num(beta_s, 3)}·{ce.fmt_num(fss_simp, 1)}) − 2·{ce.fmt_num(dc, 2)}",
-                     "max bar spacing using capped fss (Eq. 5.6.7-1)", s_crack_capped, "in")
+        bd_crack.add(f"s(0.6fy) = 700·γe/(βs·0.6fy) − 2·dc = 700·{ce.fmt_num(gamma_e, 2)}/({ce.fmt_num(beta_s, 3)}·{ce.fmt_num(fss_simp, 1)}) − 2·{ce.fmt_num(dc, 2)}",
+                     "max bar spacing at fss = 0.6·fy (Eq. 5.6.7-1)", s_crack_capped, "in")
     if fss_actual * beta_s > 0:
         bd_crack.add(f"s_actual = 700·γe/(βs·fss,actual) − 2·dc = 700·{ce.fmt_num(gamma_e, 2)}/({ce.fmt_num(beta_s, 3)}·{ce.fmt_num(fss_actual, 2)}) − 2·{ce.fmt_num(dc, 2)}",
                      "max bar spacing using actual fss (Eq. 5.6.7-1)", s_crack_actual, "in")
-    bd_crack.add(f"crack_mode = '{crack_mode}'" + (" (calculated fss > 0.6·fy: s_max uses the calculated fss)"
-                                                   if crack_mode != "actual" and fss_actual > fss_simp else ""),
+    bd_crack.add(f"crack_mode = '{crack_mode}': fss used = " + {
+                     "actual": "calculated fss", "capped": "min(calculated fss, 0.6·fy)",
+                     "simplified": "0.6·fy"}[crack_mode] + f" = {ce.fmt_num(fss_used, 2)} ksi",
                  f"governing s_crack = {ce.fmt_num(s_crack, 2)} in", s_crack, "in")
     if fss_over_limit:
         bd_crack.add(f"WARNING: fss = {ce.fmt_num(fss_actual, 2)} ksi > 0.6·fy = {ce.fmt_num(fss_simp, 2)} ksi",

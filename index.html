@@ -986,8 +986,9 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
     <div class="card-body">
       <div class="form-row"><label>f<sub>ss</sub> source for s<sub>max,crack</sub></label>
         <select id="crack_mode" class="wide">
-          <option value="capped" selected>Capped at 0.6&middot;f<sub>y</sub> (conservative shortcut)</option>
-          <option value="actual">Actual f<sub>ss</sub> from cracked-section strain compatibility (M<sub>s</sub> + P<sub>s</sub>)</option>
+          <option value="actual" selected>Actual f<sub>ss</sub> from cracked-section strain compatibility (M<sub>s</sub> + P<sub>s</sub>), no cap</option>
+          <option value="capped">Actual f<sub>ss</sub>, capped at 0.6&middot;f<sub>y</sub></option>
+          <option value="simplified">Simplified: f<sub>ss</sub> = 0.6&middot;f<sub>y</sub> always</option>
         </select>
       </div>
     </div>
@@ -3050,8 +3051,8 @@ function rebuildDemandThead(){
       r1+=`<th colspan="3" class="grp-pt-stress" style="background:#7f8c8d">Tension (AASHTO &sect;5.9.2.3)</th>`;
     }
     if(!_isPT){
-      const _cm=(document.getElementById('crack_mode')||{value:'capped'}).value;
-      r1+=`<th colspan="4" class="grp-service" title="f_ss source is set on the Inputs tab (Checks, Resistance & Exposure Factors)">Crack Control (5.6.7) <small style="font-weight:normal">s<sub>max</sub> from ${_cm==='actual'?'actual f<sub>ss</sub>':'f<sub>ss</sub> = 0.6&middot;f<sub>y</sub> or calc. if higher (capped)'} &mdash; set on Inputs tab</small></th>`;
+      const _cm=(document.getElementById('crack_mode')||{value:'actual'}).value;
+      r1+=`<th colspan="4" class="grp-service" title="f_ss source is set on the Inputs tab (Checks, Resistance & Exposure Factors)">Crack Control (5.6.7) <small style="font-weight:normal">s<sub>max</sub> from ${_cm==='capped'?'actual f<sub>ss</sub> capped at 0.6&middot;f<sub>y</sub>':_cm==='simplified'?'f<sub>ss</sub> = 0.6&middot;f<sub>y</sub> (simplified)':'actual f<sub>ss</sub>'} &mdash; set on Inputs tab</small></th>`;
     }
     r1+=`<th colspan="1" class="grp-status">Status</th>`;
     r1+=`<th rowspan="2"></th>`;
@@ -3444,7 +3445,7 @@ function _buildInputsExtras(inp){
   const bonded=bondedEl?(bondedEl.value==='true'):true;
   const ptR=window._ptResult||null;
   return {fy_trans:num(inp.fy_trans,num(inp.fy,60)),fci:pickF('pt_fci_chk',null)??pickF('pt_fci',fc),
-    astm_spec:inp.astm_spec||'A615_60',factor_overrides,crack_mode:crackModeEl?crackModeEl.value:'capped',
+    astm_spec:inp.astm_spec||'A615_60',factor_overrides,crack_mode:crackModeEl?crackModeEl.value:'actual',
     at_add_bar_N,s_at_add:at_add_bar_N>0?num(inp.at_add_s,0):0,
     pt_flags:{bonded,temp_comp_case:pickSel('pt_temp_comp_case','general'),temp_tens_case:pickSel('pt_temp_tens_case','bonded'),
       srv3_tens_case:bonded?pickSel('pt_srv3_tens_case','moderate'):'none',phi_w:pickF('pt_phi_w',1.0)},
@@ -5047,7 +5048,7 @@ function gatherInputs(){
 
   // Service check options + PT service-stress case selectors (v2.1 — AASHTO LRFD 10th Ed.)
   const crackModeEl=document.getElementById('crack_mode');
-  const crack_mode=crackModeEl?crackModeEl.value:'capped';
+  const crack_mode=crackModeEl?crackModeEl.value:'actual';
   const pickF=(id,dflt)=>{const el=document.getElementById(id);if(!el)return dflt;const v=parseFloat(el.value);return isNaN(v)?dflt:v;};
   const pickSel=(id,dflt)=>{const el=document.getElementById(id);return el?el.value:dflt;};
   const _bondedEl=document.getElementById('pt_bonded');
@@ -5555,7 +5556,7 @@ function renderFlexure(fl,inp,dem){
   o+=SH('Crack Control Spacing (5.6.7)');
   o+=R('d<sub>c</sub>',F(fl.dc,4),'in');
   o+=R('&beta;<sub>s</sub>',F(fl.beta_s,4));
-  o+=R('Crack-control mode',BI(fl.crack_mode||'capped'));
+  o+=R('Crack-control mode',BI(fl.crack_mode||'actual'));
   o+=R('f<sub>ss</sub> capped (0.6f<sub>y</sub>)',F(fl.fss_simp,1),'ksi');
   o+=R('f<sub>ss</sub> actual (cracked section)',F(fl.fss,2),'ksi');
   o+=R('s<sub>crack</sub> (capped)',F(fl.s_crack_capped,2),'in');
@@ -5716,7 +5717,7 @@ function renderFlexureCirc(fl,inp,dem){
   o+=SH('Crack Control Spacing (5.6.7)');
   o+=R('d<sub>c</sub> = D &minus; d<sub>ext</sub>',F(fl.dc,4),'in');
   o+=R('&beta;<sub>s</sub>',F(fl.beta_s,4));
-  o+=R('Crack-control mode',BI(fl.crack_mode||'capped'));
+  o+=R('Crack-control mode',BI(fl.crack_mode||'actual'));
   o+=R('f<sub>ss</sub> capped (0.6f<sub>y</sub>)',F(fl.fss_simp,1),'ksi');
   o+=R('f<sub>ss</sub> actual (cracked section)',F(fl.fss,2),'ksi');
   o+=R('s<sub>crack</sub> (capped)',F(fl.s_crack_capped,2),'in');
@@ -7988,7 +7989,7 @@ function generateReport(){
     if(fl.fss>0&&fl.beta_s>0){
       h2+=REQ("s<sub>actual</sub> = 700&gamma;<sub>e</sub>/(&beta;<sub>s</sub>f<sub>ss,actual</sub>) &minus; 2d<sub>c</sub> = 700&middot;"+F(inp.gamma_e,2)+"/("+F(fl.beta_s,3)+"&middot;"+F(fl.fss,2)+") &minus; 2&middot;"+F(fl.dc,2)+" = "+F(fl.s_crack_actual,2)+" in &nbsp; "+RREF('Eq. 5.6.7-1'));
     }
-    h2+=`<div class="rpt-note"><b>Mode:</b> ${fl.crack_mode||'capped'} &mdash; governing s<sub>max,crack</sub> = ${F(fl.s_crack,2)} in</div>`;
+    h2+=`<div class="rpt-note"><b>Mode:</b> ${fl.crack_mode||'actual'} &mdash; governing s<sub>max,crack</sub> = ${F(fl.s_crack,2)} in</div>`;
     h2+=CRACK_ROWS(fl,isCirc?'Outer-ring bar spacing (c/c arc) <small>circular arc spacing is an interpretation (C9)</small>':null,RR);
     if(fl.breakdown_crack) h2+=renderDetailedBreakdown(fl.breakdown_crack,showDetails);
     h2+=`<h3>5.2 Spacing Limits ${RREF('AASHTO 5.10.3')}</h3>`;

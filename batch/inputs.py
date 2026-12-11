@@ -266,7 +266,7 @@ def inputs_from_form(form: dict, units: dict) -> dict:
            "shN": 4 if shN == 0 else shN, "shear_legs": shear_legs, "s_shear": s_shear, "tN": tN,
            "s_torsion": s_shear, "at_add_bar_N": at_add_bar_N, "s_at_add": s_at_add,
            "As_top_ovr": As_top_ovr, "As_bot_ovr": As_bot_ovr, "mr_rows_bot": None, "mr_rows_top": None,
-           "crack_mode": F.raw("crack_mode") or "capped", "pt_flags": pt_flags,
+           "crack_mode": F.raw("crack_mode") or "actual", "pt_flags": pt_flags,
            "vp_mode": F.raw("vp_mode") or "beneficial",
            "s_bar_top": F.V("n_bars_top") if mode_top == "spacing" else None,
            "s_bar_bot": F.V("n_bars_bot") if mode_bot == "spacing" else None,

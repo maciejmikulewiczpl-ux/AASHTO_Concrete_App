@@ -138,9 +138,10 @@ INSTRUCTIONS = [
     "  table shows); D/C flexure = |Mu| / Mr. Mn at Pu = Mr / φ. Pu: compression negative. D/C shear = |Vu| / Vr,",
     "  D/C torsion = |Tu| / Tr.",
     "- Crack control (Art. 5.6.7): D/C crack = bar spacing s / s,max at the row's Ps, Ms. 'Crack check applies'",
-    "  is FALSE (D/C crack blank) when the tension under Ps, Ms is at most 0.8·fr. 'fss calc.' = steel stress",
-    "  from the cracked section under Ps, Ms; 'fss for s,max' = 0.6·fy or the calculated fss if higher",
-    "  (Settings 'Crack-control mode' = capped), or the calculated fss (actual). A calculated fss above 0.6·fy",
+    "  is FALSE (D/C crack, s,max blank) when the tension under Ps, Ms is at most 0.8·fr (every mode). 'fss calc.'",
+    "  = steel stress from the cracked section under Ps, Ms; 'fss for s,max' depends on Settings 'Crack-control",
+    "  mode': actual (default) = the calculated fss; capped = the calculated fss, not more than 0.6·fy;",
+    "  simplified = 0.6·fy. A calculated fss above 0.6·fy",
     "  (5.6.7 limit) is a warning ('fss > 0.6·fy' = TRUE and a note in Message), not NG: Crack status comes",
     "  from s <= s,max (project decision, OPEN_VERIFICATION_ITEMS CC1).",
     "- " + MPHI_NOTE,
@@ -396,6 +397,8 @@ def _upgrade_layout(wb) -> None:
                 ws.cell(r, 4).value = s.note
             elif label in by_label and by_label[label].kind in UNIT_KINDS:
                 ws.cell(r, 3).value = _unit_formula(by_label[label].kind)
+            elif label in by_label and by_label[label].note:  # notes follow the current rules
+                ws.cell(r, 4).value = by_label[label].note
         present = {ws.cell(r, 1).value for r in range(C.SETTINGS_FIRST_ROW, ws.max_row + 1)}
         missing = [s for s in C.SETTINGS_ROWS if s.header not in present]
         if missing:

@@ -38,7 +38,7 @@ FORM_DEFAULTS: dict[str, str | bool] = {
     "pt_bonded": "true", "pt_temp_comp_case": "general", "pt_temp_tens_case": "bonded",
     "pt_srv3_tens_case": "moderate", "pt_phi_w": "1.00", "pt_fci_chk": "4.0", "pt_fci": "4.0",
     # Service
-    "crack_mode": "capped",
+    "crack_mode": "actual",
     # Shear: Vp (prestress shear component) mode, M7
     "vp_mode": "beneficial",
 }

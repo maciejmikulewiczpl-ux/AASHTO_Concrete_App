@@ -279,6 +279,26 @@ def crack_applies(I, Ms, Ps, fr):
     return f_t, f_t > 0.8 * fr
 
 
+# Crack-control fss source (5.6.7, user decisions 2026-12-11): 'actual' = calculated fss (default);
+# 'capped' = calculated fss, not more than 0.6·fy (5.6.7 "not to exceed 0.60 fy"); 'simplified' = 0.6·fy
+# always. Applicability (0.8·fr) is the same in every mode; fss > 0.6·fy is a warning in every mode.
+CRACK_MODES = ("actual", "capped", "simplified")
+
+
+def crack_mode_of(I):
+    m = I.get("crack_mode") or "actual"
+    return m if m in CRACK_MODES else "actual"
+
+
+def crack_fss_used(mode, fss_calc, fy):
+    """fss behind s_max (Eq. 5.6.7-1) for the selected mode; fss_calc >= 0 (net compression -> 0)."""
+    if mode == "simplified":
+        return 0.6 * fy
+    if mode == "capped":
+        return min(fss_calc, 0.6 * fy)
+    return fss_calc
+
+
 def phi_cc_of(I):
     """Compression-controlled φ: 0.75 (5.5.4.2) unless overridden (phi_c_f)."""
     pc = phi_flex_overrides(I)[0]
@@ -1944,9 +1964,9 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
     beta_s = 1 + dc / (0.7 * (h - dc)) if (h - dc) > 0 else 1
     fss_simp = 0.6 * I["fy_long"]
     s_crack = (700 * gamma_e) / (beta_s * fss_simp) - 2 * dc if (beta_s * fss_simp) > 0 else 0
-    # Crack-mode toggle (AASHTO 5.6.7-1): user chooses whether spacing limit uses
-    # the capped 0.6*fy shortcut or the actual cracked-section fss (computed below).
-    crack_mode = I.get("crack_mode", "capped")
+    # Crack-mode toggle (AASHTO 5.6.7-1): fss behind s_max = calculated / capped at 0.6*fy / 0.6*fy
+    # (crack_fss_used); s_crack_capped keeps its historical key name and is s_max at fss = 0.6*fy.
+    crack_mode = crack_mode_of(I)
     s_crack_capped = s_crack  # using fss_simp = 0.6*fy
     # s_crack_actual and fss_used are finalized after fss is computed below.
 
@@ -2062,11 +2082,8 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
         s_crack_actual = (700 * gamma_e) / (beta_s * fss_actual) - 2 * dc
     else:
         s_crack_actual = 0
-    if crack_mode == "actual" or fss_actual > fss_simp:
-        # capped mode never uses less than the calculated stress (user decision 2026-12-10)
-        fss_used, s_crack = fss_actual, s_crack_actual
-    else:
-        fss_used, s_crack = fss_simp, s_crack_capped
+    fss_used = crack_fss_used(crack_mode, fss_actual, I["fy_long"])
+    s_crack = (700 * gamma_e) / (beta_s * fss_used) - 2 * dc if fss_used * beta_s > 0 else 0
     crack_f_t, crack_applies_v = crack_applies(I, Ms, Ps, fr)
     # fss > 0.6·fy (the 5.6.7 "not to exceed" limit) is reported as a warning, not NG (user decision 2026-12-10)
     fss_over_limit = bool(crack_applies_v and s_As > 0 and fss_actual > 0.6 * I["fy_long"])
@@ -2084,8 +2101,8 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
         "crack distribution factor (Eq. 5.6.7-2)",
         beta_s, "")
     breakdown_crack.add(
-        f"fss,capped = 0.6·fy = 0.6·{fmt_num(I['fy_long'], 1)}",
-        "simplified rebar stress shortcut",
+        f"fss,0.6fy = 0.6·fy = 0.6·{fmt_num(I['fy_long'], 1)}",
+        "5.6.7 limit (fss not to exceed 0.60·fy)",
         fss_simp, "ksi")
     breakdown_crack.add(
         f"fss,actual = M·(ds - c_cr)/Icr·n + Ps·n/(transformed area)" if svc is None else
@@ -2095,8 +2112,8 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
         fss_actual, "ksi")
     if fss_simp * beta_s > 0:
         breakdown_crack.add(
-            f"s_capped = 700·γe/(βs·fss,capped) - 2·dc = 700·{fmt_num(gamma_e, 2)}/({fmt_num(beta_s, 3)}·{fmt_num(fss_simp, 1)}) - 2·{fmt_num(dc, 2)}",
-            "max bar spacing using capped fss (Eq. 5.6.7-1)",
+            f"s(0.6fy) = 700·γe/(βs·0.6fy) - 2·dc = 700·{fmt_num(gamma_e, 2)}/({fmt_num(beta_s, 3)}·{fmt_num(fss_simp, 1)}) - 2·{fmt_num(dc, 2)}",
+            "max bar spacing at fss = 0.6·fy (Eq. 5.6.7-1)",
             s_crack_capped, "in")
     if fss_actual * beta_s > 0:
         breakdown_crack.add(
@@ -2104,8 +2121,9 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
             "max bar spacing using actual fss (Eq. 5.6.7-1)",
             s_crack_actual, "in")
     breakdown_crack.add(
-        f"crack_mode = '{crack_mode}'" + (" (calculated fss > 0.6·fy: s_max uses the calculated fss)"
-                                          if crack_mode != "actual" and fss_actual > fss_simp else ""),
+        f"crack_mode = '{crack_mode}': fss used = " + {
+            "actual": "calculated fss", "capped": "min(calculated fss, 0.6·fy)",
+            "simplified": "0.6·fy"}[crack_mode] + f" = {fmt_num(fss_used, 2)} ksi",
         f"governing s_crack = {fmt_num(s_crack, 2)} in",
         s_crack, "in")
     if fss_over_limit:
@@ -3627,10 +3645,10 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
         if svc_r is not None:
             fss_act = max(min(svc_r["eps"](s_ds_r) * I["Es"], I["fy_long"]), -I["fy_long"])
         crack_fss_over_r = fss_act > 0.6 * I["fy_long"]  # warning only, not NG (user decision 2026-12-10)
-        crack_fss_r, crack_fss_used_r = fss_act, fss_simp
-        if (I.get("crack_mode") or "capped") == "actual" or fss_act > fss_simp:
-            s_crack_val = ((700 * gamma_e) / (beta_s_val * fss_act) - 2 * dc) if fss_act > 0 else s_crack_val
-            crack_fss_used_r = fss_act
+        crack_fss_r = fss_act
+        crack_fss_used_r = crack_fss_used(crack_mode_of(I), max(fss_act, 0.0), I["fy_long"])
+        if crack_fss_used_r > 0:
+            s_crack_val = (700 * gamma_e) / (beta_s_val * crack_fss_used_r) - 2 * dc
         if s_crack_val <= 0 or ck_s_r > s_crack_val:
             crack_status = "NG"
 

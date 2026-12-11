@@ -142,11 +142,13 @@ SETTINGS_ROWS: list[Col] = [
     _c("φ for shear (φv)", "phi_v", "dimensionless", ALL, False, default="0.9", group="Factors"),
     _c("Exposure factor γe", "gamma_e", "choice", ALL, False, ("1.00", "0.75"), "0.75", group="Factors",
        note="1.00 = Class 1 exposure, 0.75 = Class 2 exposure"),
-    _c("Crack-control mode", "crack_mode", "choice", ALL, False, ("capped", "actual"), "capped", group="Service",
-       note="capped = fss = 0.6·fy, or the calculated fss where that is higher; actual = fss from the cracked "
-            "section by strain compatibility under Ms + Ps together (linear concrete, no tension, all bars; "
-            "prestressed sections: Ps superposed on the pure-bending cracked section). A calculated fss above "
-            "0.6·fy (5.6.7 limit) is a warning in Message, not NG"),
+    _c("Crack-control mode", "crack_mode", "choice", ALL, False, ("actual", "capped", "simplified"), "actual",
+       group="Service",
+       note="fss behind s,max (5.6.7): actual = fss from the cracked section by strain compatibility under Ms + Ps "
+            "together (linear concrete, no tension, all bars; prestressed sections: Ps superposed on the "
+            "pure-bending cracked section); capped = the actual fss, but not more than 0.6·fy; simplified = "
+            "0.6·fy always. Every mode checks only where the service tension exceeds 0.8·fr. A calculated fss "
+            "above 0.6·fy (5.6.7 limit) is a warning in Message, not NG"),
     _c("Vp (prestress shear component)", "vp_mode", "choice", ALL, False, ("beneficial", "ignore"), "beneficial",
        group="Factors", note="beneficial = row Vp used as resisting (AASHTO 5.7.3.3); ignore = Vp = 0. "
                              "Enter a negative Vp where the tendon slope adds to the shear"),

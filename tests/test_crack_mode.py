@@ -1,16 +1,16 @@
 """
 Pin behavior of the RC crack-control mode toggle (AASHTO 5.6.7-1).
 
-The engine now exposes two candidate spacing limits:
-  - s_crack_capped: uses fss_simp = 0.6*fy (the historical default).
-  - s_crack_actual: uses the actual cracked-section service stress.
+The engine exposes two candidate spacing limits:
+  - s_crack_capped: s_max at fss = 0.6*fy (historical key name).
+  - s_crack_actual: s_max at the actual cracked-section service stress.
 
-The `crack_mode` input ("capped" | "actual") selects which one drives
-the governing s_crack reported back to the UI/report.
+The `crack_mode` input selects the fss behind the governing s_crack (user decisions 2026-12-11):
+  "actual" (default) = calculated fss; "capped" = min(calculated fss, 0.6*fy); "simplified" = 0.6*fy.
 
 These tests pin that:
-  1. Omitting crack_mode reproduces the historical capped behavior exactly.
-  2. crack_mode="actual" switches s_crack to s_crack_actual.
+  1. Omitting crack_mode gives the actual mode.
+  2. Each mode uses its fss; capped never exceeds 0.6*fy and never exceeds the calculated fss.
   3. Both fss_simp and fss keys remain present in every case (sanity for
      HTML readers that show both for transparency).
   4. Edge case: when actual fss <= 0 (rebar in net compression) the
@@ -31,13 +31,36 @@ def _flex(section_key, dem_key, **overrides):
     return res["flexure"]
 
 
-def test_default_crack_mode_is_capped():
+def test_default_crack_mode_is_actual():
     fl = _flex("Rect_BotOnly", "Pure_Sag")
-    assert fl["crack_mode"] == "capped"
-    # s_crack equals the capped candidate when no override is given
+    assert fl["crack_mode"] == "actual"
+    assert fl["s_crack"] == pytest.approx(fl["s_crack_actual"], abs=1e-9)
+    assert fl["fss_used"] == pytest.approx(max(fl["fss"], 0.0), abs=1e-9)
+
+
+def test_simplified_mode_uses_0_6fy():
+    fl = _flex("Rect_BotOnly", "Pure_Sag", crack_mode="simplified")
+    assert fl["crack_mode"] == "simplified"
     assert fl["s_crack"] == pytest.approx(fl["s_crack_capped"], abs=1e-9)
-    # fss_used in capped mode equals fss_simp (0.6*fy)
     assert fl["fss_used"] == pytest.approx(fl["fss_simp"], abs=1e-9)
+
+
+@pytest.mark.parametrize("Ms", [4000, 6000])  # fss below / above 0.6 fy, 5.6.7 applies in both
+def test_capped_mode_is_min_of_calculated_and_0_6fy(Ms):
+    """2026-12-11: 'capped' = the calculated fss, not more than 0.6*fy, so its s_max is never smaller than
+    the actual one (was max(0.6 fy, calculated) on 2026-12-10, i.e. a floor)."""
+    from calc_engine import calculate_all
+    from tests.fixtures import make_inputs, demand
+    rows = [demand(Mu=0, Ms=Ms, Ps=0)]
+    kw = dict(nBars_bot=6, gamma_e=1.0)
+    res = {m: calculate_all(make_inputs(crack_mode=m, **kw), rows, 0) for m in ("actual", "capped", "simplified")}
+    fa, fc, fs = (res[m]["flexure"] for m in ("actual", "capped", "simplified"))
+    assert fc["fss_used"] == pytest.approx(min(fa["fss_used"], 36.0))
+    assert fc["s_crack"] >= fa["s_crack"] - 1e-9 and fc["s_crack"] >= fs["s_crack"] - 1e-9
+    ra, rc = res["actual"]["row_results"][0], res["capped"]["row_results"][0]
+    assert rc["crackFss"] == pytest.approx(ra["crackFss"])
+    assert rc["crackFssUsed"] == pytest.approx(min(ra["crackFss"], 36.0))
+    assert rc["crackSlim"] == pytest.approx(fc["s_crack"]) and rc["crackFssOver"] == ra["crackFssOver"]
 
 
 def test_actual_mode_switches_governing_value():
@@ -51,7 +74,7 @@ def test_actual_mode_switches_governing_value():
 
 def test_both_fss_values_always_present():
     """Both candidates and the canonical fss should be reported regardless of mode."""
-    for mode in ("capped", "actual"):
+    for mode in ("capped", "actual", "simplified"):
         fl = _flex("Rect_BotOnly", "Pure_Sag", crack_mode=mode)
         assert "fss_simp" in fl
         assert "fss" in fl
@@ -93,10 +116,11 @@ def _run(raw, **dem):
 
 
 def test_spacing_above_s_crack_is_ng_when_57_applies():
-    fl, row = _run(_mk(), Mu=5000, Vu=50, Ms=4000)               # 3 bars over b: s = 10 in > s_crack 6.91
+    sim = dict(crack_mode="simplified")  # s_crack at 0.6 fy = 6.91 in
+    fl, row = _run(_mk(**sim), Mu=5000, Vu=50, Ms=4000)          # 3 bars over b: s = 10 in > s_crack 6.91
     assert fl["crack_applies"] and fl["crack_s_bar"] > fl["s_crack"]
     assert fl["crack_ok"] is False and row["crackStatus"] == "NG"
-    fl2, row2 = _run(_mk(nBars_bot=6, barN_bot=6), Mu=5000, Vu=50, Ms=4000)   # closer bars
+    fl2, row2 = _run(_mk(nBars_bot=6, barN_bot=6, **sim), Mu=5000, Vu=50, Ms=4000)   # closer bars
     assert fl2["crack_s_bar"] <= fl2["s_crack"] and row2["crackStatus"] == ("OK" if fl2["crack_ok"] else "NG")
     assert fl2["crack_s_bar"] == pytest.approx(row2["crackS"]) and fl2["s_crack"] == pytest.approx(row2["crackSlim"])
 
@@ -129,7 +153,7 @@ def test_service_side_bar_drives_dc():
 
 def test_circular_arc_spacing_drives_status():
     from tests.test_circular import circ_inputs
-    fl, row = _run(circ_inputs(), Mu=4000, Vu=100, Ms=2000)       # 36 in, 12 #9: 7.76 in > 6.43 in
+    fl, row = _run(circ_inputs(crack_mode="simplified"), Mu=4000, Vu=100, Ms=2000)  # 7.76 in > 6.43 in
     assert fl["crack_applies"] and fl["crack_s_bar"] == pytest.approx(7.76, abs=0.01)
     assert fl["crack_ok"] is False and row["crackStatus"] == "NG"
 

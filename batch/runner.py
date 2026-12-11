@@ -194,6 +194,8 @@ def _run_section(sec, units, run, limits=None, on_row=None):
         row_ctx = dict(rr)
         if row_ctx.get("Mr") is not None:
             row_ctx["Mr"] = abs(row_ctx["Mr"])
+        if not row_ctx.get("crackApplies"):  # 5.6.7 does not apply: no s,max to show
+            row_ctx["crackSlim"] = None
         out.append({"res": res, "row": row_ctx, "mphi": mp, "mphi_u": mp_u, "calc": calc})
     return out
 

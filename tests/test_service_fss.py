@@ -101,10 +101,10 @@ def test_prestressed_keeps_superposition():
 @pytest.mark.parametrize("build", [make_inputs, circ_inputs], ids=["rect", "circular"])
 def test_row_reports_fss_calc_and_fss_used(build):
     """2026-12-10 (Service subtab columns): each row carries crackFss (strain compatibility under Ms + Ps)
-    and crackFssUsed (the fss behind s_max: 0.6 fy when capped, crackFss when actual); None where 5.6.7
+    and crackFssUsed (the fss behind s_max: 0.6 fy when simplified, crackFss when actual); None where 5.6.7
     does not apply. Additive keys - every other result unchanged (golden baseline re-checked)."""
     rows = [demand(Mu=0, Ms=3000, Ps=0), demand(Mu=0, Ms=0, Ps=0)]  # fss < 0.6 fy at Ms = 3000
-    cap = calculate_all(build(crack_mode="capped"), rows, 0)
+    cap = calculate_all(build(crack_mode="simplified"), rows, 0)
     act = calculate_all(build(crack_mode="actual"), rows, 0)
     c0, a0 = cap["row_results"][0], act["row_results"][0]
     assert c0["crackApplies"] and c0["crackFss"] > 0
@@ -122,32 +122,36 @@ def test_service_subtab_shows_fss_columns():
     assert "put('ck_fss_'+n,cap.crackFss,'stress',2)" in html
 
 
-def test_fss_above_0_6fy_is_warning_and_capped_uses_calculated_fss():
-    """2026-12-10 user decisions: fss > 0.6 fy (5.6.7 "not to exceed 0.60 fy") is a warning, not NG - the
-    status comes from s <= s_max; in 'capped' mode s_max uses max(0.6 fy, calculated fss), so it equals the
-    'actual' s_max once fss > 0.6 fy."""
+def test_fss_above_0_6fy_is_warning_and_capped_uses_0_6fy():
+    """fss > 0.6 fy (5.6.7 "not to exceed 0.60 fy") is a warning, not NG, in every mode - the status comes
+    from s <= s_max (2026-12-10). 2026-12-11: 'capped' = min(calculated, 0.6 fy), so above 0.6 fy its
+    s_max is the 0.6 fy one (= simplified), larger than the actual s_max; below 0.6 fy it equals actual."""
     dem = [demand(Mu=0, Ms=6000, Ps=0)]
     kw = dict(nBars_bot=6, gamma_e=1.0)
     cap = calculate_all(make_inputs(crack_mode="capped", **kw), dem, 0)
     act = calculate_all(make_inputs(crack_mode="actual", **kw), dem, 0)
+    sim = calculate_all(make_inputs(crack_mode="simplified", **kw), dem, 0)
     r = cap["row_results"][0]
     assert r["crackFss"] > 0.6 * 60 and r["crackFssOver"] is True
-    assert r["crackFssUsed"] == pytest.approx(r["crackFss"])
-    assert r["crackSlim"] == pytest.approx(act["row_results"][0]["crackSlim"])
-    assert r["crackS"] <= r["crackSlim"] and r["crackStatus"] == "OK"  # was NG before 2026-12-10
+    assert act["row_results"][0]["crackFssOver"] is True and sim["row_results"][0]["crackFssOver"] is True
+    assert r["crackFssUsed"] == pytest.approx(36)
+    assert r["crackSlim"] == pytest.approx(sim["row_results"][0]["crackSlim"])
+    assert r["crackSlim"] > act["row_results"][0]["crackSlim"]
+    assert r["crackS"] <= r["crackSlim"] and r["crackStatus"] == "OK"
     fl = cap["flexure"]
     assert fl["crack_ok"] is True and fl["fss_over_limit"] is True
-    assert fl["s_crack"] == pytest.approx(act["flexure"]["s_crack"])
+    assert fl["s_crack"] == pytest.approx(sim["flexure"]["s_crack"])
     low = calculate_all(make_inputs(crack_mode="capped", **kw), [demand(Mu=0, Ms=4000, Ps=0)], 0)["row_results"][0]
-    assert low["crackFss"] < 36 and low["crackFssUsed"] == pytest.approx(36) and low["crackFssOver"] is False
+    assert low["crackFss"] < 36 and low["crackFssUsed"] == pytest.approx(low["crackFss"])
+    assert low["crackFssOver"] is False
 
 
 def test_circular_fss_above_0_6fy_is_warning():
     rows = [demand(Mu=0, Ms=5000, Ps=0)]
     r = calculate_all(circ_inputs(crack_mode="capped"), rows, 0)["row_results"][0]
-    a = calculate_all(circ_inputs(crack_mode="actual"), rows, 0)["row_results"][0]
-    assert r["crackFssOver"] is True and r["crackFssUsed"] == pytest.approx(r["crackFss"])
-    assert r["crackSlim"] == pytest.approx(a["crackSlim"])
+    s = calculate_all(circ_inputs(crack_mode="simplified"), rows, 0)["row_results"][0]
+    assert r["crackFssOver"] is True and r["crackFssUsed"] == pytest.approx(0.6 * 60)
+    assert r["crackSlim"] == pytest.approx(s["crackSlim"])
     assert r["crackStatus"] == ("OK" if r["crackS"] <= r["crackSlim"] else "NG")
 
 
