@@ -5464,6 +5464,26 @@ function runAllCalculations(){
    RENDER FUNCTIONS — populate HTML from Python result dicts
    ==================================================================== */
 
+// Section state at the row's Pu from the P-M equilibrium point (fl.pm_eq). The c / εt / φ / Mn block on
+// the Flexure tab is the pure-bending (Pu = 0) solution; the strength check uses this state (Mr at Pu).
+function pmStateAtPu(fl){
+  const eq=fl&&fl.pm_eq;
+  if(!eq||typeof eq.phi!=='number') return null;
+  const cc=typeof fl.dt==='number'&&eq.c>=fl.dt;
+  const st=cc||eq.eps_t<=fl.ecl?'COMPRESSION CONTROLLED':(eq.eps_t>=fl.etl?'TENSION CONTROLLED':'TRANSITION');
+  return {c:eq.c, eps_t:cc?0:eq.eps_t, phi:eq.phi, Mn:eq.Mn, Mr:eq.Mr, status:st};
+}
+function pmStateRows(fl, R){
+  const s=pmStateAtPu(fl);
+  if(!s) return R('Section state at P<sub>u</sub>','<i>P<sub>u</sub> outside the P-M range</i>');
+  const tag=s.status==='TENSION CONTROLLED'?BI('TC'):s.status==='COMPRESSION CONTROLLED'?BW('CC'):BW('TR');
+  return R('c at P<sub>u</sub> <small>(P-M equilibrium)</small>',F(s.c,4),'in')
+    +R('&epsilon;<sub>t</sub> at P<sub>u</sub>',F(s.eps_t,6))
+    +R('<b>Section status at P<sub>u</sub></b>',s.status+' '+tag)
+    +R('<b>&phi; at P<sub>u</sub></b>',F(s.phi,4))
+    +R('M<sub>n</sub> at P<sub>u</sub>',F(s.Mn,1),'kip-in');
+}
+
 function updateFactorsDisplay(res){
   const fl=res.flexure, sh=res.shear, inp=res.inputs;
   // Update displayed factor values from calculation results
@@ -5517,8 +5537,8 @@ function renderFlexure(fl,inp,dem){
     o+=R('Compression steel yields?',fl.comp_steel_yields?BG(true,'YES &mdash; f\'<sub>s</sub>=f<sub>y</sub>='+F(fl.fs_comp,1)+' ksi'):BG(false,'NO &mdash; f\'<sub>s</sub>='+F(fl.fs_comp,1)+' ksi'));
   }
   if(hasPT) o+=R('d<sub>t</sub> = max(d<sub>s</sub>, d<sub>p</sub>)',F(fl.dt,4),'in');
-  o+=R('Net tensile strain, &epsilon;<sub>t</sub> = 0.003(d<sub>t</sub>&minus;c)/c',F(fl.eps_t,6));
-  o+=R('Section status',fl.sec_status+' '+(fl.sec_status==='TENSION CONTROLLED'?BI('TC'):fl.sec_status==='COMPRESSION CONTROLLED'?BW('CC'):BW('TR')));
+  o+=R('Net tensile strain, &epsilon;<sub>t</sub> = 0.003(d<sub>t</sub>&minus;c)/c <small>(pure bending, P<sub>u</sub>=0)</small>',F(fl.eps_t,6));
+  o+=R('Section status <small>(pure bending, P<sub>u</sub>=0)</small>',fl.sec_status+' '+(fl.sec_status==='TENSION CONTROLLED'?BI('TC'):fl.sec_status==='COMPRESSION CONTROLLED'?BW('CC'):BW('TR')));
   const codeLbl=codeEd==='CA'?'California Amendments':'Federal AASHTO';
   const clsLbl=secCls==='PP'?'Precast Prestressed':secCls==='CIP_PT'?'CIP Post-Tensioned / PT Spliced Precast':'Non-Prestressed';
   o+=R('Code',BI(codeLbl));
@@ -5528,7 +5548,7 @@ function renderFlexure(fl,inp,dem){
   o+=R('&phi; compr. controlled (&epsilon;<sub>t</sub> &le; &epsilon;<sub>cl</sub>)',F(fl.phi_cc,2));
   o+=R('&phi; tension controlled (&epsilon;<sub>t</sub> &ge; &epsilon;<sub>tl</sub>)',F(fl.phi_tc,2));
   o+=R('Transition formula','&phi; = '+F(fl.phi_cc,2)+' + '+F(fl.phi_k,2)+'(&epsilon;<sub>t</sub>&minus;&epsilon;<sub>cl</sub>)/(&epsilon;<sub>tl</sub>&minus;&epsilon;<sub>cl</sub>)');
-  o+=R('&phi; (flexure)',F(fl.phi_f,4));
+  o+=R('&phi; (flexure) <small>(pure bending, P<sub>u</sub>=0)</small>',F(fl.phi_f,4));
   if(hasPT) o+=R('f<sub>ps</sub>',F(fl.fps_calc,2),'ksi');
   o+=SH('Moment Capacity');
   o+=R('M<sub>n</sub> <small>(pure bending, P<sub>u</sub>=0)</small>',F(fl.Mn,1),'kip-in');
@@ -5536,6 +5556,7 @@ function renderFlexure(fl,inp,dem){
   o+=SH('Combined Flexure + Axial (P-M Interaction)');
   o+=R('P<sub>u</sub> (coexistent axial)',F(Pu,1),'kip');
   o+=R('M<sub>r</sub> at P<sub>u</sub> <small>(from P-M curve)</small>',F(fl.Mr_atPu,1),'kip-in');
+  o+=pmStateRows(fl,R);
   o+=R('M<sub>u</sub> (demand)',F(Mu,1),'kip-in');
   const Mr_gov=Math.abs(Pu)>0.01?fl.Mr_atPu:fl.Mr;
   o+=R('M<sub>r</sub> &ge; M<sub>u</sub>',BG(Mr_gov>=Math.abs(Mu))+' &nbsp;('+F(Mr_gov/Math.abs(Mu)*100,1)+'%)');
@@ -5685,9 +5706,9 @@ function renderFlexureCirc(fl,inp,dem){
   o+=R('Segment centroid from comp. face, &#562;<sub>c</sub>',F(ci.y_cc,3),'in');
   o+=R('C<sub>c</sub> = &alpha;<sub>1</sub>f\'<sub>c</sub>A<sub>comp</sub>',F(ci.Cc,1),'kip');
   o+=R('d<sub>t</sub> (extreme tension bar'+(hasPT?' / tendon':'')+')',F(fl.dt,4),'in');
-  o+=R('Net tensile strain, &epsilon;<sub>t</sub> = 0.003(d<sub>t</sub>&minus;c)/c',F(fl.eps_t,6));
-  o+=R('Section status',fl.sec_status+' '+(fl.sec_status==='TENSION CONTROLLED'?BI('TC'):fl.sec_status==='COMPRESSION CONTROLLED'?BW('CC'):BW('TR')));
-  o+=R('&phi; (flexure)',F(fl.phi_f,4));
+  o+=R('Net tensile strain, &epsilon;<sub>t</sub> = 0.003(d<sub>t</sub>&minus;c)/c <small>(pure bending, P<sub>u</sub>=0)</small>',F(fl.eps_t,6));
+  o+=R('Section status <small>(pure bending, P<sub>u</sub>=0)</small>',fl.sec_status+' '+(fl.sec_status==='TENSION CONTROLLED'?BI('TC'):fl.sec_status==='COMPRESSION CONTROLLED'?BW('CC'):BW('TR')));
+  o+=R('&phi; (flexure) <small>(pure bending, P<sub>u</sub>=0)</small>',F(fl.phi_f,4));
   if(hasPT) o+=R('f<sub>ps</sub>',F(fl.fps_calc,2),'ksi');
   o+=circBarTableHTML(ci.flex_bars,fl.c,'Bar groups at pure-bending equilibrium');
   o+=SH('Moment Capacity');
@@ -5696,6 +5717,7 @@ function renderFlexureCirc(fl,inp,dem){
   o+=SH('Combined Flexure + Axial (P-M Interaction)');
   o+=R('P<sub>u</sub> (coexistent axial)',F(Pu,1),'kip');
   o+=R('M<sub>r</sub> at P<sub>u</sub> <small>(from P-M curve)</small>',F(fl.Mr_atPu,1),'kip-in');
+  o+=pmStateRows(fl,R);
   o+=R('M<sub>u</sub> (demand)',F(Mu,1),'kip-in');
   const Mr_gov=Math.abs(Pu)>0.01?fl.Mr_atPu:fl.Mr;
   o+=R('M<sub>r</sub> &ge; M<sub>u</sub>',BG(Mr_gov>=Math.abs(Mu))+' &nbsp;('+F(Mr_gov/Math.abs(Mu)*100,1)+'%)');
@@ -7628,9 +7650,9 @@ function circReportFlexure(fl,inp,dem,hasPT,showDetails,fy,fpu,fpy){
   h+=`<h3>2.${sn} Strain &amp; Resistance Factor ${RREF('5.5.4.2')}</h3>`;sn++;
   h+=RR('d<sub>t</sub> (extreme tension bar'+(hasPT?' / tendon':'')+')',F(fl.dt,4),'in');
   h+=REQ("&epsilon;<sub>t</sub> = 0.003(d<sub>t</sub> &minus; c)/c = 0.003("+F(fl.dt,4)+" &minus; "+F(fl.c,4)+")/"+F(fl.c,4)+" = "+F(fl.eps_t,6));
-  h+=RR('Section status',fl.sec_status);
+  h+=RR('Section status <small>(pure bending, P<sub>u</sub>=0)</small>',fl.sec_status);
   h+=REQ("&phi; = "+F(fl.phi_cc,2)+" + "+F(fl.phi_k,2)+"(&epsilon;<sub>t</sub> &minus; &epsilon;<sub>cl</sub>)/(&epsilon;<sub>tl</sub> &minus; &epsilon;<sub>cl</sub>), &nbsp; "+F(fl.phi_cc,2)+" &le; &phi; &le; "+F(fl.phi_tc,2)+" &nbsp; "+(_phiFlexOverridden()?"(&phi;<sub>c</sub>/&phi;<sub>f</sub> user override)":RREF('Eq. 5.5.4.2-1')));
-  h+=RR('<b>&phi; (flexure)</b>',F(fl.phi_f,4));
+  h+=RR('<b>&phi; (flexure)</b> <small>(pure bending, P<sub>u</sub>=0)</small>',F(fl.phi_f,4));
   h+=renderDetailedBreakdown(fl.breakdown_phi, showDetails);
   h+=`<h3>2.${sn} Nominal &amp; Factored Moment</h3>`;sn++;
   h+=REQ("M<sub>n</sub> = C<sub>c</sub>(D/2 &minus; &#562;<sub>c</sub>) + &Sigma;A<sub>s,i</sub>f<sub>s,i</sub>(d<sub>i</sub> &minus; D/2)"+(hasPT?" + A<sub>ps</sub>f<sub>ps</sub>(d<sub>p</sub> &minus; D/2)":"")+" &nbsp; (moments about the section centre)");
@@ -7865,13 +7887,13 @@ function generateReport(){
     h2+=RR('d<sub>t</sub> (extreme tension steel depth)',F(fl.dt,4),'in');
     h2+=REQ("&epsilon;<sub>t</sub> = 0.003(d<sub>t</sub> &minus; c)/c = 0.003("+F(fl.dt,4)+" &minus; "+F(fl.c,4)+")/"+F(fl.c,4)+" = "+F(fl.eps_t,6)+" &nbsp; "+RREF('5.6.2.1'));
     h2+=RR('Net tensile strain, &epsilon;<sub>t</sub>',F(fl.eps_t,6));
-    h2+=RR('Section status',fl.sec_status);
+    h2+=RR('Section status <small>(pure bending, P<sub>u</sub>=0)</small>',fl.sec_status);
     h2+=RR('&epsilon;<sub>cl</sub> (compression control strain limit)',F(fl.ecl,4));
     h2+=RR('&epsilon;<sub>tl</sub> (tension control strain limit)',F(fl.etl,4));
     h2+=RR('&phi;<sub>compr</sub> (&epsilon;<sub>t</sub> &le; &epsilon;<sub>cl</sub>)',F(fl.phi_cc,2));
     h2+=RR('&phi;<sub>tension</sub> (&epsilon;<sub>t</sub> &ge; &epsilon;<sub>tl</sub>)',F(fl.phi_tc,2));
     h2+=REQ("&phi; = "+F(fl.phi_cc,2)+" + "+F(fl.phi_k,2)+"(&epsilon;<sub>t</sub> &minus; &epsilon;<sub>cl</sub>)/(&epsilon;<sub>tl</sub> &minus; &epsilon;<sub>cl</sub>) &nbsp; "+(_phiFlexOverridden()?"(&phi;<sub>c</sub>/&phi;<sub>f</sub> user override)":RREF('Eq. 5.5.4.2-1')));
-    h2+=RR('<b>&phi; (flexure)</b>',F(fl.phi_f,4));
+    h2+=RR('<b>&phi; (flexure)</b> <small>(pure bending, P<sub>u</sub>=0)</small>',F(fl.phi_f,4));
     h2+=renderDetailedBreakdown(fl.breakdown_phi, showDetails);
     // --- Mn ---
     h2+=`<h3>2.${sn} Nominal &amp; Factored Moment ${RREF('5.6.3.2.2')}</h3>`;sn++;
@@ -7922,7 +7944,9 @@ function generateReport(){
       h2+=`<div class="rpt-note">Neutral axis depth c for which the section is in equilibrium at the applied P<sub>u</sub>, interpolated from the strain compatibility P-M curve.</div>`;
       h2+=RR('c (equilibrium at P<sub>u</sub>)',F(eq.c,4),'in');
       h2+=RR('a = &beta;<sub>1</sub>&middot;c',F(eq.a,4),'in');
-      h2+=RR('&phi;',F(eq.phi,4));
+      h2+=RR('&epsilon;<sub>t</sub> at P<sub>u</sub>',F((pmStateAtPu(fl)||{}).eps_t,6));
+      h2+=RR('<b>Section status at P<sub>u</sub></b>',(pmStateAtPu(fl)||{}).status||'&mdash;');
+      h2+=RR('<b>&phi; at P<sub>u</sub></b>',F(eq.phi,4));
       h2+=RR('M<sub>n</sub>',F(eq.Mn,1),'kip-in');
       h2+=RR('M<sub>r</sub> = &phi;M<sub>n</sub>',F(eq.Mr,1),'kip-in');
       h2+=`<h3>3.4 Reinforcement Strains &amp; Stresses at Equilibrium</h3>`;

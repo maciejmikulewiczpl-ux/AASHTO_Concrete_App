@@ -2,6 +2,25 @@
 
 ---
 
+## Flexure tab: the c / εt / φ block is labelled "pure bending, Pu = 0"; section state at Pu added — 2026-12-11
+
+User report: circular section at Pu = −8000 kip, Mu = 202600 kip-in. The Flexure tab (Strength) showed "TENSION CONTROLLED, φ = 0.9", but the P–M diagram put the point well outside the tension-controlled zone.
+
+- **Cause: display only, no engine or batch error.** The c / εt / section-status / φ rows come from the pure-bending (Pu = 0) solution (`fl.c`, `fl.eps_t`, `fl.phi_f`, `fl.sec_status`), but only the neutral-axis row said so.
+- **The strength check already used the state at Pu.** `pm_eq` gives the P–M equilibrium; the row Mr and the batch 'φ at Pu' / 'Mn at Pu' columns use it.
+- **Engine check** (D = 90 in, 32 #14, f′c = 4):
+  - Pu = −8000: c = 50.3 in, εt = 0.0022, transition, φ = 0.758, Mr = 229,563 kip-in;
+  - Pu = −4000: εt = 0.0052, tension controlled, φ = 0.90;
+  - Pu = −12000: compression controlled, φ = 0.75.
+- **Batch check.** User workbook v3: φ at Pu ranges 0.869–0.90 over 11,520 Strength rows (Pu ≥ −4,055 kip). Re-running Bent_A9 at Pu = −4,055 kip through the batch reader / runner reproduces the sheet: φ = 0.869, Mr = 343,986 kip-in.
+- **Fix (index.html, additive).**
+  - The pure-bending rows (εt, section status, φ) on the Flexure tab and in report §2 are labelled "(pure bending, Pu=0)".
+  - New rows after "Mr at Pu" on the Flexure tab (rect/I and circular), via `pmStateAtPu` / `pmStateRows`: c at Pu, εt at Pu, section status at Pu, φ at Pu, Mn at Pu. Classification: c ≥ dt or εt ≤ εcl → CC; εt ≥ εtl → TC; else TR.
+  - Report §3.3 adds εt and section status at Pu.
+- **Tests:** `tests/test_circular.py::test_phi_at_pu_follows_axial_load_not_pure_bending`, `::test_flexure_tab_labels_pure_bending_and_shows_state_at_pu`.
+
+---
+
 ## Crack control: three f<sub>ss</sub> modes (actual / capped / simplified), default actual — 2026-12-11
 
 User report: the batch run with 'capped' had far more crack-control NG than with 'actual' (user workbooks, 2,880 service rows: actual 1 NG, capped 243 NG; calculated f<sub>ss</sub> identical in both). Cause: since 2026-12-10 'capped' meant max(0.6·f<sub>y</sub>, calculated f<sub>ss</sub>), so 0.6·f<sub>y</sub> acted as a floor and every row below 36 ksi was checked at 36 ksi (e.g. Bent_A10 frame 1214: f<sub>ss</sub> 5–26 ksi, s<sub>max</sub> 11–119 in, at 36 ksi 6.29 in vs s = 6.48 in). User decisions 2026-12-11 (CC1):

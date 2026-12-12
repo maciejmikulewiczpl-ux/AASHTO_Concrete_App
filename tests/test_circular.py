@@ -419,3 +419,31 @@ def test_c10_circular_pt_flexure_matches_pm_curve_at_zero_axial(dp, fpe):
     fl = res["flexure"]
     assert fl["Mr"] == pytest.approx(abs(res["row_results"][0]["Mr"]), rel=0.005)
     assert "fps = fpu·(1 − k·c/dp)" not in " ".join(CIRC_UNVERIFIED)
+
+
+def test_phi_at_pu_follows_axial_load_not_pure_bending():
+    """2026-12-11 (user report: D = 90 in, Pu = -8000 kip, Mu = 202600 kip-in showed 'tension controlled,
+    phi = 0.9'). The flexure-tab c / eps_t / phi block is the pure-bending (Pu = 0) solution; the strength
+    check uses the P-M equilibrium at Pu (pm_eq). At -8000 kip the section is in the transition zone, and the
+    row Mr and the batch 'phi at Pu' / 'Mn at Pu' columns use that state."""
+    from batch.runner import _calc_fields
+    raw = circ_inputs(D=90, bar1=14, n1=32, fc=4, cover=2)
+    dem = demand(Pu=-8000, Mu=202600, Vu=0)
+    res = calculate_all(raw, [dem], 0)
+    fl, rr, eq = res["flexure"], res["row_results"][0], res["flexure"]["pm_eq"]
+    assert fl["sec_status"] == "TENSION CONTROLLED" and fl["phi_f"] == pytest.approx(0.9)  # Pu = 0 block
+    assert fl["ecl"] < eq["eps_t"] < fl["etl"] and eq["c"] < fl["dt"]                  # transition at Pu
+    assert 0.75 < eq["phi"] < 0.8
+    assert abs(rr["Mr"]) == pytest.approx(eq["Mr"], rel=1e-6)
+    calc = _calc_fields(res, rr, {"available": False}, dict(dem, Ps=0, Ms=0), "gp", [])
+    assert calc["phi_Pu"] == pytest.approx(eq["phi"]) and calc["Mn_Pu"] == pytest.approx(abs(rr["Mr"]) / eq["phi"])
+    lo = calculate_all(raw, [demand(Pu=-12000, Mu=150000, Vu=0)], 0)["flexure"]["pm_eq"]
+    assert lo["phi"] == pytest.approx(0.75)                                            # compression controlled
+
+
+def test_flexure_tab_labels_pure_bending_and_shows_state_at_pu():
+    from pathlib import Path
+    html = (Path(__file__).resolve().parents[1] / "index.html").read_text(encoding="utf-8")
+    assert "function pmStateAtPu(fl)" in html and html.count("o+=pmStateRows(fl,R);") == 2  # rect/I + circular tab
+    assert html.count("o+=R('Section status <small>(pure bending, P<sub>u</sub>=0)</small>'") == 2
+    assert "Section status at P<sub>u</sub></b>',(pmStateAtPu(fl)||{}).status" in html     # report 3.3
