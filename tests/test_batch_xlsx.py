@@ -111,8 +111,10 @@ def test_template_sheets_and_headers(tmp_path):
         ws = wb[sheet]
         cols = xlsx_io.sheet_columns(sheet)
         calc = list(xlsx_io.CIRC_CALC) if sheet == xlsx_io.SHEET_CIRC else []
-        assert [ws.cell(C.INPUT_HEADER_ROW, c).value for c in range(1, ws.max_column + 1)] == \
-            [c.header for c in cols] + calc
+        expected = [c.header for c in cols] + calc
+        if sheet == xlsx_io.SHEET_CIRC:
+            expected.insert(1, "Section status")
+        assert [ws.cell(C.INPUT_HEADER_ROW, c).value for c in range(1, ws.max_column + 1)] == expected
     circ = {c.key for c in xlsx_io.sheet_columns(xlsx_io.SHEET_CIRC)}
     ri = {c.key for c in xlsx_io.sheet_columns(xlsx_io.SHEET_RI)}
     assert "circ_D" in circ and "b_flange" not in circ and "sectionType" not in circ
@@ -440,7 +442,7 @@ def test_csi_frame_ends_envelope_and_notes(tmp_path):
 
 
 def test_dc_summary_sheet(ran):
-    """One row per bent (Bent label, else Section ID); each check's worst D/C, its case / frame / end and
+    """One row per bent (Bent label, else Section ID); each check's worst D/C, its case and
     a link to that Results row."""
     _, wb, _ = ran
     book = load_workbook(wb)
@@ -451,19 +453,22 @@ def test_dc_summary_sheet(ran):
             for r in range(C.RESULTS_FIRST_DATA_ROW, ws.max_row + 1)]
     assert [r["Bent"] for r in rows] == ["B1", "Bent 1"]
     res = _results(wb)
-    for i, (name, col) in enumerate(xlsx_io.SUMMARY_CHECKS):
+    assert "Location" not in heads and "Frame" not in heads
+    for i, (name, state, col) in enumerate(xlsx_io.SUMMARY_CHECKS):
         k = len(("Bent", "Section ID", "Frames", "Checks", "Errors", "Status", "Max D/C")) + \
             len(xlsx_io.SUMMARY_PER_CHECK) * i
         for s, ids in zip(rows, (("B1",), ("C1",))):
-            cand = {r: v for r, v in res.items() if v["Section ID"] in ids and v[col] is not None}
+            cand = {r: v for r, v in res.items() if v["Section ID"] in ids and v[col] is not None
+                    and (v["Limit state"] == state or
+                         (state != "Extreme" and v["Limit state"] == "Strength + Service"))}
+            got = [ws.cell(C.RESULTS_FIRST_DATA_ROW + rows.index(s), k + j).value for j in range(1, 5)]
             if not cand:
+                assert got == [None] * 4
                 continue
             worst = max(cand, key=lambda r: cand[r][col])
-            got = [ws.cell(C.RESULTS_FIRST_DATA_ROW + rows.index(s), k + j).value for j in range(1, 7)]
-            assert got[0] == pytest.approx(cand[worst][col]) and got[5] == worst, name
+            assert got[0] == pytest.approx(cand[worst][col]) and got[3] == worst, name
             assert got[1] == 1.0  # no Frame Map limit
             assert got[2] == (cand[worst]["Load case"] or cand[worst]["Input row"])
-            assert got[4] == cand[worst]["Location"]
     bent1 = rows[1]
     assert bent1["Section ID"] == "C1" and bent1["Frames"] == "7" and bent1["Checks"] == 2
     link = next(c for c in ws[C.RESULTS_FIRST_DATA_ROW + 1] if c.hyperlink)
@@ -603,10 +608,15 @@ def test_circular_sheet_band_and_calculated_columns(tmp_path, monkeypatch):
         band = [ws.cell(C.INPUT_HEADER_ROW - 1, c).value for c in range(1, ws.max_column + 1)]
         heads = [ws.cell(C.INPUT_HEADER_ROW, c).value for c in range(1, ws.max_column + 1)]
         assert "Rect / I geometry" not in band
-        assert heads[-5:] == list(xlsx_io.CIRC_CALC) and heads[5] == "D"
+        assert heads[-5:] == list(xlsx_io.CIRC_CALC) and heads[6] == "D"
+        assert heads[:2] == ["Section ID", "Section status"]
+        status = ws["B4"].value
+        total = get_column_letter(len(heads) - 2)
+        assert f"{total}4<=1%" in status and f"{total}4>4%" in status
+        assert 'Spacing R1' in status and 'Spacing R2' in status and "CircAggSize" in status
         rho1 = ws.cell(C.INPUT_FIRST_DATA_ROW, len(heads) - 4).value
         assert rho1.startswith("=IFERROR(") and "{2,3,4,5,6,7,8,9,10,11,14,18},{0.05,0.11,0.2,0.31" in rho1
-        assert "/(PI()*F4^2/4)" in rho1
+        assert "/(PI()*G4^2/4)" in rho1
         s1 = ws.cell(C.INPUT_FIRST_DATA_ROW, len(heads) - 1).value
         assert "SIN(PI()/" in s1 and "SQRT(3)" in s1
         assert ('="radial"' in s1) is orient_cols  # no orientation columns (older sheet) = tangential
@@ -709,10 +719,10 @@ def test_strength_and_service_force_sheets(tmp_path):
     assert book["Frame Map"].cell(C.INPUT_FIRST_DATA_ROW, 4).value == 3
     ws = book["DC Summary"]
     heads = [ws.cell(C.RESULTS_HEADER_ROW, c).value for c in range(1, ws.max_column + 1)]
-    k = 7 + len(xlsx_io.SUMMARY_PER_CHECK) * [n for n, _ in xlsx_io.SUMMARY_CHECKS].index("Crack control")
-    got = [ws.cell(C.RESULTS_FIRST_DATA_ROW, k + j).value for j in range(1, 7)]
+    k = 7 + len(xlsx_io.SUMMARY_PER_CHECK) * [n for n, _, _ in xlsx_io.SUMMARY_CHECKS].index("Crack control")
+    got = [ws.cell(C.RESULTS_FIRST_DATA_ROW, k + j).value for j in range(1, 5)]
     assert heads[k] == "D/C" and got[0] == pytest.approx(sv1["D/C crack"])
-    assert got[2] == "SVC1" and got[5] == rows[1][0]
+    assert got[2] == "SVC1" and got[3] == rows[1][0]
     dem = json.loads((tmp_path / "svc.aashto.json").read_text(encoding="utf-8"))["sections"]["C1"]["demandRows"]
     assert [(float(d["Mu"]), float(d["Ms"])) for d in dem] == [(8000, 0), (0, 12000), (0, 2500)]
 
@@ -842,7 +852,14 @@ def test_frame_map_labels_per_limit_state_and_flexure_limit(tmp_path):
     row = [ws.cell(C.RESULTS_FIRST_DATA_ROW, c).value for c in range(1, len(heads) + 1)]
     assert row[0] == "A8" and row[heads.index("Status")] == "NG" and row[heads.index("Frames")] == "7, E7, S7"
     assert heads[7:9] == ["D/C", "Limit"] and row[8] == pytest.approx(0.01)
-    assert row[8 + len(xlsx_io.SUMMARY_PER_CHECK)] == 1.0  # shear: no user limit
+    assert row[16] == 1.0  # shear: no user limit
+    assert row[7:10] == [st_r["D/C flexure"], 0.01, "S1"]
+    assert row[11:14] == [ex_r["D/C flexure"], 0.01, "EQ1"]
+    assert row[10] == C.RESULTS_FIRST_DATA_ROW and row[14] == C.RESULTS_FIRST_DATA_ROW + 1
+    assert [s.tx.v for s in ws._charts[0].series] == ["Strength", "Extreme"]
+    assert [s.val.numRef.f for s in ws._charts[0].series] == [
+        "'DC Summary'!$H$4", "'DC Summary'!$L$4"]
+    assert ws._charts[-1].series[0].val.numRef.f == "'DC Summary'!$G$4"
     with zipfile.ZipFile(p) as z:
         assert len([n for n in z.namelist() if n.startswith("xl/charts/chart")]) >= 2
 

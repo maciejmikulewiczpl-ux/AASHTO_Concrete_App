@@ -104,6 +104,7 @@ INSTRUCTIONS = [
     "   Each row is checked for strength (Pu, Mu, Vu, Tu) and service (Ps, Ms) together (no Extreme Event rows).",
     "3. Circular sections (five sheets):",
     "   - 'Circular': one row per section definition (Section ID, geometry, bars, hoops) - no demands.",
+    "     Section status flags total steel <= 1% or > 4% and insufficient clear spacing by ring. Advisory only.",
     "     The grey columns at its right end are calculated, not inputs: ρ ring 1 / ring 2 / total = As / Ag, and",
     "     s clear ring 1 / ring 2 = clear spacing between adjacent bars / bundles (red below the minimum).",
     "   - 'CSI Forces Strength': paste the CSiBridge 'Element Forces - Frames' table of the Strength",
@@ -127,10 +128,10 @@ INSTRUCTIONS = [
     "4. Save and CLOSE the workbook, then in the app press 'Run Excel batch' and pick this file.",
     "5. The app writes the Results sheet into this workbook (one row per check; 'Input row' names the sheet",
     "   and row; ERROR rows carry the reason in Message), fills 'Rows checked' on the Frame Map, lists unmapped",
-    "   frames and other notes below the results, writes 'DC Summary' (per bent: worst flexure, shear,",
-    "   torsion and crack-control D/C, measured against each row's limit, with the limit, load case, frame, end",
-    "   and a link to the Results row, plus one bar chart per check with the limit as a dashed line and bars",
-    "   above it in red), saves",
+    "   frames and other notes below the results, writes 'DC Summary' (per bent: Strength and Extreme",
+    "   flexure, shear and torsion separately, plus Service crack control). Each block shows the worst",
+    "   D/C relative to its limit, the limit, case and Results link. Red bars exceed the dashed limits.",
+    "   The overall chart shows the largest raw D/C across all checks and cases. The app saves",
     "   <workbook name>.aashto.json next to it and opens those sections in the app.",
     "",
     "Notes",
@@ -169,6 +170,7 @@ CIRC_RHO_GROUP = "Steel ratio As / Ag (calculated)"
 CIRC_SCLEAR = ("s clear ring 1", "s clear ring 2")
 CIRC_SCLEAR_GROUP = "Clear spacing between bars / bundles (calculated)"
 CIRC_CALC = CIRC_RHO + CIRC_SCLEAR
+CIRC_STATUS = "Section status"
 _CALC_INPUTS = ("D", "Cover", "Ring 1 bar", "Ring 1 count", "Ring 1 bundle", "Ring 2", "Ring 2 bar",
                 "Ring 2 count", "Ring 2 bundle", "Ring 2 diameter", "Stirrup / hoop bar", "Spacing s")
 _OPTIONAL_INPUTS = ("Ring 1 bundle orientation", "Ring 2 bundle orientation")  # blank / absent = tangential
@@ -212,6 +214,39 @@ def _calc_block(ws, first, group, heads, tips, unit, fmt, width, formulas_for_ro
             cell.border = BOX
 
 
+def _insert_status_column(ws, headers) -> None:
+    # openpyxl inserts cells but does not move merged bands, widths or formatting rules.
+    fr = C.INPUT_FIRST_DATA_ROW
+    for h in CIRC_SCLEAR:
+        if h in headers:
+            col = get_column_letter(headers[h])
+            rng = f"{col}{fr}:{col}{fr + N_DATA_ROWS - 1}"
+            if any(str(cf.sqref) == rng for cf in ws.conditional_formatting):
+                del ws.conditional_formatting[rng]
+    bands = [b for b in ws.merged_cells.ranges if b.min_col >= 2 and b.max_row < C.INPUT_HEADER_ROW]
+    for b in bands:
+        ws.unmerge_cells(str(b))
+    for n in range(ws.max_column, 1, -1):
+        old, new = get_column_letter(n), get_column_letter(n + 1)
+        if old in ws.column_dimensions:
+            dim = ws.column_dimensions.pop(old)
+            dim.index, dim.min, dim.max = new, n + 1, n + 1
+            ws.column_dimensions[new] = dim
+    ws.insert_cols(2)
+    for b in bands:
+        b.shift(col_shift=1)
+        ws.merge_cells(str(b))
+    headers.update({h: n + 1 for h, n in headers.items() if n >= 2})
+    ws.sheet_view.selection = ws.sheet_view.selection[:1]
+    ws.freeze_panes = ws.cell(fr, 3)
+
+
+def _spacing_failure(ref, ring):
+    _, nb, bar, _, _ = ring
+    db = f"LOOKUP({bar},CircBarSizes,CircBarDiams)"
+    return f"AND(ISNUMBER({ref}),{ref}<MAX(1.5*{db}*SQRT({nb}),1.5*CircAggSize,1.5))"
+
+
 def _add_circ_calc(ws, ag: str = "0.75") -> bool:
     """Append the calculated blocks a Circular sheet lacks (older workbooks get them on the next run):
     ρ = As / Ag per ring and in total (ring As = count x bundle x bar area), and the clear spacing between
@@ -224,7 +259,10 @@ def _add_circ_calc(ws, ag: str = "0.75") -> bool:
     headers = {_text(ws.cell(hr, c).value).strip(): c for c in range(1, ws.max_column + 1)
                if ws.cell(hr, c).value not in (None, "")}
     if any(h not in headers for h in _CALC_INPUTS):
-        return
+        return False
+    insert = CIRC_STATUS not in headers
+    if insert:
+        _insert_status_column(ws, headers)
     L = {h: get_column_letter(headers[h]) for h in _CALC_INPUTS + _OPTIONAL_INPUTS if h in headers}
     sizes = sorted(BARS)
     keys = "{" + ",".join(map(str, sizes)) + "}"
@@ -248,8 +286,8 @@ def _add_circ_calc(ws, ag: str = "0.75") -> bool:
         return f'AND({nb}>1,LOWER({o}&"")="radial")' if o else "FALSE"
 
     added = False
-    if CIRC_RHO[0] not in headers:
-        first = max(headers.values()) + 1
+    if insert or CIRC_RHO[0] not in headers:
+        first = headers.get(CIRC_RHO[0], max(headers.values()) + 1)
 
         def rho_row(r):
             g = cells(r)
@@ -269,8 +307,8 @@ def _add_circ_calc(ws, ag: str = "0.75") -> bool:
                     "%", "0.00%", 11, rho_row)
         headers.update({h: first + k for k, h in enumerate(CIRC_RHO)})
         added = True
-    if CIRC_SCLEAR[0] not in headers:
-        first = max(headers.values()) + 1
+    if insert or CIRC_SCLEAR[0] not in headers:
+        first = headers.get(CIRC_SCLEAR[0], max(headers.values()) + 1)
 
         def parts(g, k):
             n, nb, bar, db, on = ring(g, k)
@@ -305,6 +343,26 @@ def _add_circ_calc(ws, ag: str = "0.75") -> bool:
         added = True
     _sclear_format(ws, [headers[h] for h in CIRC_SCLEAR], ring(cells(fr), 1), ring(cells(fr), 2), ag,
                    keys, diams)
+    if insert:
+        def status_row(r):
+            g = cells(r)
+            rho = f"{get_column_letter(headers[CIRC_RHO[2]])}{r}"
+            flags = [f'IF({rho}<=1%,"Steel <=1% ",IF({rho}>4%,"Steel >4% ",""))']
+            for k, h in enumerate(CIRC_SCLEAR, 1):
+                ref = f"{get_column_letter(headers[h])}{r}"
+                data = ring(g, k)
+                flags.append(f'IF(NOT({data[4]}),"",IF(NOT(ISNUMBER({ref})),"Check ring {k} ",'
+                             f'IF({_spacing_failure(ref, data)},"Spacing R{k} ","")))')
+            text = "&".join(flags)
+            return [f'=IF(A{r}="","",IFERROR(IF(NOT(ISNUMBER({rho})),"Check inputs",'
+                    f'IF({text}="","OK",TRIM({text}))),"Check inputs"))']
+
+        _calc_block(ws, 2, "Calculated", (CIRC_STATUS,),
+                    ("Advisory: total steel <= 1% or > 4%; spacing below the minimum in ring R1 / R2.",),
+                    "", "General", 42, status_row)
+        ws.conditional_formatting.add(f"B{fr}:B{fr + N_DATA_ROWS - 1}", FormulaRule(
+            formula=[f'AND(B{fr}<>"",B{fr}<>"OK")'], fill=PatternFill(bgColor=DC_BAD_FILL),
+            font=Font(bold=True, color=DC_BAD_TEXT)))
     return added
 
 
@@ -326,10 +384,9 @@ def _sclear_format(ws, cols, ring1, ring2, ag, keys, diams) -> None:
         if str(cf.sqref) not in ranges:
             for rule in cf.rules:
                 ws.conditional_formatting.add(str(cf.sqref), rule)
-    for c, (_, nb, bar, _, _) in zip(cols, (ring1, ring2)):
+    for c, data in zip(cols, (ring1, ring2)):
         col = get_column_letter(c)
-        db = f"LOOKUP({bar},CircBarSizes,CircBarDiams)"
-        rule = f"AND(ISNUMBER({col}{fr}),{col}{fr}<MAX(1.5*{db}*SQRT({nb}),1.5*CircAggSize,1.5))"
+        rule = _spacing_failure(f"{col}{fr}", data)
         ws.conditional_formatting.add(f"{col}{fr}:{col}{lr}", FormulaRule(
             formula=[rule], fill=PatternFill(bgColor=DC_BAD_FILL), font=Font(bold=True, color=DC_BAD_TEXT)))
 
@@ -831,7 +888,7 @@ def _sheet_rows(ws, sheet: str):
     """-> [(sheet row, {lower-case header: text})] for the non-blank data rows of an input sheet."""
     n_cols = ws.max_column
     header = [_text(ws.cell(C.INPUT_HEADER_ROW, c).value).strip().lower() for c in range(1, n_cols + 1)]
-    rho = {h.lower() for h in CIRC_CALC}
+    rho = {h.lower() for h in (*CIRC_CALC, CIRC_STATUS)}
     calc = [h in rho for h in header]
     header = ["" if c else h for h, c in zip(header, calc)]  # calculated columns are not inputs
     if sheet == SHEET_CIRC and any(c.header.lower() in header for c in C.INPUT_COLUMNS if c.key in C.DEMAND_KEYS):
@@ -1228,16 +1285,18 @@ def _dc_value(v: str):
 
 
 SUMMARY_SHEET = "DC Summary"   # Excel sheet names cannot contain '/'
-SUMMARY_CHECKS = (("Flexure", "D/C flexure"), ("Shear", "D/C shear"), ("Torsion", "D/C torsion"),
-                  ("Crack control", "D/C crack"))
-SUMMARY_PER_CHECK = ("D/C", "Limit", "Load case", "Frame", "Location", "Results row")
+SUMMARY_CHECKS = tuple((check, state, f"D/C {check.lower()}")
+                       for check in ("Flexure", "Shear", "Torsion")
+                       for state in (runner.STRENGTH, runner.EXTREME)) + (
+                           ("Crack control", runner.SERVICE, "D/C crack"),)
+SUMMARY_PER_CHECK = ("D/C", "Limit", "Load case", "Results row")
 # Results column with each check's per-row D/C limit (blank / other checks = 1.0)
 SUMMARY_LIMIT_COLS = {"Flexure": "D/C limit flexure"}
 
 
 def summarize(lines: list[list[str]]) -> list[dict]:
     """Per bent (the Bent label, or the Section ID when no label), in first-appearance order:
-    {bent, section, frames, checks, errors, status, max, <check>: {dc, limit, case, frame, location, row}}.
+    {bent, section, frames, checks, errors, status, max, (check, state): {dc, limit, case, row}}.
     lines: Results-sheet lines (XLSX_RESULT_COLUMNS order; header, units, data). The governing row of a
     check is the one with the largest D/C / limit (limit: the row's Frame Map flexure limit, else 1.0); the
     first such row wins a tie; 'row' is the Results sheet row of that check."""
@@ -1259,17 +1318,20 @@ def summarize(lines: list[list[str]]) -> list[dict]:
         status = line[h["Status"]]
         g["errors"] += status == "ERROR"
         g["ng"] += status == "NG"
-        for name, col in SUMMARY_CHECKS:
+        state = line[h["Limit state"]] or RI_LIMIT_STATE
+        for name, limit_state, col in SUMMARY_CHECKS:
+            if state != limit_state and not (state == RI_LIMIT_STATE and limit_state != runner.EXTREME):
+                continue
             dc = _dc_value(line[h[col]])
             if dc is None:
                 continue
             lim_h = SUMMARY_LIMIT_COLS.get(name)
             lim = _dc_value(str(line[h[lim_h]])) if lim_h else None
             lim = lim if lim and lim > 0 else 1.0
-            best = g.get(name)
+            best = g.get((name, limit_state))
             if best is None or dc / lim > best["dc"] / best["limit"]:
-                g[name] = {"dc": dc, "limit": lim, "case": line[h["Load case"]] or line[h["Input row"]],
-                           "frame": fr, "location": line[h["Location"]], "row": r}
+                g[name, limit_state] = {"dc": dc, "limit": lim,
+                                        "case": line[h["Load case"]] or line[h["Input row"]], "row": r}
             if g["max"] is None or dc > g["max"]:
                 g["max"] = dc
     out = []
@@ -1289,7 +1351,7 @@ def _write_summary(wb, lines: list[list[str]]) -> None:
     ws.sheet_properties.tabColor = TAB_COLORS["Results"]
     lead = ("Bent", "Section ID", "Frames", "Checks", "Errors", "Status", "Max D/C")
     heads = list(lead) + [x for _ in SUMMARY_CHECKS for x in SUMMARY_PER_CHECK]
-    groups = ["Bent"] * len(lead) + [n for n, _ in SUMMARY_CHECKS for _ in SUMMARY_PER_CHECK]
+    groups = ["Bent"] * len(lead) + [f"{n} - {state}" for n, state, _ in SUMMARY_CHECKS for _ in SUMMARY_PER_CHECK]
     hr = C.RESULTS_HEADER_ROW
     _group_band(ws, hr - 1, groups)
     ws.row_dimensions[hr].height = 32
@@ -1298,17 +1360,17 @@ def _write_summary(wb, lines: list[list[str]]) -> None:
     units = ws.cell(hr + 1, 1, "Worst D/C per bent over all its checks (Results sheet). Click a Results row "
                                "number to jump to that check.")
     units.font = Font(italic=True, color=NOTE_TEXT)
-    widths = {"Bent": 18, "Section ID": 16, "Frames": 16, "Load case": 28, "Location": 18, "Status": 9,
-              "Checks": 8, "Errors": 8, "D/C": 8, "Max D/C": 9, "Frame": 9, "Results row": 9}
+    widths = {"Bent": 18, "Section ID": 16, "Frames": 16, "Load case": 28, "Status": 9,
+              "Checks": 8, "Errors": 8, "D/C": 8, "Max D/C": 9, "Results row": 9}
     for n, head in enumerate(heads, 1):
         ws.column_dimensions[get_column_letter(n)].width = widths.get(head, 12)
     rows = summarize(lines)
     first = C.RESULTS_FIRST_DATA_ROW
     for r, g in enumerate(rows, first):
         vals = [g["bent"], g["section"], g["frames"], g["checks"], g["errors"], g["status"], g["max"]]
-        for name, _ in SUMMARY_CHECKS:
-            b = g.get(name)
-            vals += [b["dc"], b["limit"], b["case"], b["frame"], b["location"], b["row"]] if b else \
+        for name, state, _ in SUMMARY_CHECKS:
+            b = g.get((name, state))
+            vals += [b["dc"], b["limit"], b["case"], b["row"]] if b else \
                 [None] * len(SUMMARY_PER_CHECK)
         for c, v in enumerate(vals, 1):
             cell = ws.cell(r, c)
@@ -1356,12 +1418,18 @@ def _summary_charts(ws, rows: list[dict], heads: list[str], first: int, last: in
     cats = f"'{ws.title}'!$A${first}:$A${last}"
     width = max(16.0, 6 + 1.2 * len(rows))
     anchor_row = last + 3
-    for k, (name, _) in enumerate(SUMMARY_CHECKS):
-        n = 7 + k * len(SUMMARY_PER_CHECK) + 1  # this check's D/C column (lead block has 7 columns)
-        if not any(isinstance((g.get(name) or {}).get("dc"), float) for g in rows):
-            continue
+    charts = {}
+    dc_cols = [i for i, h in enumerate(heads, 1) if h == "D/C"]
+    for (name, state, _), n in zip(SUMMARY_CHECKS, dc_cols):
+        if any((name, state) in g for g in rows):
+            charts.setdefault(name, []).append((state, n))
+    if any(g["max"] is not None for g in rows):
+        charts["Overall"] = [("Max D/C", heads.index("Max D/C") + 1)]
+    for name, series in charts.items():
         bar = BarChart()
         bar.type = "col"
+        bar.grouping = "clustered"
+        bar.overlap = 0
         bar.title = f"{name} - worst D/C per bent"
         bar.y_axis.title = "D/C"
         bar.y_axis.scaling.min = 0
@@ -1369,23 +1437,33 @@ def _summary_charts(ws, rows: list[dict], heads: list[str], first: int, last: in
         bar.x_axis.delete = False
         bar.y_axis.delete = False
         bar.legend.position = "b"
-        bar.series.append(Series(Reference(ws, min_col=n, min_row=first, max_row=last), title=f"{name} D/C"))
-        bar.series[0].cat = AxDataSource(strRef=StrRef(f=cats))
-        s = bar.series[0]
-        s.graphicalProperties = GraphicalProperties(solidFill="5B9BD5")
-        for i, g in enumerate(rows):
-            b = g.get(name)
-            if b and (math.isinf(b["dc"]) or b["dc"] > b["limit"]):
-                s.dPt.append(DataPoint(idx=i, spPr=GraphicalProperties(solidFill="C00000")))
         line = LineChart()
-        line.series.append(Series(Reference(ws, min_col=n + 1, min_row=first, max_row=last), title="Limit"))
-        line.series[0].cat = AxDataSource(strRef=StrRef(f=cats))
-        ls = line.series[0]
-        ls.graphicalProperties.line.solidFill = "000000"
-        ls.graphicalProperties.line.dashStyle = "dash"
-        ls.marker = Marker(symbol="dash", size=9)
-        ls.smooth = False
-        bar += line
+        limits = []
+        for state, n in series:
+            s = Series(Reference(ws, min_col=n, min_row=first, max_row=last), title=state)
+            s.cat = AxDataSource(strRef=StrRef(f=cats))
+            color = "ED7D31" if state == runner.EXTREME else "5B9BD5"
+            s.graphicalProperties = GraphicalProperties(solidFill=color)
+            bar.series.append(s)
+            for i, g in enumerate(rows):
+                b = g.get((name, state))
+                if (b and b["dc"] > b["limit"]) or (name == "Overall" and g["max"] is not None and g["max"] > 1):
+                    s.dPt.append(DataPoint(idx=i, spPr=GraphicalProperties(solidFill="C00000")))
+            if name != "Overall":
+                values = [g.get((name, state), {}).get("limit") for g in rows]
+                if not limits or values != limits[0][2]:
+                    limits.append((state, n + 1, values))
+        for state, n, _ in limits:
+            title = "Limit" if len(limits) == 1 else f"{state} limit"
+            ls = Series(Reference(ws, min_col=n, min_row=first, max_row=last), title=title)
+            ls.cat = AxDataSource(strRef=StrRef(f=cats))
+            ls.graphicalProperties.line.solidFill = "000000" if not line.series else "A0522D"
+            ls.graphicalProperties.line.dashStyle = "dash"
+            ls.marker = Marker(symbol="dash", size=9)
+            ls.smooth = False
+            line.series.append(ls)
+        if line.series:
+            bar += line
         bar.width, bar.height = width, 7.5
         ws.add_chart(bar, f"A{anchor_row}")
         anchor_row += 16
