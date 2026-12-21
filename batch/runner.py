@@ -57,6 +57,8 @@ def _fmt(v, kind: str, units: dict) -> str:
 
 
 def _crack_dc(rr):
+    if "crackDC" in rr:
+        return _num(rr["crackDC"])
     s, lim = _num(rr.get("crackS")), _num(rr.get("crackSlim"))
     if not rr.get("crackApplies") or s is None or lim is None:
         return None
@@ -124,7 +126,7 @@ def _calc_fields(res, rr, mp, demand, method, status_parts, limit=None):
             status_parts.append("flexure " + rr["flexStatus"])
     if limit not in _STRENGTH_LIKE and rr.get("crackStatus") == "NG":
         status_parts.append("crack control")
-    if limit not in _STRENGTH_LIKE and rr.get("crackFssOver"):
+    if limit not in _STRENGTH_LIKE and rr.get("crackFssOver") and "crackDC" not in rr:
         calc["warning"] = "Warning: fss > 0.6·fy (5.6.7 limit; not counted as NG)"
     if limit != SERVICE and rr.get("shearStatus") == "NG":
         status_parts.append("shear (engine)")
@@ -192,6 +194,8 @@ def _run_section(sec, units, run, limits=None, on_row=None):
         if mp_u.get("error"):
             calc["message"] = "; ".join(x for x in (calc["message"], "Ieff at Mu: " + mp_u["error"]) if x)
         row_ctx = dict(rr)
+        if "crackDC" in rr:
+            row_ctx["crackStatus"] = ("Stress" if rr["crackFssOver"] else "Spacing") if rr["crackDC"] is not None else None
         if row_ctx.get("Mr") is not None:
             row_ctx["Mr"] = abs(row_ctx["Mr"])
         if not row_ctx.get("crackApplies"):  # 5.6.7 does not apply: no s,max to show

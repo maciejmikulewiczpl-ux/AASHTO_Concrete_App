@@ -142,9 +142,9 @@ INSTRUCTIONS = [
     "  is FALSE (D/C crack, s,max blank) when the tension under Ps, Ms is at most 0.8·fr (every mode). 'fss calc.'",
     "  = steel stress from the cracked section under Ps, Ms; 'fss for s,max' depends on Settings 'Crack-control",
     "  mode': actual (default) = the calculated fss; capped = the calculated fss, not more than 0.6·fy;",
-    "  simplified = 0.6·fy. A calculated fss above 0.6·fy",
-    "  (5.6.7 limit) is a warning ('fss > 0.6·fy' = TRUE and a note in Message), not NG: Crack status comes",
-    "  from s <= s,max (project decision, OPEN_VERIFICATION_ITEMS CC1).",
+    "  simplified = 0.6·fy. In these modes fss > 0.6·fy is a warning only. All modes require s <= s,max.",
+    "  strict = use stress D/C = fss / (0.6·fy) if calculated fss > 0.6·fy, otherwise spacing D/C = s / s,max",
+    "  using actual fss. Crack status identifies the ratio shown (Stress or Spacing).",
     "- " + MPHI_NOTE,
 ]
 

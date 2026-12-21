@@ -281,8 +281,24 @@ def crack_applies(I, Ms, Ps, fr):
 
 # Crack-control fss source (5.6.7, user decisions 2026-12-11): 'actual' = calculated fss (default);
 # 'capped' = calculated fss, not more than 0.6·fy (5.6.7 "not to exceed 0.60 fy"); 'simplified' = 0.6·fy
-# always. Applicability (0.8·fr) is the same in every mode; fss > 0.6·fy is a warning in every mode.
-CRACK_MODES = ("actual", "capped", "simplified")
+# always. 'strict' uses actual stress and enforces the limit in addition to spacing.
+CRACK_MODES = ("actual", "capped", "simplified", "strict")
+
+
+def strict_crack_dc(mode, stress, limit, spacing, allowable):
+    """Stress takes priority above the limit, even if the spacing ratio is larger."""
+    if mode != "strict":
+        return {}
+    if stress is None:
+        return {"crackDC": None}
+    if stress > limit:
+        return {"crackDC": stress / limit if limit > 0 else "inf"}
+    return {"crackDC": spacing / allowable if allowable > 0 else "inf"}
+
+
+def add_crack_stress_failure(breakdown, stress, limit):
+    breakdown.add(f"fss = {fmt_num(stress, 2)} ksi > 0.6·fy = {fmt_num(limit, 2)} ksi",
+                  "5.6.7: stress D/C = fss / (0.6·fy)", stress / limit if limit > 0 else "inf", "")
 
 
 def crack_mode_of(I):
@@ -2085,10 +2101,13 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
     fss_used = crack_fss_used(crack_mode, fss_actual, I["fy_long"])
     s_crack = (700 * gamma_e) / (beta_s * fss_used) - 2 * dc if fss_used * beta_s > 0 else 0
     crack_f_t, crack_applies_v = crack_applies(I, Ms, Ps, fr)
-    # fss > 0.6·fy (the 5.6.7 "not to exceed" limit) is reported as a warning, not NG (user decision 2026-12-10)
+    # The original three modes report excess stress as a warning only.
     fss_over_limit = bool(crack_applies_v and s_As > 0 and fss_actual > 0.6 * I["fy_long"])
     crack_ok = (not crack_applies_v) or (s_As <= 0) or (
         s_crack > 0 and ck_s <= s_crack)
+
+    if crack_mode == "strict" and fss_over_limit:
+        crack_ok = False
 
     # Full equation breakdown for the crack-control report
     breakdown_crack = EqBreakdown("Crack Control per AASHTO 5.6.7")
@@ -2122,11 +2141,14 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
             s_crack_actual, "in")
     breakdown_crack.add(
         f"crack_mode = '{crack_mode}': fss used = " + {
+            "strict": "calculated fss (limit enforced)",
             "actual": "calculated fss", "capped": "min(calculated fss, 0.6·fy)",
             "simplified": "0.6·fy"}[crack_mode] + f" = {fmt_num(fss_used, 2)} ksi",
         f"governing s_crack = {fmt_num(s_crack, 2)} in",
         s_crack, "in")
-    if fss_over_limit:
+    if fss_over_limit and crack_mode == "strict":
+        add_crack_stress_failure(breakdown_crack, fss_actual, fss_simp)
+    elif fss_over_limit:
         breakdown_crack.add(
             f"WARNING: fss = {fmt_num(fss_actual, 2)} ksi > 0.6·fy = {fmt_num(fss_simp, 2)} ksi",
             "5.6.7: fss not to exceed 0.60·fy - reported as a warning, status from the spacing check",
@@ -2227,6 +2249,8 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
         "crack_s_bar": ck_s, "crack_n_bars": ck_n, "crack_s_note": ck_note,
         "crack_f_t": crack_f_t, "crack_f_lim": 0.8 * fr, "crack_applies": crack_applies_v, "crack_ok": crack_ok,
         "fss_over_limit": fss_over_limit,
+        **strict_crack_dc(crack_mode, fss_actual if crack_applies_v and s_As > 0 else None,
+                          fss_simp, ck_s, s_crack),
         # Cracked section
         "n_mod": n_mod, "nAs": nAs, "n_pt": n_pt, "nAps": nAps,
         "c_cr": c_cr, "Icr": Icr, "c_serv": c_serv,
@@ -3644,7 +3668,9 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
         svc_r = service_state(I, Ms, Ps)
         if svc_r is not None:
             fss_act = max(min(svc_r["eps"](s_ds_r) * I["Es"], I["fy_long"]), -I["fy_long"])
-        crack_fss_over_r = fss_act > 0.6 * I["fy_long"]  # warning only, not NG (user decision 2026-12-10)
+        crack_fss_over_r = fss_act > 0.6 * I["fy_long"]
+        if crack_fss_over_r and crack_mode_of(I) == "strict":
+            crack_status = "NG"
         crack_fss_r = fss_act
         crack_fss_used_r = crack_fss_used(crack_mode_of(I), max(fss_act, 0.0), I["fy_long"])
         if crack_fss_used_r > 0:
@@ -3800,6 +3826,7 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
         "Vn3_uncapped": Vn3_uncapped, "Vn3_capped": Vn3_capped,
         "crackStatus": crack_status, "crackS": ck_s_r, "crackSlim": s_crack_val, "crackApplies": crack_applies_r,
         "crackFss": crack_fss_r, "crackFssUsed": crack_fss_used_r, "crackFssOver": crack_fss_over_r,
+        **strict_crack_dc(crack_mode_of(I), crack_fss_r, fss_simp, ck_s_r, s_crack_val),
         "flexStatus": flex_status, "pmOutside": pm_outside, "shearStatus": shear_status,
         "ptStressStatus": pt_stress_status,
         "ptStressFtop": pt_stress_ftop, "ptStressFbot": pt_stress_fbot,

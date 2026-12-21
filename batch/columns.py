@@ -142,13 +142,13 @@ SETTINGS_ROWS: list[Col] = [
     _c("φ for shear (φv)", "phi_v", "dimensionless", ALL, False, default="0.9", group="Factors"),
     _c("Exposure factor γe", "gamma_e", "choice", ALL, False, ("1.00", "0.75"), "0.75", group="Factors",
        note="1.00 = Class 1 exposure, 0.75 = Class 2 exposure"),
-    _c("Crack-control mode", "crack_mode", "choice", ALL, False, ("actual", "capped", "simplified"), "actual",
+    _c("Crack-control mode", "crack_mode", "choice", ALL, False, ("actual", "capped", "simplified", "strict"), "actual",
        group="Service",
        note="fss behind s,max (5.6.7): actual = fss from the cracked section by strain compatibility under Ms + Ps "
             "together (linear concrete, no tension, all bars; prestressed sections: Ps superposed on the "
             "pure-bending cracked section); capped = the actual fss, but not more than 0.6·fy; simplified = "
             "0.6·fy always. Every mode checks only where the service tension exceeds 0.8·fr. A calculated fss "
-            "above 0.6·fy (5.6.7 limit) is a warning in Message, not NG"),
+            "above 0.6·fy is a warning in these modes. strict = fss / (0.6·fy) if above the limit, else s / s,max at actual fss"),
     _c("Vp (prestress shear component)", "vp_mode", "choice", ALL, False, ("beneficial", "ignore"), "beneficial",
        group="Factors", note="beneficial = row Vp used as resisting (AASHTO 5.7.3.3); ignore = Vp = 0. "
                              "Enter a negative Vp where the tendon slope adds to the shear"),
@@ -246,9 +246,9 @@ RESULT_COLUMNS: list[RCol] = (
          ("s actual", "res.flexure.s_crack_actual", "length"),
          ("Crack check applies", "row.crackApplies", "text"),
          ("fss calc.", "row.crackFss", "stress"), ("fss for s,max", "row.crackFssUsed", "stress"),
-         ("fss > 0.6·fy (warning)", "row.crackFssOver", "text"),
+         ("fss > 0.6·fy", "row.crackFssOver", "text"),
          ("s bars (crack)", "row.crackS", "length"), ("s,max (crack, row)", "row.crackSlim", "length"),
-         ("D/C crack (s / s,max)", "calc.dc_crack", "dimensionless"),
+         ("D/C crack", "calc.dc_crack", "dimensionless"),
          ("Crack status", "row.crackStatus", "text"),
          ("Icr", "res.flexure.Icr", "fixed:in⁴"), ("Ieff", "res.flexure.Ieff", "fixed:in⁴"),
          ("Ig", "res.flexure.Ig", "fixed:in⁴"))

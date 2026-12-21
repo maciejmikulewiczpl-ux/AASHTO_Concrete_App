@@ -155,6 +155,29 @@ def test_circular_fss_above_0_6fy_is_warning():
     assert r["crackStatus"] == ("OK" if r["crackS"] <= r["crackSlim"] else "NG")
 
 
+@pytest.mark.parametrize("build, options, moment", [
+    (make_inputs, dict(nBars_bot=6), 6000),
+    (circ_inputs, dict(n1=20), 8000),
+])
+def test_strict_stress_overrides_passing_spacing(build, options, moment):
+    rows = [demand(Mu=0, Ms=m, Ps=0) for m in (moment, 4000, 0)]
+    res = calculate_all(build(crack_mode="strict", gamma_e=1.0, **options), rows, 0)
+    high, low, idle = res["row_results"]
+    assert high["crackS"] < high["crackSlim"] and high["crackFss"] > 36
+    assert high["crackDC"] == pytest.approx(high["crackFss"] / 36)
+    assert high["crackStatus"] == "NG" and not res["flexure"]["crack_ok"]
+    assert res["flexure"]["crackDC"] == pytest.approx(high["crackDC"])
+    assert low["crackFss"] < 36 and low["crackStatus"] == "OK"
+    assert low["crackDC"] == pytest.approx(low["crackS"] / low["crackSlim"])
+    assert idle["crackDC"] is None
+
+
+def test_strict_at_limit_uses_spacing_even_when_spacing_fails():
+    from calc_engine import strict_crack_dc
+    assert strict_crack_dc("strict", 48, 48, 9, 6)["crackDC"] == 1.5
+    assert strict_crack_dc("strict", 49, 48, 9, 6)["crackDC"] == pytest.approx(49 / 48)
+
+
 def test_crack_mode_selector_moved_to_inputs_tab():
     from pathlib import Path
     html = (Path(__file__).resolve().parents[1] / "index.html").read_text(encoding="utf-8")

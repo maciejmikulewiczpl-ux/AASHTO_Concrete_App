@@ -1,5 +1,14 @@
 # AASHTO Concrete App - Recent Fixes & Testing Guide
 
+## Strict crack-control D/C — 2026-12-21 (CC1)
+
+Select **Strict** on Inputs or `strict` in Excel Settings → Crack-control mode.
+Where crack control applies, calculated fss above 0.6·fy gives stress D/C = fss/(0.6·fy),
+even if the spacing ratio is larger. Otherwise, including equality, use spacing D/C = s/s,max
+at actual fss. Excel's Crack status names the basis, D/C crack feeds the summary, and the
+overall row status still flags failures. Actual remains the default. The app's swapped
+Actual and Capped dropdown labels were corrected without changing their stored values.
+
 ---
 
 ## Flexure tab: the c / εt / φ block is labelled "pure bending, Pu = 0"; section state at Pu added — 2026-12-11

@@ -228,7 +228,7 @@ def test_results_sheet_has_reduced_columns(ran):
                   "Pu", "Mu", "φ at Pu", "Mn at Pu", "Mr", "D/C flexure", "D/C limit flexure",
                   "Vu", "Vc", "Vs", "Vr (selected)", "D/C shear",
                   "Tu", "Tr", "D/C torsion",
-                  "Ps", "Ms", "Crack check applies", "fss calc.", "fss for s,max", "fss > 0.6·fy (warning)",
+                  "Ps", "Ms", "Crack check applies", "fss calc.", "fss for s,max", "fss > 0.6·fy",
                   "s bars", "s,max (crack)", "D/C crack", "Crack status",
                   "Ieff (M-φ, at Ms)", "Ieff/Ig (M-φ, at Ms)",
                   "Ieff (M-φ, at Mu)", "Ieff/Ig (M-φ, at Mu)"]
@@ -679,6 +679,26 @@ def test_conditional_formats_are_excel_legal(tmp_path):
     assert sum("CircAggSize" in r.formula[0] for r in rules) == 2
 
 
+def test_strict_crack_dc_in_workbook(tmp_path):
+    p = str(tmp_path / "strict.xlsx")
+    xlsx_io.build_template(p)
+    _fill(p, [CIRC], settings={"crack_mode": "strict", "ieff_at_ms": False})
+    wb = load_workbook(p)
+    svc = [[7, station, "SVC1", "Combination", None, 0, 0, 0, 0, 0, moment]
+           for station, moment in [(0, 12000), (120, 7000)]]
+    for i, line in enumerate(CSI_HEAD + svc):
+        for j, value in enumerate(line):
+            wb[xlsx_io.SHEET_FORCES_SVC].cell(xlsx_io.FORCES_FIRST_ROW + i, j + 1, value)
+    wb.save(p)
+    assert xlsx_io.run_workbook(p)["errors"] == 0
+    high, low = [r for r in _results(p).values() if r["Limit state"] == "Service"]
+    assert high["Crack status"] == "Stress" and high["Status"] == "NG"
+    assert high["D/C crack"] == pytest.approx(high["fss calc."] / 36)
+    assert "Warning" not in high["Message"]
+    assert low["Crack status"] == "Spacing"
+    assert low["D/C crack"] == pytest.approx(low["s bars"] / low["s,max (crack)"])
+
+
 def test_strength_and_service_force_sheets(tmp_path):
     """2026-12-10 (user request): 'CSI Forces Strength' rows run flexure / shear / torsion only,
     'CSI Forces Service' rows crack control only (Ps = P, Ms = hypot(M2, M3)); Results 'Limit state' tells
@@ -712,7 +732,7 @@ def test_strength_and_service_force_sheets(tmp_path):
                               "Warning: fss > 0.6·fy (5.6.7 limit; not counted as NG)")  # 2026-12-10
     # fss columns as the app's Service subtab: above 0.6 fy the capped mode uses the calculated fss (CC1)
     assert sv1["fss calc."] > 36 and sv1["fss for s,max"] == pytest.approx(sv1["fss calc."])
-    assert sv1["fss > 0.6·fy (warning)"] == "TRUE"
+    assert sv1["fss > 0.6·fy"] == "TRUE"
     assert sv2["Crack check applies"] == "FALSE" and sv2["D/C crack"] is None and sv2["Status"] == "OK"
     assert sv2["s,max (crack)"] is None  # 2026-12-11: no s,max where 5.6.7 does not apply
     book = load_workbook(p)
