@@ -286,14 +286,16 @@ CRACK_MODES = ("actual", "capped", "simplified", "strict")
 
 
 def strict_crack_dc(mode, stress, limit, spacing, allowable):
-    """Stress takes priority above the limit, even if the spacing ratio is larger."""
+    """Report the governing strict check independently of the stress exceedance flag."""
     if mode != "strict":
         return {}
     if stress is None:
-        return {"crackDC": None}
-    if stress > limit:
-        return {"crackDC": stress / limit if limit > 0 else "inf"}
-    return {"crackDC": spacing / allowable if allowable > 0 else "inf"}
+        return {"crackDC": None, "crackGoverning": None}
+    stress_dc = stress / limit if limit > 0 else math.inf
+    spacing_dc = spacing / allowable if allowable > 0 else math.inf
+    dc = max(stress_dc, spacing_dc)
+    return {"crackDC": dc if math.isfinite(dc) else "inf",
+            "crackGoverning": "Stress" if stress_dc >= spacing_dc else "Spacing"}
 
 
 def add_crack_stress_failure(breakdown, stress, limit):

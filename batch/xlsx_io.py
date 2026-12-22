@@ -42,14 +42,16 @@ FORCES_SHEETS = ((SHEET_FORCES, runner.STRENGTH), (SHEET_FORCES_EXT, runner.EXTR
                  (SHEET_FORCES_SVC, runner.SERVICE))
 FORCES_FIRST_ROW = 3      # row 1 = paste note; the CSI table (header + units + data) goes from row 3
 # Frame Map: (header, note shown in the units row, width); "Rows checked" is written by the run. Read by
-# header (columns E-G were added 2026-12-11; older maps get them on the next run).
+# header; older maps get missing columns on the next run.
+LEGACY_MAP_LIMIT = "D/C limit flexure"
+MAP_LIMITS = {runner.STRENGTH: "D/C limit flexure (Strength)",
+              runner.EXTREME: "D/C limit flexure (Extreme)"}
 MAP_COLUMNS = (("Frame", "CSI frame label (Strength)", 14), ("Section ID", "from 'Circular'", 16),
                ("Bent", "optional label", 22), ("Rows checked", "written by the run", 16),
                ("Frame (Extreme)", "blank = Frame", 16), ("Frame (Service)", "blank = Frame", 16),
-               ("D/C limit flexure", "blank = 1.00 (e.g. 0.86 or 86%)", 18))
+               *((head, "blank = 1.00 (e.g. 0.86 or 86%)", 30) for head in MAP_LIMITS.values()))
 MAP_FRAME_COLS = (("Frame", runner.STRENGTH), ("Frame (Extreme)", runner.EXTREME),
                   ("Frame (Service)", runner.SERVICE))
-MAP_LIMIT = "D/C limit flexure"
 # Results-sheet columns (sources into C.RESULT_COLUMNS, in display order); the TSV route keeps them all.
 # "meta.*" columns exist only on the .xlsx Results sheet (CSI frame / end / case of a circular row).
 XLSX_RESULT_SOURCES = (
@@ -118,10 +120,10 @@ INSTRUCTIONS = [
     "     Units are read from each table's units row.",
     "   - 'Frame Map': one row per CSI frame -> Section ID (and an optional Bent label); used by all three sheets.",
     "     'Frame' is the frame label on the Strength sheet; 'Frame (Extreme)' / 'Frame (Service)' give the label on",
-    "     those sheets when they come from other models (blank = same as 'Frame'). 'D/C limit flexure' (blank =",
-    "     1.00; e.g. 0.86 or 86%) is a project limit for the flexure D/C of that frame's Strength and Extreme rows",
-    "     (e.g. moment magnification checked outside this workbook): the D/C shown stays the calculated value,",
-    "     and a row above the limit is NG ('flexure D/C ... > limit ...' in Message).",
+    "     those sheets when they come from other models (blank = same as 'Frame'). Set 'D/C limit flexure (Strength)'",
+    "     and 'D/C limit flexure (Extreme)' independently (e.g. 0.86 or 86%; each blank defaults to 1.00).",
+    "     Older shared limits are copied to both columns. The calculated D/C is unchanged; above its limit the",
+    "     row is NG. DC Summary and the flexure chart use each limit state’s own limit. Service is unaffected.",
     "   Each mapped frame is checked at both ends (lowest and highest station) for every load case in each paste.",
     "   Max/Min envelope cases are checked twice (P min and P max, each with the largest |M2|, |M3|, |V2|, |V3|,",
     "   |T| of the envelope - conservative). Results column 'Limit state' tells the two kinds of row apart.",
@@ -131,7 +133,7 @@ INSTRUCTIONS = [
     "   frames and other notes below the results, writes 'DC Summary' (per bent: Strength and Extreme",
     "   flexure, shear and torsion separately, plus Service crack control). Each block shows the worst",
     "   D/C relative to its limit, the limit, case and Results link. Red bars exceed the dashed limits.",
-    "   The overall chart shows the largest raw D/C across all checks and cases. The app saves",
+    "   The overall chart shows the largest D/C divided by its applicable limit (1.00 = fully utilized). The app saves",
     "   <workbook name>.aashto.json next to it and opens those sections in the app.",
     "",
     "Notes",
@@ -143,8 +145,8 @@ INSTRUCTIONS = [
     "  = steel stress from the cracked section under Ps, Ms; 'fss for s,max' depends on Settings 'Crack-control",
     "  mode': actual (default) = the calculated fss; capped = the calculated fss, not more than 0.6·fy;",
     "  simplified = 0.6·fy. In these modes fss > 0.6·fy is a warning only. All modes require s <= s,max.",
-    "  strict = use stress D/C = fss / (0.6·fy) if calculated fss > 0.6·fy, otherwise spacing D/C = s / s,max",
-    "  using actual fss. Crack status identifies the ratio shown (Stress or Spacing).",
+    "  strict = use the larger of fss / (0.6·fy) and s / s,max using actual fss. Crack status identifies",
+    "  the governing ratio (Stress or Spacing), even when both checks pass.",
     "- " + MPHI_NOTE,
 ]
 
@@ -774,22 +776,32 @@ def _map_column(ws, n: int, head: str, note: str, width: int) -> None:
     _units_cell(ws.cell(hr + 1, n, note))
     ws.column_dimensions[L].width = width
     ws.column_dimensions[L].border = BOX
-    if head not in ("Rows checked", MAP_LIMIT):
+    if head != "Rows checked" and head not in MAP_LIMITS.values():
         for row in range(fr, fr + N_DATA_ROWS):
             ws.cell(row, n).number_format = "@"
 
 
 def _upgrade_map(ws) -> None:
-    """Older Frame Maps: add the missing MAP_COLUMNS (per-limit-state frame labels, D/C limit) at the right."""
+    """Preserve shared limits on the first run, then let each limit state vary independently."""
     hr = C.INPUT_HEADER_ROW
-    have = {_text(ws.cell(hr, c).value).strip() for c in range(1, ws.max_column + 1)}
+    have = {_text(ws.cell(hr, c).value).strip(): c for c in range(1, ws.max_column + 1)}
     if all(head in have for head, _, _ in MAP_COLUMNS):
         return
-    n = max((c for c in range(1, ws.max_column + 1) if _text(ws.cell(hr, c).value).strip()), default=0)
+    n = max((c for h, c in have.items() if h), default=0)
+    shared = have.get(LEGACY_MAP_LIMIT)
     for head, note, width in MAP_COLUMNS:
         if head not in have:
-            n += 1
-            _map_column(ws, n, head, note, width)
+            if shared and head == MAP_LIMITS[runner.STRENGTH]:
+                _map_column(ws, shared, head, note, width)
+            else:
+                n += 1
+                _map_column(ws, n, head, note, width)
+                if shared and head == MAP_LIMITS[runner.EXTREME]:
+                    for row in range(C.INPUT_FIRST_DATA_ROW, ws.max_row + 1):
+                        source = ws.cell(row, shared)
+                        if source.value is not None:
+                            ws.cell(row, n).value = source.value
+                            ws.cell(row, n).number_format = source.number_format
     for rng in [m for m in ws.merged_cells.ranges if m.min_row <= hr - 1 <= m.max_row]:
         ws.unmerge_cells(str(rng))
     _group_band(ws, hr - 1, ["Frame map (circular sections)"] * n)
@@ -1037,6 +1049,7 @@ def _read(path: str) -> _Job:
         fmap = []
         seen: dict[str, dict[str, int]] = {lim: {} for _, lim in MAP_FRAME_COLS}
         ws_map = wb[SHEET_MAP]
+        _upgrade_map(ws_map)
         mc = _map_cols(ws_map)
         width = max(mc.values()) + 1
         for r, vals in enumerate(ws_map.iter_rows(min_row=C.INPUT_FIRST_DATA_ROW, max_col=width,
@@ -1044,8 +1057,7 @@ def _read(path: str) -> _Job:
             get = lambda h: _text(vals[mc[h]]).strip() if h in mc and mc[h] < len(vals) else ""  # noqa: E731
             frame, sid, bent = get("Frame"), get("Section ID"), get("Bent")
             labels_by = {lim: get(h) or frame for h, lim in MAP_FRAME_COLS}
-            raw_lim = vals[mc[MAP_LIMIT]] if MAP_LIMIT in mc and mc[MAP_LIMIT] < len(vals) else None
-            if not (sid or bent or any(labels_by.values()) or _text(raw_lim).strip()):
+            if not (sid or bent or any(labels_by.values()) or any(get(h) for h in MAP_LIMITS.values())):
                 continue
             map_counts[r] = 0
             dup = next(((h, lab, seen[lim][lab]) for h, lim in MAP_FRAME_COLS
@@ -1063,10 +1075,12 @@ def _read(path: str) -> _Job:
                 for lim, lab in labels_by.items():
                     if lab:
                         seen[lim][lab] = r
-                dc_lim, why = _parse_dc_limit(raw_lim)
-                if why:
-                    notes.append(f"{SHEET_MAP} row {r}: {MAP_LIMIT} {why}")
-                fmap.append((r, labels_by, sid, bent, dc_lim))
+                flex_limits = {}
+                for state, head in MAP_LIMITS.items():
+                    flex_limits[state], why = _parse_dc_limit(get(head))
+                    if why:
+                        notes.append(f"{SHEET_MAP} row {r}: {head} {why}")
+                fmap.append((r, labels_by, sid, bent, flex_limits))
 
         csi: dict[str, list] = {}  # forces sheet -> parsed CSI rows
         for sheet, limit in FORCES_SHEETS:
@@ -1089,7 +1103,7 @@ def _read(path: str) -> _Job:
             notes.append(_extreme_note(settings_form))
 
         started: set[str] = set()
-        for r, labels_by, sid, bent, dc_lim in fmap:
+        for r, labels_by, sid, bent, flex_limits in fmap:
             checks = []
             for sheet, limit in FORCES_SHEETS:
                 frame = labels_by.get(limit, "")
@@ -1115,8 +1129,8 @@ def _read(path: str) -> _Job:
                     out[full.index(next(c.header for c in C.INPUT_COLUMNS if c.key == k))] = \
                         _num_text(from_engine(d[src_k], kind, INPUT_UNITS))
                 m = {"bent": bent, "frame": frame, "location": loc, "case": case, "limit_state": limit}
-                if dc_lim is not None and limit in (runner.STRENGTH, runner.EXTREME):
-                    m["dc_limit_flex"] = dc_lim
+                if flex_limits.get(limit) is not None:
+                    m["dc_limit_flex"] = flex_limits[limit]
                 add(out, f"{SHEET_CIRC} row {def_row}", m)
         for sid, (r, _) in defs.items():
             if not any(m[2] == sid for m in fmap):
@@ -1292,11 +1306,12 @@ SUMMARY_CHECKS = tuple((check, state, f"D/C {check.lower()}")
 SUMMARY_PER_CHECK = ("D/C", "Limit", "Load case", "Results row")
 # Results column with each check's per-row D/C limit (blank / other checks = 1.0)
 SUMMARY_LIMIT_COLS = {"Flexure": "D/C limit flexure"}
+SUMMARY_UTILIZATION = "Max utilization"
 
 
 def summarize(lines: list[list[str]]) -> list[dict]:
     """Per bent (the Bent label, or the Section ID when no label), in first-appearance order:
-    {bent, section, frames, checks, errors, status, max, (check, state): {dc, limit, case, row}}.
+    {bent, section, frames, checks, errors, status, max (utilization), (check, state): {dc, limit, case, row}}.
     lines: Results-sheet lines (XLSX_RESULT_COLUMNS order; header, units, data). The governing row of a
     check is the one with the largest D/C / limit (limit: the row's Frame Map flexure limit, else 1.0); the
     first such row wins a tie; 'row' is the Results sheet row of that check."""
@@ -1329,11 +1344,12 @@ def summarize(lines: list[list[str]]) -> list[dict]:
             lim = _dc_value(str(line[h[lim_h]])) if lim_h else None
             lim = lim if lim and lim > 0 else 1.0
             best = g.get((name, limit_state))
-            if best is None or dc / lim > best["dc"] / best["limit"]:
+            utilization = dc / lim
+            if best is None or utilization > best["dc"] / best["limit"]:
                 g[name, limit_state] = {"dc": dc, "limit": lim,
                                         "case": line[h["Load case"]] or line[h["Input row"]], "row": r}
-            if g["max"] is None or dc > g["max"]:
-                g["max"] = dc
+            if g["max"] is None or utilization > g["max"]:
+                g["max"] = utilization
     out = []
     for g in groups.values():
         g["status"] = "ERROR" if g["errors"] else ("NG" if g["ng"] else "OK")
@@ -1349,7 +1365,7 @@ def _write_summary(wb, lines: list[list[str]]) -> None:
         del wb[SUMMARY_SHEET]
     ws = wb.create_sheet(SUMMARY_SHEET, wb.sheetnames.index("Results") + 1)
     ws.sheet_properties.tabColor = TAB_COLORS["Results"]
-    lead = ("Bent", "Section ID", "Frames", "Checks", "Errors", "Status", "Max D/C")
+    lead = ("Bent", "Section ID", "Frames", "Checks", "Errors", "Status", SUMMARY_UTILIZATION)
     heads = list(lead) + [x for _ in SUMMARY_CHECKS for x in SUMMARY_PER_CHECK]
     groups = ["Bent"] * len(lead) + [f"{n} - {state}" for n, state, _ in SUMMARY_CHECKS for _ in SUMMARY_PER_CHECK]
     hr = C.RESULTS_HEADER_ROW
@@ -1357,11 +1373,11 @@ def _write_summary(wb, lines: list[list[str]]) -> None:
     ws.row_dimensions[hr].height = 32
     for n, head in enumerate(heads, 1):
         _header_cell(ws.cell(hr, n, head))
-    units = ws.cell(hr + 1, 1, "Worst D/C per bent over all its checks (Results sheet). Click a Results row "
+    units = ws.cell(hr + 1, 1, "Max utilization = largest D/C / applicable limit (1.00 = limit). Click a Results row "
                                "number to jump to that check.")
     units.font = Font(italic=True, color=NOTE_TEXT)
     widths = {"Bent": 18, "Section ID": 16, "Frames": 16, "Load case": 28, "Status": 9,
-              "Checks": 8, "Errors": 8, "D/C": 8, "Max D/C": 9, "Results row": 9}
+              "Checks": 8, "Errors": 8, "D/C": 8, SUMMARY_UTILIZATION: 16, "Results row": 9}
     for n, head in enumerate(heads, 1):
         ws.column_dimensions[get_column_letter(n)].width = widths.get(head, 12)
     rows = summarize(lines)
@@ -1381,8 +1397,8 @@ def _write_summary(wb, lines: list[list[str]]) -> None:
                 v = "inf"
             cell.value = v
             head = heads[c - 1]
-            if head in ("D/C", "Max D/C", "Limit") and isinstance(v, float):
-                cell.number_format = "0.000"
+            if head in ("D/C", SUMMARY_UTILIZATION, "Limit") and isinstance(v, float):
+                cell.number_format = "0.00000" if head == "Limit" else "0.000"
             if head == "Results row":
                 cell.hyperlink = f"#Results!A{v}"
                 cell.font = Font(color="0563C1", underline="single")
@@ -1396,7 +1412,7 @@ def _write_summary(wb, lines: list[list[str]]) -> None:
         red = dict(fill=PatternFill(bgColor=DC_BAD_FILL), font=Font(bold=True, color=DC_BAD_TEXT))
         for n, head in enumerate(heads, 1):
             L = get_column_letter(n)
-            if head == "Max D/C":
+            if head == SUMMARY_UTILIZATION:
                 ws.conditional_formatting.add(f"{L}{first}:{L}{last}", CellIsRule(
                     operator="greaterThan", formula=["1"], **red))
             elif head == "D/C":  # above the check's limit (next column); 'inf' is text
@@ -1424,19 +1440,23 @@ def _summary_charts(ws, rows: list[dict], heads: list[str], first: int, last: in
         if any((name, state) in g for g in rows):
             charts.setdefault(name, []).append((state, n))
     if any(g["max"] is not None for g in rows):
-        charts["Overall"] = [("Max D/C", heads.index("Max D/C") + 1)]
+        charts["Overall"] = [(SUMMARY_UTILIZATION, heads.index(SUMMARY_UTILIZATION) + 1)]
     for name, series in charts.items():
         bar = BarChart()
         bar.type = "col"
         bar.grouping = "clustered"
         bar.overlap = 0
-        bar.title = f"{name} - worst D/C per bent"
-        bar.y_axis.title = "D/C"
+        overall = name == "Overall"
+        bar.title = "Overall - governing utilization per bent" if overall else f"{name} - worst D/C per bent"
+        bar.y_axis.title = "Utilization (1.00 = limit)" if overall else "D/C"
         bar.y_axis.scaling.min = 0
         bar.y_axis.majorGridlines = None
         bar.x_axis.delete = False
         bar.y_axis.delete = False
-        bar.legend.position = "b"
+        if overall:
+            bar.legend = None
+        else:
+            bar.legend.position = "b"
         line = LineChart()
         limits = []
         for state, n in series:

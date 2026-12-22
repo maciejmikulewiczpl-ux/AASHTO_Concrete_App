@@ -168,14 +168,16 @@ def test_strict_stress_overrides_passing_spacing(build, options, moment):
     assert high["crackStatus"] == "NG" and not res["flexure"]["crack_ok"]
     assert res["flexure"]["crackDC"] == pytest.approx(high["crackDC"])
     assert low["crackFss"] < 36 and low["crackStatus"] == "OK"
-    assert low["crackDC"] == pytest.approx(low["crackS"] / low["crackSlim"])
+    assert low["crackDC"] == pytest.approx(low["crackFss"] / 36)
+    assert low["crackGoverning"] == "Stress" and not low["crackFssOver"]
     assert idle["crackDC"] is None
 
 
-def test_strict_at_limit_uses_spacing_even_when_spacing_fails():
+def test_strict_larger_spacing_ratio_governs_regardless_of_stress_failure():
     from calc_engine import strict_crack_dc
     assert strict_crack_dc("strict", 48, 48, 9, 6)["crackDC"] == 1.5
-    assert strict_crack_dc("strict", 49, 48, 9, 6)["crackDC"] == pytest.approx(49 / 48)
+    assert strict_crack_dc("strict", 49, 48, 9, 6) == {"crackDC": 1.5, "crackGoverning": "Spacing"}
+    assert strict_crack_dc("strict", 49, 48, 9, 0)["crackDC"] == "inf"
 
 
 def test_crack_mode_selector_moved_to_inputs_tab():

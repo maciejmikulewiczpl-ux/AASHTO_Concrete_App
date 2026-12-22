@@ -148,7 +148,7 @@ SETTINGS_ROWS: list[Col] = [
             "together (linear concrete, no tension, all bars; prestressed sections: Ps superposed on the "
             "pure-bending cracked section); capped = the actual fss, but not more than 0.6·fy; simplified = "
             "0.6·fy always. Every mode checks only where the service tension exceeds 0.8·fr. A calculated fss "
-            "above 0.6·fy is a warning in these modes. strict = fss / (0.6·fy) if above the limit, else s / s,max at actual fss"),
+            "above 0.6·fy is a warning in these modes. strict = max(fss / (0.6·fy), s / s,max) at actual fss"),
     _c("Vp (prestress shear component)", "vp_mode", "choice", ALL, False, ("beneficial", "ignore"), "beneficial",
        group="Factors", note="beneficial = row Vp used as resisting (AASHTO 5.7.3.3); ignore = Vp = 0. "
                              "Enter a negative Vp where the tendon slope adds to the shear"),

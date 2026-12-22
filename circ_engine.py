@@ -1050,7 +1050,7 @@ def compute_row_capacities_circ(I, pm_sag, pm_hog, Pu, Mu, Vu, Tu, Vp, Ms, Ps, d
         "crackFss": max(fl["fss"], 0.0) if fl["crack_applies"] else None,
         "crackFssUsed": fl["fss_used"] if fl["crack_applies"] else None,
         "crackFssOver": fl["fss_over_limit"],
-        **({"crackDC": fl["crackDC"]} if "crackDC" in fl else {}),
+        **({"crackDC": fl["crackDC"], "crackGoverning": fl["crackGoverning"]} if "crackDC" in fl else {}),
         "flexStatus": flex_status, "pmOutside": pm_outside, "shearStatus": shear_status,
         "ptStressStatus": pt_stress_status, "ptStressFtop": ftop, "ptStressFbot": fbot,
         "pt_stress": pt_stress_result,

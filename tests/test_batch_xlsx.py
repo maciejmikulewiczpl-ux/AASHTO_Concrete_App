@@ -455,7 +455,7 @@ def test_dc_summary_sheet(ran):
     res = _results(wb)
     assert "Location" not in heads and "Frame" not in heads
     for i, (name, state, col) in enumerate(xlsx_io.SUMMARY_CHECKS):
-        k = len(("Bent", "Section ID", "Frames", "Checks", "Errors", "Status", "Max D/C")) + \
+        k = len(("Bent", "Section ID", "Frames", "Checks", "Errors", "Status", "Max utilization")) + \
             len(xlsx_io.SUMMARY_PER_CHECK) * i
         for s, ids in zip(rows, (("B1",), ("C1",))):
             cand = {r: v for r, v in res.items() if v["Section ID"] in ids and v[col] is not None
@@ -692,11 +692,11 @@ def test_strict_crack_dc_in_workbook(tmp_path):
     wb.save(p)
     assert xlsx_io.run_workbook(p)["errors"] == 0
     high, low = [r for r in _results(p).values() if r["Limit state"] == "Service"]
-    assert high["Crack status"] == "Stress" and high["Status"] == "NG"
-    assert high["D/C crack"] == pytest.approx(high["fss calc."] / 36)
+    assert high["Crack status"] == "Spacing" and high["Status"] == "NG"
+    assert high["D/C crack"] == pytest.approx(high["s bars"] / high["s,max (crack)"])
     assert "Warning" not in high["Message"]
-    assert low["Crack status"] == "Spacing"
-    assert low["D/C crack"] == pytest.approx(low["s bars"] / low["s,max (crack)"])
+    assert low["Crack status"] == "Stress" and low["Status"] == "OK"
+    assert low["D/C crack"] == pytest.approx(low["fss calc."] / 36)
 
 
 def test_strength_and_service_force_sheets(tmp_path):
@@ -839,16 +839,21 @@ def test_run_progress_reports_rows_and_limit_states(tmp_path):
     assert {g["section"] for g in rows[:-1]} == {RECT["section_id"], "C1"}
 
 
-def test_frame_map_labels_per_limit_state_and_flexure_limit(tmp_path):
-    """2026-12-11 (user request): Frame Map 'Frame (Extreme)' / 'Frame (Service)' name the frame on those
-    sheets (other models); 'D/C limit flexure' makes Strength / Extreme rows above it NG while the D/C shown
-    stays the calculated value; DC Summary shows the limit and draws one bar chart per check."""
+@pytest.mark.parametrize("legacy", [False, True])
+def test_frame_map_labels_per_limit_state_and_flexure_limit(tmp_path, legacy):
+    """Separate limits control status, summary and chart; older shared limits still apply to both."""
     import zipfile
     p = str(tmp_path / "lim.xlsx")
     xlsx_io.build_template(p)
     st = [[7, 0, "S1", "Combination", None, -500, 30, 0, 0, 0, 8000]]
     _fill(p, [CIRC], csi=st, fmap=[("7", "C1", "A8", None, "E7", "S7", "1%")])
     wb = load_workbook(p)
+    fm = wb[xlsx_io.SHEET_MAP]
+    if legacy:
+        fm["G2"] = "D/C limit flexure"
+        fm["H2"] = None
+    else:
+        fm["H4"] = 1.0
     for sheet, line in ((xlsx_io.SHEET_FORCES_EXT, [["E7", 0, "EQ1", "Combination", None, -500, 30, 0, 0, 0, 8000],
                                                     [7, 0, "EQ1", "Combination", None, -500, 30, 0, 0, 0, 8000]]),
                         (xlsx_io.SHEET_FORCES_SVC, [["S7", 0, "SV1", "Combination", None, 0, 0, 0, 0, 0, 2000]])):
@@ -862,23 +867,35 @@ def test_frame_map_labels_per_limit_state_and_flexure_limit(tmp_path):
     st_r, ex_r, sv_r = _results(p).values()
     assert [(v["Frame"], v["Limit state"]) for v in (st_r, ex_r, sv_r)] == [
         ("7", "Strength"), ("E7", "Extreme"), ("S7", "Service")]
-    for v in (st_r, ex_r):
-        assert v["D/C limit flexure"] == pytest.approx(0.01) and 0.01 < v["D/C flexure"] <= 1
-        assert v["Status"] == "NG"
-        assert v["Message"].startswith(f"Not satisfied: flexure D/C {v['D/C flexure']:.3f} > limit 0.010 (Frame Map)")
+    ex_limit = 0.01 if legacy else 1.0
+    assert st_r["D/C limit flexure"] == 0.01 and st_r["Status"] == "NG"
+    assert st_r["Message"].startswith(f"Not satisfied: flexure D/C {st_r['D/C flexure']:.3f} > limit 0.010 (Frame Map)")
+    assert 0.01 < ex_r["D/C flexure"] <= 1
+    assert ex_r["D/C limit flexure"] == ex_limit
+    assert ex_r["Status"] == ("NG" if legacy else "OK")
     assert sv_r["D/C limit flexure"] is None
-    ws = load_workbook(p)["DC Summary"]
+    wb = load_workbook(p)
+    ws = wb["DC Summary"]
+    fm = wb[xlsx_io.SHEET_MAP]
+    assert [fm["G4"].value, fm["H4"].value] == ["1%", "1%" if legacy else 1.0]
     heads = [ws.cell(C.RESULTS_HEADER_ROW, c).value for c in range(1, ws.max_column + 1)]
     row = [ws.cell(C.RESULTS_FIRST_DATA_ROW, c).value for c in range(1, len(heads) + 1)]
     assert row[0] == "A8" and row[heads.index("Status")] == "NG" and row[heads.index("Frames")] == "7, E7, S7"
     assert heads[7:9] == ["D/C", "Limit"] and row[8] == pytest.approx(0.01)
     assert row[16] == 1.0  # shear: no user limit
     assert row[7:10] == [st_r["D/C flexure"], 0.01, "S1"]
-    assert row[11:14] == [ex_r["D/C flexure"], 0.01, "EQ1"]
+    assert row[11:14] == [ex_r["D/C flexure"], ex_limit, "EQ1"]
+    assert row[heads.index("Max utilization")] == pytest.approx(
+        max(st_r["D/C flexure"] / 0.01, ex_r["D/C flexure"] / ex_limit))
+    assert [point.idx for point in ws._charts[-1].series[0].dPt] == [0]
     assert row[10] == C.RESULTS_FIRST_DATA_ROW and row[14] == C.RESULTS_FIRST_DATA_ROW + 1
     assert [s.tx.v for s in ws._charts[0].series] == ["Strength", "Extreme"]
     assert [s.val.numRef.f for s in ws._charts[0].series] == [
         "'DC Summary'!$H$4", "'DC Summary'!$L$4"]
+    if not legacy:
+        assert [s.val.numRef.f for s in ws._charts[0]._charts[1].series] == [
+            "'DC Summary'!$I$4", "'DC Summary'!$M$4"]
+        assert [len(s.dPt) for s in ws._charts[0].series] == [1, 0]
     assert ws._charts[-1].series[0].val.numRef.f == "'DC Summary'!$G$4"
     with zipfile.ZipFile(p) as z:
         assert len([n for n in z.namelist() if n.startswith("xl/charts/chart")]) >= 2
@@ -893,19 +910,19 @@ def test_parse_dc_limit(cell, want):
 
 def test_old_frame_map_gets_new_columns(tmp_path):
     """A Frame Map from before 2026-12-11 (Frame, Section ID, Bent, Rows checked only) still runs and gets the
-    'Frame (Extreme)', 'Frame (Service)' and 'D/C limit flexure' columns on the run."""
+    per-state frame labels and flexure limits on the run."""
     p = str(tmp_path / "oldmap.xlsx")
     xlsx_io.build_template(p)
     _fill(p, [CIRC])
     wb = load_workbook(p)
     ws = wb[xlsx_io.SHEET_MAP]
-    for c in range(5, 8):
+    for c in range(5, 9):
         ws.cell(C.INPUT_HEADER_ROW, c).value = None
         ws.cell(C.INPUT_HEADER_ROW + 1, c).value = None
     wb.save(p)
     assert xlsx_io.run_workbook(p)["errors"] == 0
     ws = load_workbook(p)[xlsx_io.SHEET_MAP]
-    assert [ws.cell(C.INPUT_HEADER_ROW, c).value for c in range(1, 8)] == [m[0] for m in xlsx_io.MAP_COLUMNS]
+    assert [ws.cell(C.INPUT_HEADER_ROW, c).value for c in range(1, 9)] == [m[0] for m in xlsx_io.MAP_COLUMNS]
 
 
 def test_progress_reporter_throttles_and_pushes_to_page():

@@ -495,7 +495,7 @@ A ticked γe override in the Safety Factors Summary takes precedence over this s
         <div id="crackModeSlot" data-tip="Crack control (5.6.7) — service steel stress fss in s ≤ 700·γe/(βs·fss) − 2·dc.
 Capped: use the smaller of calculated fss and 0.6·fy. Simplified: use 0.6·fy.
 Actual: fss from the cracked section under Ms + Ps (strain compatibility).
-Strict: if calculated fss exceeds 0.6·fy, show stress D/C; otherwise show spacing D/C at actual fss. Other modes only warn about excess stress."></div>
+Strict: show the larger of stress and spacing D/C at actual fss. Other modes only warn about excess stress."></div>
         <h4 style="margin:12px 0 6px 0;font-size:0.85em;color:#555;border-top:1px solid #ddd;padding-top:8px;" id="ptLimitsHeader">
           PT Service Stress Limits <small style="color:#888">(AASHTO LRFD 10th Ed., 2024 &mdash; &sect;5.9.2.3)</small>
         </h4>
@@ -989,7 +989,7 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
           <option value="actual" selected>Actual f<sub>ss</sub> from cracked-section strain compatibility (M<sub>s</sub> + P<sub>s</sub>), no cap</option>
           <option value="capped">Actual f<sub>ss</sub>, capped at 0.6&middot;f<sub>y</sub></option>
           <option value="simplified">Simplified: f<sub>ss</sub> = 0.6&middot;f<sub>y</sub> always</option>
-          <option value="strict">Strict: stress D/C if fss &gt; 0.6&middot;fy, otherwise spacing D/C</option>
+          <option value="strict">Strict: larger of stress and spacing D/C</option>
         </select>
       </div>
     </div>
@@ -5340,7 +5340,7 @@ function runAllCalculations(){
             stCrack.title=`PT Service stress check at this row (AASHTO §5.9.2.3). See Service Flexure Stress tab for the detailed derivation.`;
           } else if('crackDC' in cap){
             stCrack.textContent=cap.crackDC==null?'\u2014':'D/C '+crackDCText(cap);
-            stCrack.title=cap.crackDC==null?'Crack check not applicable':cap.crackFssOver?'Stress D/C = fss / (0.6·fy)':'Spacing D/C = s / s_max';
+            stCrack.title=cap.crackDC==null?'Crack check not applicable':cap.crackGoverning==='Stress'?'Stress D/C = fss / (0.6·fy)':'Spacing D/C = s / s_max';
             if(cap.crackDC==null) stCrack.classList.replace('dc-ok','dc-na');
           } else {
             stCrack.title='AASHTO 5.6.7 crack-spacing check: s ≤ s_max.';
@@ -5360,7 +5360,7 @@ function runAllCalculations(){
               const fail=!!cap.crackFssOver && 'crackDC' in cap;
               fssEl.classList.toggle('dc-fail',fail);
               fssEl.classList.toggle('dc-warn',!!cap.crackFssOver && !fail);
-              if(cap.crackFssOver) fssEl.title=fail?stCrack.title:'> 0.6·fy (5.6.7 limit) \u2014 warning';
+              if(cap.crackFssOver) fssEl.title=fail?'fss > 0.6·fy (5.6.7 limit)':'> 0.6·fy (5.6.7 limit) \u2014 warning';
             }
             put('ck_fssu_'+n,cap.crackFssUsed,'stress',2);
             put('ck_s_'+n,cap.crackS,'length',2);
@@ -8794,7 +8794,7 @@ function IEFF_ROWS(fl,rowFn){
 // closest to the tension face vs s_crack, and the status. rowFn = R (panels, default) or RR (report).
 function crackDCText(result){
   if(result.crackDC==null) return '\u2014';
-  return (result.crackDC==='inf'?'\u221e':F(result.crackDC,3))+(result.crackFssOver?' (stress)':' (spacing)');
+  return (result.crackDC==='inf'?'\u221e':F(result.crackDC,3))+(result.crackGoverning==='Stress'?' (stress)':' (spacing)');
 }
 function CRACK_ROWS(fl,label,rowFn){
   if(fl.crack_s_bar==null) return '';
@@ -8803,8 +8803,8 @@ function CRACK_ROWS(fl,label,rowFn){
   o+=rf('Gross tension f<sub>t</sub> vs 0.8f<sub>r</sub> <small>(5.6.7 scope)</small>',F(fl.crack_f_t,3)+' '+(fl.crack_applies?'&gt;':'&le;')+' '+F(fl.crack_f_lim,3)+' ksi &rarr; '+(fl.crack_applies?'5.6.7 applies':'5.6.7 does not apply'));
   o+=rf(label||'Bar spacing s <small>(layer closest to the tension face)</small>',F(fl.crack_s_bar,2)+' in'+(fl.crack_s_note?' <small>('+fl.crack_s_note+')</small>':''));
   if(fl.crack_mode==='strict'){
-    const basis=fl.fss_over_limit?'f<sub>ss</sub> / (0.6f<sub>y</sub>)':'s / s<sub>max</sub>';
-    const text=crackDCText({crackDC:fl.crackDC,crackFssOver:fl.fss_over_limit});
+    const basis=fl.crackGoverning==='Stress'?'f<sub>ss</sub> / (0.6f<sub>y</sub>)':'s / s<sub>max</sub>';
+    const text=crackDCText(fl);
     return o+rf('Crack D/C = '+basis,fl.crackDC==null?'n/a':BG(fl.crack_ok,text,text));
   }
   o+=rf('s &le; s<sub>crack</sub>',fl.crack_applies?(rep?RCHK(fl.crack_ok):BG(fl.crack_ok)):'n/a');

@@ -195,7 +195,7 @@ def _run_section(sec, units, run, limits=None, on_row=None):
             calc["message"] = "; ".join(x for x in (calc["message"], "Ieff at Mu: " + mp_u["error"]) if x)
         row_ctx = dict(rr)
         if "crackDC" in rr:
-            row_ctx["crackStatus"] = ("Stress" if rr["crackFssOver"] else "Spacing") if rr["crackDC"] is not None else None
+            row_ctx["crackStatus"] = rr["crackGoverning"]
         if row_ctx.get("Mr") is not None:
             row_ctx["Mr"] = abs(row_ctx["Mr"])
         if not row_ctx.get("crackApplies"):  # 5.6.7 does not apply: no s,max to show
