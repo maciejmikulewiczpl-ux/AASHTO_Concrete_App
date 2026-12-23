@@ -6,6 +6,8 @@ button; the workbook must be closed in Excel because the Results sheet is writte
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import os
 import re
@@ -147,6 +149,11 @@ INSTRUCTIONS = [
     "  simplified = 0.6·fy. In these modes fss > 0.6·fy is a warning only. All modes require s <= s,max.",
     "  strict = use the larger of fss / (0.6·fy) and s / s,max using actual fss. Crack status identifies",
     "  the governing ratio (Stress or Spacing), even when both checks pass.",
+    "Analysis Type: Full checks all rows and saves the governing CSI cases for each Frame Map row.",
+    "  Governing Cases Only rechecks the last Full flexure, shear, torsion and crack maxima by limit state.",
+    "  Rect & I rows always run. Other settings (including Ieff) apply to the analyzed rows only.",
+    "  Results and project are replaced per run. Changed CSI forces or mapping require Full.",
+    "  For iteration only: reinforcement or settings can change which cases govern. Verify with Full.",
     "- " + MPHI_NOTE,
 ]
 
@@ -887,6 +894,9 @@ def _text(v) -> str:
     return str(v)
 
 
+BASELINE = "_GoverningCSI"
+
+
 class _Job(NamedTuple):
     rows: list            # combined input rows: full header + data rows ('Rect & I' rows, then circular checks)
     settings: list        # Settings rows
@@ -894,6 +904,8 @@ class _Job(NamedTuple):
     meta: list            # per combined data row: {} or {"bent", "frame", "location", "case"}
     notes: list           # messages listed below the results
     map_counts: dict      # {Frame Map sheet row: number of checks}
+    fingerprint: str
+    reduced: bool
 
 
 def _sheet_rows(ws, sheet: str):
@@ -1011,7 +1023,7 @@ def _read(path: str) -> _Job:
         ws = wb["Settings"]
         settings = [[_text(v) for v in row] for row in ws.iter_rows(
             min_row=C.SETTINGS_FIRST_ROW - 1, max_col=2, values_only=True)]
-        settings_form, units = parse_settings(settings)[:2]
+        settings_form, units, run = parse_settings(settings)
         for row in settings:
             lab, val = (row + ["", ""])[:2]
             if lab.strip() == C.LEGACY_FLEX_EXP_LABEL and val.strip().upper() == "TRUE":
@@ -1083,9 +1095,11 @@ def _read(path: str) -> _Job:
                 fmap.append((r, labels_by, sid, bent, flex_limits))
 
         csi: dict[str, list] = {}  # forces sheet -> parsed CSI rows
+        digest = hashlib.sha256(json.dumps(fmap, sort_keys=True).encode())
         for sheet, limit in FORCES_SHEETS:
             src = forces_names.get(sheet, sheet)
             text = _forces_text(wb[src]) if src in wb.sheetnames else ""
+            digest.update(b"\0" + text.rstrip().encode())
             csi[sheet] = []
             if text.strip():
                 try:
@@ -1102,6 +1116,17 @@ def _read(path: str) -> _Job:
         if csi[SHEET_FORCES_EXT] and fmap:
             notes.append(_extreme_note(settings_form))
 
+        fingerprint = digest.hexdigest()
+        reduced = run["analysis_type"] == "Governing Cases Only"
+        selected = None
+        if reduced:
+            if BASELINE not in wb or wb[BASELINE]["A1"].value != fingerprint:
+                raise ValueError("No matching CSI baseline. Run Full first and after changing forces or Frame Map.")
+            selected = {row for row, in wb[BASELINE].iter_rows(min_row=2, max_col=1, values_only=True)}
+            if not selected or not all(isinstance(i, int) and i >= 0 for i in selected):
+                raise ValueError("No valid governing CSI cases. Run Full first.")
+            notes.insert(0, "Governing Cases Only - previous Full maxima; run Full for final verification.")
+        offset = 0
         started: set[str] = set()
         for r, labels_by, sid, bent, flex_limits in fmap:
             checks = []
@@ -1111,6 +1136,10 @@ def _read(path: str) -> _Job:
                 if frame and not got and csi[sheet]:
                     notes.append(f"{SHEET_MAP} row {r}: frame {frame} has no rows on '{sheet}'")
                 checks += [(limit, frame, *c) for c in got]
+            if selected is not None:
+                total = len(checks)
+                checks = [check for i, check in enumerate(checks, offset) if i in selected]
+                offset += total
             if not checks:
                 continue
             map_counts[r] = len(checks)
@@ -1132,6 +1161,8 @@ def _read(path: str) -> _Job:
                 if flex_limits.get(limit) is not None:
                     m["dc_limit_flex"] = flex_limits[limit]
                 add(out, f"{SHEET_CIRC} row {def_row}", m)
+        if selected is not None and sum(map_counts.values()) != len(selected):
+            raise ValueError("CSI case list no longer matches the baseline. Run Full again.")
         for sid, (r, _) in defs.items():
             if not any(m[2] == sid for m in fmap):
                 notes.append(f"{SHEET_CIRC} row {r}: Section {sid} is not mapped to any frame on "
@@ -1143,7 +1174,7 @@ def _read(path: str) -> _Job:
                 notes.append(f"Frames on '{sheet}' not in '{SHEET_MAP}' (not checked): {shown}")
     finally:
         wb.close()
-    return _Job(rows, settings, labels, meta, notes, map_counts)
+    return _Job(rows, settings, labels, meta, notes, map_counts, fingerprint, reduced)
 
 
 def read_workbook(path: str) -> tuple[list[list[str]], list[list[str]], dict[int, str]]:
@@ -1175,7 +1206,7 @@ def _result_format(col) -> str:
 
 
 def write_results(path: str, lines: list[list[str]], meta: list | None = None, notes: list | None = None,
-                  map_counts: dict | None = None) -> None:
+                  map_counts: dict | None = None, *, job: _Job | None = None) -> None:
     """Replace the Results sheet with the run output (header, units, data lines from run_rows),
     keeping only the XLSX_RESULT_COLUMNS. meta: per data line, the CSI frame / end / case of a circular
     check ({} for 'Rect & I' rows); notes: listed below the results; map_counts: {Frame Map row: checks}."""
@@ -1242,14 +1273,25 @@ def write_results(path: str, lines: list[list[str]], meta: list | None = None, n
         head.font = Font(bold=True, size=12, color=GROUP_TEXT)
         for k, text in enumerate(notes, r + 1):
             ws.cell(k, 1, text).font = Font(color=NOTE_TEXT)
-    if map_counts and SHEET_MAP in wb.sheetnames:
+    if (map_counts or job is not None) and SHEET_MAP in wb.sheetnames:
         fm = wb[SHEET_MAP]
         col = _map_cols(fm).get("Rows checked", 3) + 1
         for r in range(C.INPUT_FIRST_DATA_ROW, fm.max_row + 1):
             fm.cell(r, col).value = None
-        for r, n in map_counts.items():
+        for r, n in (map_counts or {}).items():
             fm.cell(r, col, n)
     _write_summary(wb, lines)
+    if job is not None and job.reduced:
+        for sheet in (ws, wb[SUMMARY_SHEET]):
+            banner = sheet["A1"]
+            banner.value = "Governing Cases Only - verify with Full"
+            banner.font = Font(bold=True, color=DC_BAD_TEXT)
+            banner.fill = _fill(DC_BAD_FILL)
+    elif job is not None:
+        if BASELINE in wb:
+            del wb[BASELINE]
+        if map_counts and not any(line[status_col] == "ERROR" for line in lines[2:]):
+            _save_governing(wb, lines, job)
     _upgrade_layout(wb)
     _apply_dropdowns(wb)
     try:
@@ -1357,6 +1399,23 @@ def summarize(lines: list[list[str]]) -> list[dict]:
         g["frames"] = ", ".join(g["frames"])
         out.append(g)
     return out
+
+
+def _save_governing(wb, lines, job):
+    """Store CSI offsets, not case names (duplicates) or worksheet rows (Rect & I can move)."""
+    cache = wb.create_sheet(BASELINE)
+    cache.sheet_state = "veryHidden"
+    cache.append([job.fingerprint])
+    start = len(lines) - sum(job.map_counts.values())
+    offset = 0
+    for count in job.map_counts.values():
+        groups = summarize(lines[:2] + lines[start:start + count])
+        keep = {offset + g[name, state]["row"] - C.RESULTS_FIRST_DATA_ROW
+                for g in groups for name, state, _ in SUMMARY_CHECKS if (name, state) in g}
+        for index in sorted(keep):
+            cache.append([index])
+        start += count
+        offset += count
 
 
 def _write_summary(wb, lines: list[list[str]]) -> None:
@@ -1525,7 +1584,7 @@ def run_workbook(path: str, progress=None) -> dict:
     if progress:
         progress({"phase": "Writing Results sheet"})
     _relabel(lines, labels)
-    write_results(path, lines, job.meta, job.notes, job.map_counts)
+    write_results(path, lines, job.meta, job.notes, job.map_counts, job=job)
     summary["notes"] = job.notes
     summary["error_summary"] = error_summary(lines)
     return summary

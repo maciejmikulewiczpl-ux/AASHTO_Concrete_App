@@ -138,7 +138,7 @@ def test_settings_defaults_when_blank():
     assert opts == {"shearCapacityMethod": "gp",
                     "mphi": {"model": "service", "expected_concrete": False, "expected_steel": False},
                     "ieff_at_mu": True, "ieff_at_ms": True, "project_path": "", "overwrite_project": True,
-                    "project_rows": "all"}
+                    "project_rows": "all", "analysis_type": "Full"}
 
 
 def test_settings_values_parsed():

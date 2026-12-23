@@ -184,14 +184,17 @@ SETTINGS_ROWS += [
     _c("Project file", "project_path", "text", ALL, False, default="", group="Run",
        note="Blank = <workbook name>.aashto.json next to the workbook"),
     _c("Overwrite project file", "overwrite_project", "bool", ALL, False, default=True, group="Run"),
+    _c("Analysis Type", "analysis_type", "choice", ALL, False, ("Full", "Governing Cases Only"), "Full", group="Run",
+       note="Excel: Full establishes the governing CSI cases. Governing Cases Only rechecks those cases "
+            "for iteration with unchanged forces. Run Full again for final verification."),
     _c("Project rows", "project_rows", "choice", ALL, False, ("all", "governing"), "all", group="Run",
-       note="Demand rows written to the app project file (the Results sheet always lists every row). "
+       note="Analyzed demand rows written to the app project file. "
             "all = every row; governing = per bent (Section ID when Bent is blank) the worst row for flexure, "
             "shear, torsion, crack control (s/s,max) and longitudinal steel D/C, plus every NG row"),
 ]
 
 RUN_KEYS = ("shear_method", "mphi_model", "mphi_exp_c", "mphi_exp_s", "ieff_at_mu", "ieff_at_ms", "project_path",
-            "overwrite_project", "project_rows", "unit_force", "unit_length")
+            "overwrite_project", "project_rows", "analysis_type", "unit_force", "unit_length")
 # Settings labels of older workbooks (before 2026-12-03 the units also applied to the inputs)
 LEGACY_SETTING_LABELS = {"Force unit": "unit_force", "Length unit": "unit_length"}
 

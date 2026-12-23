@@ -138,7 +138,7 @@ def parse_settings(rows: list[list[str]]) -> tuple[dict, dict, dict]:
            "ieff_at_mu": vals["ieff_at_mu"] is not False,
            "ieff_at_ms": vals["ieff_at_ms"] is not False,
            "project_path": vals["project_path"] or "", "overwrite_project": bool(vals["overwrite_project"]),
-           "project_rows": vals["project_rows"]}
+           "project_rows": vals["project_rows"], "analysis_type": vals["analysis_type"]}
     return form, units, run
 
 

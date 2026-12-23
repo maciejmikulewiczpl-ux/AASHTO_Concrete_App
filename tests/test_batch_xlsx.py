@@ -475,6 +475,41 @@ def test_dc_summary_sheet(ran):
     assert link.hyperlink.location == f"Results!A{link.value}" or link.hyperlink.target == f"#Results!A{link.value}"
 
 
+def test_governing_cases_reuse_full_and_apply_current_settings(tmp_path):
+    p = str(tmp_path / "iteration.xlsx")
+    xlsx_io.build_template(p)
+    forces = [[7, 0, "S1", "Combination", None, -500, v, 0, 0, 0, m]
+              for v, m in [(5, 100), (10, 8000), (80, 2000), (5, 300)]]
+    _fill(p, [CIRC], {"ieff_at_mu": False}, csi=forces)
+    assert xlsx_io.run_workbook(p)["rows"] == 4
+    wb = load_workbook(p)
+    settings = {r[0].value: r[1] for r in wb["Settings"].rows}
+    settings["Analysis Type"].value = "Governing Cases Only"
+    settings["Ieff at Mu"].value = True
+    wb["Circular"]["I4"] = 18
+    wb.save(p)
+    for _ in range(2):
+        result = xlsx_io.run_workbook(p)
+        rows = list(_results(p).values())
+        assert len(rows) == result["rows"] < 4
+        assert {8000, 2000} <= {r["Mu"] for r in rows}
+        assert all(r["Ieff (M-φ, at Mu)"] for r in rows)
+        assert "Governing Cases Only" in load_workbook(p)["DC Summary"]["A1"].value
+    wb = load_workbook(p)
+    wb[xlsx_io.SHEET_FORCES].cell(xlsx_io.FORCES_FIRST_ROW + 3, 11).value = 9000
+    wb.save(p)
+    with pytest.raises(ValueError, match="Run Full"):
+        xlsx_io.run_workbook(p)
+
+
+def test_governing_cases_require_full(tmp_path):
+    p = str(tmp_path / "missing.xlsx")
+    xlsx_io.build_template(p)
+    _fill(p, [CIRC], {"analysis_type": "Governing Cases Only"})
+    with pytest.raises(ValueError, match="Run Full"):
+        xlsx_io.run_workbook(p)
+
+
 def test_ieff_at_mu_switch_off(tmp_path, ran):
     """Settings 'Ieff at Mu' = FALSE leaves the at-Mu columns blank; every other result is unchanged."""
     p = str(tmp_path / "off.xlsx")
