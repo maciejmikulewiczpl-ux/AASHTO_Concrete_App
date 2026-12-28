@@ -57,6 +57,8 @@ def _fmt(v, kind: str, units: dict) -> str:
 
 
 def _crack_dc(rr):
+    if rr.get("serviceError"):
+        return None
     if "crackDC" in rr:
         return _num(rr["crackDC"])
     s, lim = _num(rr.get("crackS")), _num(rr.get("crackSlim"))
@@ -82,8 +84,11 @@ _STRENGTH_LIKE = (STRENGTH, EXTREME)
 def _calc_fields(res, rr, mp, demand, method, status_parts, limit=None):
     k = _METHOD_K[method]
     sh = res.get("shear", {})
+    flex = res.get("flexure", {})
     vr = rr.get(f"Vr{k}")
     calc = {"shear_method": method, "Vr": vr,
+            "dv_method": flex.get("dv_method", "moment"),
+            "dv_moment": flex.get("dv_moment", sh.get("dv")),
             "beta": sh.get(f"bt{k}"), "theta": sh.get(f"th{k}"),
             "Vc": sh.get(f"Vc{k}"), "Vs": sh.get(f"Vs{k}"),
             "long_dc": rr.get(f"long_dc_{k}"), "long_ok": rr.get(f"long_ok_{k}"),
@@ -125,7 +130,7 @@ def _calc_fields(res, rr, mp, demand, method, status_parts, limit=None):
         elif rr.get("flexStatus") in ("NG", "MIN"):
             status_parts.append("flexure " + rr["flexStatus"])
     if limit not in _STRENGTH_LIKE and rr.get("crackStatus") == "NG":
-        status_parts.append("crack control")
+        status_parts.append(rr.get("serviceError") or "crack control")
     if limit not in _STRENGTH_LIKE and rr.get("crackFssOver") and "crackDC" not in rr:
         calc["warning"] = "Warning: fss > 0.6·fy (5.6.7 limit; not counted as NG)"
     if limit != SERVICE and rr.get("shearStatus") == "NG":
@@ -191,14 +196,17 @@ def _run_section(sec, units, run, limits=None, on_row=None):
         calc["message"] = ("Not satisfied: " + ", ".join(parts)) if parts else ""
         if calc.get("warning"):
             calc["message"] = "; ".join(x for x in (calc["message"], calc["warning"]) if x)
+        if not skip_ms and demand["Ms"] and not mp.get("service"):
+            reason = mp.get("service_error") or mp.get("reason") or "No service equilibrium"
+            calc["message"] = "; ".join(x for x in (calc["message"], "Ieff at Ms: " + reason) if x)
         if mp_u.get("error"):
             calc["message"] = "; ".join(x for x in (calc["message"], "Ieff at Mu: " + mp_u["error"]) if x)
         row_ctx = dict(rr)
-        if "crackDC" in rr:
+        if "crackDC" in rr and not rr.get("serviceError"):
             row_ctx["crackStatus"] = rr["crackGoverning"]
         if row_ctx.get("Mr") is not None:
             row_ctx["Mr"] = abs(row_ctx["Mr"])
-        if not row_ctx.get("crackApplies"):  # 5.6.7 does not apply: no s,max to show
+        if not row_ctx.get("crackApplies") or rr.get("serviceError"):
             row_ctx["crackSlim"] = None
         out.append({"res": res, "row": row_ctx, "mphi": mp, "mphi_u": mp_u, "calc": calc})
     return out
@@ -215,7 +223,7 @@ def _mphi_at_mu(demand, mphi) -> dict:
     if not r.get("available", False):
         return {"error": f"M-phi at Mu: {r.get('reason', 'not available')}"}
     if r.get("service_error"):
-        return {"error": "Mu exceeds the moment capacity of the M-phi curve (at Pu)."}
+        return {"error": r["service_error"].replace("Ms", "Mu")}
     return {"service": r.get("service")}
 
 

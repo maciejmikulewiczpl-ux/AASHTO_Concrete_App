@@ -237,7 +237,7 @@ def friction_loss(fpj, mu, kappa_per_ft, profile):
         # From left end
         alpha_l = pt["alpha_left"]
         x_ft = pt["x_ft"]
-        fp_left.append(fpj * math.exp(-(mu * alpha_l + kappa * x_ft)))
+        fp_left.append(fpj * math.exp(-(mu * alpha_l + kappa * (x_ft - profile[0]["x_ft"]))))
         # From right end
         alpha_r = pt["alpha_right"]
         L_total_ft = profile[-1]["x_ft"]
@@ -338,18 +338,17 @@ def anchor_set_loss(stress_array, profile, delta_set_in, Ep):
             # Cannot exceed original (sanity)
             stress_after[i] = min(reflected, stress_array[i])
     else:
-        # Anchor set extends entire length — unlikely but handle gracefully
-        # Reduce uniformly so total area = target_area
+        # After slip reaches the far end, the remaining draw-in unloads the full length.
         total_area = 2.0 * (cum_stress_x[-1] - stress_array[-1] * cum_x[-1])
-        if total_area > 1e-12:
-            ratio = target_area / total_area
-        else:
-            ratio = 0.0
+        if cum_x[-1] <= 0:
+            raise ValueError("Anchor set requires a positive tendon length")
+        uniform_loss = (target_area - total_area) / cum_x[-1]
         for i in range(n):
-            loss = (stress_array[i] - stress_array[-1]) * ratio
-            stress_after[i] = stress_array[i] - 2.0 * loss
+            stress_after[i] = 2.0 * stress_array[-1] - stress_array[i] - uniform_loss
+        if min(stress_after) < 0:
+            raise ValueError("Anchor set exceeds available tendon elongation")
 
-    return stress_after, x_set_ft
+    return stress_after, x_set_ft - profile[0]["x_ft"]
 
 
 def anchor_set_loss_right(stress_array, profile, delta_set_in, Ep):
@@ -633,8 +632,8 @@ def compute_full_profile(inputs):
         "fp_avg_before_ES": round(fp_avg, 2),
         "e_cgs": round(e_cgs, 2),
         "fpi": round(fpi, 2),
-        "total_angle_rad": round(sum(abs(p["theta"]) for p in prof) * 0.5 if prof else 0, 4),
-        "L_total_ft": round(prof[-1]["x_ft"], 2) if prof else 0,
+        "total_angle_rad": round(prof[-1]["alpha_left"], 4) if prof else 0,
+        "L_total_ft": round(prof[-1]["x_ft"] - prof[0]["x_ft"], 2) if prof else 0,
         "gamma_h": round(1.7 - 0.01 * H, 4),
         "gamma_st": round(5.0 / (1.0 + fci), 4),
     }

@@ -100,6 +100,22 @@ def ran(tmp_path_factory):
     return d, wb, xlsx_io.run_workbook(wb)
 
 
+def test_circular_dv_setting_and_project(tmp_path):
+    p = str(tmp_path / "depth.xlsx")
+    xlsx_io.build_template(p)
+    _fill(p, [RECT, CIRC], {"circ_dv_method": "moment", "ri_dv_method": "resultants"})
+    xlsx_io.run_workbook(p)
+    rect, result = _results(p).values()
+    assert rect["dv method"] == "resultants"
+    assert rect["dv"] == rect["dv resultants"] > 0
+    assert result["dv method"] == "moment"
+    assert result["dv"] == result["dv moment"] == pytest.approx(37.751337)
+    assert result["dv resultants"] == result["dv geometric"] == pytest.approx(34.56)
+    proj = json.loads((tmp_path / "depth.aashto.json").read_text(encoding="utf-8"))
+    assert proj["sections"]["C1"]["inputs"]["circ_dv_method"] == "moment"
+    assert proj["sections"]["B1"]["inputs"]["ri_dv_method"] == "resultants"
+
+
 def test_template_sheets_and_headers(tmp_path):
     p = str(tmp_path / "t.xlsx")
     xlsx_io.build_template(p)
@@ -227,6 +243,7 @@ def test_results_sheet_has_reduced_columns(ran):
                   "Message",
                   "Pu", "Mu", "φ at Pu", "Mn at Pu", "Mr", "D/C flexure", "D/C limit flexure",
                   "Vu", "Vc", "Vs", "Vr (selected)", "D/C shear",
+                  "dv method", "dv", "dv geometric", "dv moment", "dv resultants",
                   "Tu", "Tr", "D/C torsion",
                   "Ps", "Ms", "Crack check applies", "fss calc.", "fss for s,max", "fss > 0.6·fy",
                   "s bars", "s,max (crack)", "D/C crack", "Crack status",
@@ -732,6 +749,22 @@ def test_strict_crack_dc_in_workbook(tmp_path):
     assert "Warning" not in high["Message"]
     assert low["Crack status"] == "Stress" and low["Status"] == "OK"
     assert low["D/C crack"] == pytest.approx(low["fss calc."] / 36)
+
+
+def test_circular_torsion_and_impossible_ring_in_results(tmp_path):
+    p = str(tmp_path / "circular.xlsx")
+    xlsx_io.build_template(p)
+    control = dict(CIRC, circ_D=36, circ_bar1=9, circ_n1=12, shear_s=6, fy_trans=80)
+    bad = dict(control, circ_ring2=True, circ_n2=12, circ_bar2=9, circ_Dr2=40)
+    _fill(p, [control], csi=[[7, 0, "T", "Combination", None, 0, 0, 0, 4400, 0, 0]])
+    xlsx_io.run_workbook(p)
+    result = next(iter(_results(p).values()))
+    assert result["Status"] == "NG"
+    assert result["Tr"] == pytest.approx(4325.835, abs=.001)
+    _fill(p, [bad], csi=[[7, 0, "M", "Combination", None, 0, 0, 0, 0, 0, 10000]])
+    xlsx_io.run_workbook(p)
+    result = next(iter(_results(p).values()))
+    assert result["Status"] == "ERROR" and "ring 2" in result["Message"]
 
 
 def test_strength_and_service_force_sheets(tmp_path):

@@ -144,6 +144,7 @@ def circ_params(form: dict, units: dict) -> dict:
             "ring2": F.checked("circ_ring2"),
             "bar2": _or(js_parse_int(F.raw("circ_bar2")), 8), "n2": F.V("circ_n2"),
             "bundle2": _or(js_parse_int(F.raw("circ_bundle2")), 1), "Dr2": F.VE("circ_Dr2"),
+            "dv_method": F.raw("circ_dv_method") or "geometric",
             "trans": F.raw("circ_trans_type"), "closure": F.raw("circ_hoop_closure"), "shN": shN,
             "s": F.VE("shear_s"),
             "tie_legs": max(0, js_round(_or(F.V("circ_tie_legs"), 0))),
@@ -159,6 +160,7 @@ def circ_payload(p: dict) -> dict:
             "circ_bundle2": p["bundle2"], "circ_Dr2": p["Dr2"],
             "circ_orient1": p["orient1"] or "tangential", "circ_orient2": p["orient2"] or "tangential",
             "circ_trans_type": p["trans"], "circ_hoop_closure": p["closure"] or "lap",
+            "circ_dv_method": p["dv_method"],
             "circ_tie_legs": p["tie_legs"], "circ_tie_bar": p["tie_bar"],
             "shear_legs": 0 if p["shN"] == 0 else 2, "at_add_bar_N": 0, "s_at_add": 0,
             "As_top_ovr": None, "As_bot_ovr": None, "mr_rows_top": None, "mr_rows_bot": None}
@@ -268,6 +270,7 @@ def inputs_from_form(form: dict, units: dict) -> dict:
            "As_top_ovr": As_top_ovr, "As_bot_ovr": As_bot_ovr, "mr_rows_bot": None, "mr_rows_top": None,
            "crack_mode": F.raw("crack_mode") or "actual", "pt_flags": pt_flags,
            "vp_mode": F.raw("vp_mode") or "beneficial",
+           "ri_dv_method": F.raw("ri_dv_method") or "moment",
            "s_bar_top": F.V("n_bars_top") if mode_top == "spacing" else None,
            "s_bar_bot": F.V("n_bars_bot") if mode_bot == "spacing" else None,
            "pt_profile": None, "pt_loss_summary": None}

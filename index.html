@@ -757,6 +757,21 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
           <p><strong>Shear legs:</strong> All legs resist shear. Only the 2 outer (external) legs form the closed loop and contribute to torsional resistance per AASHTO C5.7.3.6.2.</p>
           <p><strong>Additional torsional stirrup:</strong> Assumes two external legs of reinforcement working only for torsion. These optional closed-loop stirrups are added to the outer perimeter to increase torsional capacity. Area is added on top of existing stirrup external legs.</p>
         </div>
+        <div class="form-row noncirc-field"><label for="ri_dv_method">Effective shear depth, d<sub>v</sub></label>
+          <select id="ri_dv_method" class="fit">
+            <option value="moment">Moment / tension force (default)</option>
+            <option value="resultants">Force resultants</option>
+          </select>
+        </div>
+        <div class="noncirc-field circ-info" id="ri_dv_help"></div>
+        <div class="form-row circ-field"><label for="circ_dv_method">Effective shear depth, d<sub>v</sub></label>
+          <select id="circ_dv_method" class="fit">
+            <option value="geometric">Geometric (default)</option>
+            <option value="moment">Moment / half-section force</option>
+            <option value="resultants">Force resultants</option>
+          </select>
+        </div>
+        <div class="circ-block circ-info" id="circ_dv_help"></div>
         <div class="form-row circ-field"><label>Transverse reinforcement type</label>
           <select id="circ_trans_type" class="fit"><option value="hoop" selected>Circular hoops</option><option value="spiral">Continuous spiral</option></select>
         </div>
@@ -1429,6 +1444,8 @@ function saveCurrentSectionState(){
     at_add_s: V('at_add_s'),
     // Circular section
     circ_D: V('circ_D'),
+    circ_dv_method: document.getElementById('circ_dv_method').value,
+    ri_dv_method: document.getElementById('ri_dv_method').value,
     circ_bar1: parseInt(document.getElementById('circ_bar1').value),
     circ_n1: V('circ_n1'),
     circ_bundle1: parseInt(document.getElementById('circ_bundle1').value),
@@ -1590,6 +1607,8 @@ function loadSectionState(name){
 
   // Circular section (older saves have none of these keys → defaults)
   setV('circ_D', inp.circ_D != null ? inp.circ_D : fromEngine(36, 'length'));
+  document.getElementById('circ_dv_method').value = inp.circ_dv_method || 'geometric';
+  document.getElementById('ri_dv_method').value = inp.ri_dv_method || 'moment';
   document.getElementById('circ_bar1').value = inp.circ_bar1 || 9;
   setV('circ_n1', inp.circ_n1 != null ? inp.circ_n1 : 12);
   document.getElementById('circ_bundle1').value = inp.circ_bundle1 || 1;
@@ -3452,6 +3471,7 @@ function _buildInputsExtras(inp){
       srv3_tens_case:bonded?pickSel('pt_srv3_tens_case','moderate'):'none',phi_w:pickF('pt_phi_w',1.0)},
     pt_profile:ptR&&ptR.profile?ptR.profile:null,pt_loss_summary:ptR&&ptR.loss_summary?ptR.loss_summary:null,
     vp_mode:pickSel('vp_mode','beneficial'),
+    ri_dv_method:inp.ri_dv_method||'moment',
     s_bar_top:inp.mode_top==='spacing'?num(inp.spacing_top,0)||null:null,
     s_bar_bot:inp.mode_bot==='spacing'?num(inp.spacing_bot,0)||null:null};
 }
@@ -5079,6 +5099,7 @@ function gatherInputs(){
     b,h,bw_input,hf_top,hf_bot,cover,barN_top,nBars_top,d_top,barN_bot,nBars_bot,d_bot,nStrands,strand_area,dp,fpe,ductDia:ductDia,
     shN:(shN===0)?4:shN,shear_legs,s_shear,tN,s_torsion,at_add_bar_N,s_at_add,As_top_ovr,As_bot_ovr,mr_rows_bot,mr_rows_top,
     crack_mode, pt_flags, pt_profile, pt_loss_summary, vp_mode:pickSel('vp_mode','beneficial'),
+    ri_dv_method:pickSel('ri_dv_method','moment'),
     s_bar_top:_modeTop==='spacing'?V('n_bars_top'):null, s_bar_bot:_modeBot==='spacing'?V('n_bars_bot'):null}, secType==='CIRCULAR'?circPayload(circParamsFromDOM()):{});
 }
 
@@ -5570,6 +5591,8 @@ function renderFlexure(fl,inp,dem){
   o+=R('M<sub>u</sub> (demand)',F(Mu,1),'kip-in');
   const Mr_gov=Math.abs(Pu)>0.01?fl.Mr_atPu:fl.Mr;
   o+=R('M<sub>r</sub> &ge; M<sub>u</sub>',BG(Mr_gov>=Math.abs(Mu))+' &nbsp;('+F(Mr_gov/Math.abs(Mu)*100,1)+'%)');
+  if(fl.dv_method==='resultants') o+=R('d<sub>v</sub> (force resultants)',F(fl.dv,4),'in');
+  else
   o+=R('d<sub>v</sub> = max(M<sub>n</sub>/T, 0.72h, 0.9d<sub>e</sub>)',F(fl.dv,4),'in');
   document.getElementById('flexResults').innerHTML=o;
 
@@ -5732,7 +5755,7 @@ function renderFlexureCirc(fl,inp,dem){
   const Mr_gov=Math.abs(Pu)>0.01?fl.Mr_atPu:fl.Mr;
   o+=R('M<sub>r</sub> &ge; M<sub>u</sub>',BG(Mr_gov>=Math.abs(Mu))+' &nbsp;('+F(Mr_gov/Math.abs(Mu)*100,1)+'%)');
   o+=R('P<sub>n,max</sub> factor',F(ci.pn_factor,2)+' '+BI(inp.circ_spiral?'spiral, Eq. 5.6.4.4-2':(inp.circ_confined?'hoops (welded/mech./hooked), Eq. 5.6.4.4-2':'lap-spliced hoops/ties, Eq. 5.6.4.4-3')));
-  o+=R('d<sub>v</sub> = max(0.9d<sub>e</sub>, 0.72D)',F(fl.dv,4),'in');
+  o+=R('d<sub>v</sub> ('+fl.dv_method+')',F(fl.dv,4),'in');
   document.getElementById('flexResults').innerHTML=o;
 
   o=SH('Minimum Flexure Reinforcement (5.6.3.3)');
@@ -6107,6 +6130,37 @@ function b5StepsReportHTML(S){
     :`<div class="rpt-note">${x.t}</div>`).join('');
 }
 
+function riDvHelp(){
+  return '<b>BDS-10 Art. 5.7.2.8.</b> Moment uses the existing nominal moment / tension force calculation. '
+    +'Force resultants implements the flexural lever arm definition, not a separate code equation. '
+    +'At zero axial load, strain compatibility gives the tension and compression force centroids from the compression face. '
+    +'The app uses the tension centroid for the refined effective depth and applies max(0.9d<sub>e</sub>, 0.72h) as a minimum. Bonded PT only for resultants.';
+}
+function riDvRows(fl,row){
+  return '<div class="rpt-note">'+riDvHelp()+'</div>'
+    +row('Moment method (comparison)',F(fl.dv_moment,4),'in')
+    +row('Tension centroid, d<sub>e</sub>',F(fl.dv_yt,4),'in')
+    +row('Compression centroid',F(fl.dv_yc,4),'in')
+    +row('Centroid spacing',F(fl.dv_yt-fl.dv_yc,4),'in')
+    +row('Minimum: max(0.9d<sub>e</sub>, 0.72h)',F(Math.max(0.9*fl.dv_yt,fl.dv2),4),'in')
+    +row('<b>d<sub>v</sub> (force resultants)</b>',F(fl.dv,4),'in');
+}
+function circDvHelp(){
+  return '<b>BDS-10 C5.7.2.8 (circular members).</b> Geometric uses 0.9d<sub>e</sub>. Moment divides M<sub>n</sub> at zero axial load by A<sub>s</sub>f<sub>y</sub> + A<sub>ps</sub>f<sub>ps</sub> in the tension half (half credit at mid-depth). '
+    +'<b>Force resultants</b> uses the distance between tension and compression force centroids at zero axial load, from strain compatibility. This implements the definition in Art. 5.7.2.8, not a separate commentary equation. '
+    +'The app applies the permitted minimum max(0.9d<sub>e</sub>, 0.72D) to each method. Only the selected depth is used for design. For unbonded PT only geometric is available.';
+}
+function circDvComparison(fl,row){
+  let html='<div class="rpt-note">'+circDvHelp()+'</div>';
+  html+=row('Half-section force',F(fl.dv_half_force,3),'kip');
+  for(const key of ['geometric','moment','resultants']){
+    const raw=fl['dv_'+key+'_raw'], used=fl['dv_'+key];
+    if(raw!=null) html+=row(key+' before minimum',F(raw,4),'in');
+    const label='d<sub>v</sub> &mdash; '+key+(key===fl.dv_method?' (selected)':'');
+    html+=used==null?row(label,'Unavailable: check equilibrium or lever arm'):row(label,F(used,4),'in');
+  }
+  return html;
+}
 function renderShear(sh,inp,dem,fl){
   const Pu=dem.Pu,Mu=dem.Mu,Vu=dem.Vu,Vp=dem.Vp;
   const Aps=inp.Aps,hasPT=inp.hasPT;
@@ -6343,15 +6397,21 @@ function renderShear(sh,inp,dem,fl){
   const fl2=window._lastFlex||{};
   if(inp.isCirc){
     const ci2=fl2.circ||{};
+    o+=circDvComparison(fl2,R);
+    if(fl2.dv_method==='geometric')
     o+=`<div class="rpt-note">Circular section: b<sub>v</sub> = D (5.7.2.8), d<sub>v</sub> = max(0.9d<sub>e</sub>, 0.72D) (5.7.2.8 / C5.7.2.8), d<sub>e</sub> = D/2 + D<sub>r</sub>/&pi; (C5.7.2.8).</div>`;
     o+=R('D<sub>r</sub> (bar-circle diameter'+((ci2.rings||[]).length>1?', A<sub>s</sub>-weighted':'')+')',F(ci2.Dr_eff||0,4),'in');
     o+=R('d<sub>e</sub>',F(fl2.de||0,4),'in');
     o+=R('0.9d<sub>e</sub>',F(fl2.dv3||0,4),'in');
     o+=R('0.72D',F(fl2.dv2||0,4),'in');
+    if(fl2.dv_method==='geometric')
     o+=R('<b>d<sub>v</sub> = max of above</b>',F(dv,4),'in');
     o+=R('b<sub>v</sub> = D',F(bv,2),'in');
     o+=R('A<sub>v</sub> = 2A<sub>'+(inp.circ_spiral?'sp':'hoop')+'</sub> + n<sub>ties</sub>A<sub>tie</sub>',F(Av,3),'in&sup2;');
     o+=R('A<sub>s</sub> in &epsilon;<sub>s</sub> (tension half of bars)',F(fl2.As||0,3),'in&sup2;');
+  } else if(fl2.dv_method==='resultants'){
+    o+=riDvRows(fl2,R);
+    o+=R('b<sub>v</sub> (effective web width)',F(bv,2),'in');
   } else {
   o+=R('d<sub>e</sub>',F(fl2.de||0,4),'in');
   o+=R('M<sub>n</sub>/(A<sub>s</sub>f<sub>y</sub>+A<sub>ps</sub>f<sub>ps</sub>)',F(fl2.dv1||0,4),'in');
@@ -7908,10 +7968,10 @@ function generateReport(){
     // --- Mn ---
     h2+=`<h3>2.${sn} Nominal &amp; Factored Moment ${RREF('5.6.3.2.2')}</h3>`;sn++;
     if(!isRect&&fl.a>fl.hf){
-      h2+=`<div class="rpt-note">I-section: stress block extends below flange. M<sub>n</sub> computed from flange and web compression components.</div>`;
+      h2+=`<div class="rpt-note">I-section: the stress block extends into the web. Moments are taken about the web compression resultant at a/2, so C<sub>w</sub> has zero lever arm.</div>`;
       h2+=REQ("C<sub>f</sub> = &alpha;<sub>1</sub>f'<sub>c</sub>(b&minus;b<sub>w</sub>)h<sub>f</sub> &nbsp; (overhanging flanges)");
       h2+=REQ("C<sub>w</sub> = &alpha;<sub>1</sub>f'<sub>c</sub>&middot;b<sub>w</sub>&middot;a &nbsp; (web)");
-      h2+=REQ("M<sub>n</sub> = C<sub>f</sub>(d<sub>s</sub>&minus;h<sub>f</sub>/2) + C<sub>w</sub>(d<sub>s</sub>&minus;a/2)"+(hasPT?" + A<sub>ps</sub>f<sub>ps</sub>(d<sub>p</sub>&minus;a/2)":"")+(fl.comp_steel_yields&&As_comp>0?" &minus; A'<sub>s</sub>f'<sub>s</sub>(d'<sub>s</sub>&minus;a/2)":"")+" &nbsp; "+RREF('Eq. 5.6.3.2.2-1'));
+      h2+=REQ("M<sub>n</sub> = A<sub>s</sub>f<sub>y</sub>(d<sub>s</sub>&minus;a/2) + C<sub>f</sub>(a&minus;h<sub>f</sub>)/2"+(Aps_tens>0?" + A<sub>ps</sub>f<sub>ps</sub>(d<sub>p</sub>&minus;a/2)":"")+(fl.comp_steel_yields&&As_comp>0?" + A'<sub>s</sub>f'<sub>s</sub>(a/2&minus;d'<sub>s</sub>)":""));
     } else {
       h2+=REQ("M<sub>n</sub> = A<sub>s</sub>f<sub>y</sub>(d<sub>s</sub>&minus;a/2)"+(hasPT?" + A<sub>ps</sub>f<sub>ps</sub>(d<sub>p</sub>&minus;a/2)":"")+(fl.comp_steel_yields&&As_comp>0?" &minus; A'<sub>s</sub>f'<sub>s</sub>(d'<sub>s</sub>&minus;a/2)":"")+" &nbsp; "+RREF('Eq. 5.6.3.2.2-1'));
     }
@@ -8118,6 +8178,8 @@ function generateReport(){
   if(ck('rpt_shear1')||ck('rpt_shear2')||ck('rpt_shear3')){
     h2+=`<h2>Effective Shear Depth ${RREF('5.7.2.8')}</h2>`;
     if(isCirc){
+      h2+=circDvComparison(fl,RR);
+      if(fl.dv_method==='geometric')
       h2+=`<div class="rpt-note" style="border-left:3px solid #c0392b;padding-left:8px;">Circular section: b<sub>v</sub> = D (5.7.2.8: &ldquo;for circular sections, the diameter of the section&rdquo;); d<sub>v</sub> = 0.9d<sub>e</sub> alternative for circular members (C5.7.2.8), not less than 0.72h (5.7.2.8); d<sub>e</sub> = D/2 + D<sub>r</sub>/&pi; (C5.7.2.8). For two rings D<sub>r</sub> is the A<sub>s</sub>-weighted bar-circle diameter.</div>`;
       h2+=RR('D<sub>r</sub>',F(circ.Dr_eff,4),'in');
       h2+=REQ("d<sub>e,s</sub> = D/2 + D<sub>r</sub>/&pi; = "+F(h/2,3)+" + "+F(circ.Dr_eff,3)+"/&pi; = "+F(circ.de_s,4)+" in");
@@ -8126,6 +8188,8 @@ function generateReport(){
       h2+=RR('<b>d<sub>v</sub></b>','<b>'+F(fl.dv,4)+'</b>','in');
       h2+=RR('b<sub>v</sub> = D',F(sh.bv,2),'in');
       h2+=`<hr>`;
+    } else if(fl.dv_method==='resultants'){
+      h2+=riDvRows(fl,RR)+'<hr>';
     } else {
     h2+=`<div class="rpt-note">The effective shear depth d<sub>v</sub> is taken as the greater of three conditions per ${RREF('Eq. 5.7.2.8-1')}.</div>`;
     // de
@@ -8783,12 +8847,15 @@ function IEFF_NOTE(fl){
   const basis=(fl&&fl.Ieff_basis)||'table';
   if(basis==='pt_uncracked') return 'Prestressed section, Service III tension check OK (Art. 5.9.2.3.2b limits, gross section, this row\u2019s M<sub>s</sub>): I<sub>eff</sub> = I<sub>g</sub> &mdash; Art. 5.6.3.5.2a: \u201cFor prestressed members meeting the tensile stress limits of Article 5.9.2.3.2b, instantaneous deflections may be calculated based on I<sub>g</sub>.\u201d';
   if(basis==='pt_cracked') return '<b>Prestressed section, Service III tension check '+(fl.Ieff_srv3||'NG')+':</b> the section may crack; I<sub>eff</sub> is not given. Table 5.6.3.5.2a-1 is stated for nonprestressed members and its M<sub>cr</sub> = f<sub>r</sub>I<sub>g</sub>/y<sub>t</sub> ignores prestress &mdash; use a cracked-section analysis (e.g. the Moment&ndash;Curvature &amp; Stiffness tab).';
-  return 'BDS-10 Table 5.6.3.5.2a-1 (Bischoff &amp; Scanlon 2008, M<sub>cr</sub> multiplied by 2/3), M<sub>a</sub> = service moment, M<sub>cr</sub> = f<sub>r</sub>I<sub>g</sub>/y<sub>t</sub>: I<sub>cr</sub> &le; I<sub>eff</sub> &le; I<sub>g</sub>. Replaces Branson\u2019s equation of previous editions.';
+  return '<b>Instantaneous deflections:</b> AASHTO LRFD 10th Ed., Art. 5.6.3.5.2a specifies Table 5.6.3.5.2a-1 for nonprestressed members &ldquo;unless obtained by a more comprehensive analysis.&rdquo; '
+    + '<b>This table calculation does not account for axial load.</b> The app uses M<sub>a</sub> = |M<sub>s</sub>| and M<sub>cr</sub> = f<sub>r</sub>I<sub>g</sub>/y<sub>t</sub>. '
+    + 'For columns, see the Moment&ndash;Curvature &amp; Stiffness tab for secant stiffness at the specified axial load.';
 }
 // I_eff value rows; rowFn = R (panels) or RR (report). Ieff is null when a cracked-section analysis is needed.
 function IEFF_ROWS(fl,rowFn){
   if(fl.Ieff==null) return rowFn('I<sub>eff</sub>','n/a (cracked-section analysis needed)');
-  return rowFn('I<sub>eff</sub>',F(fl.Ieff,1),'in&#8308;')+rowFn('I<sub>eff</sub> / I<sub>g</sub>',F(fl.Ieff/fl.Ig,4));
+  const ma=fl.Ieff_basis==='table'?rowFn('M<sub>a</sub> (applied service moment)',F(fl.M_serv,1),'kip-in'):'';
+  return ma+rowFn('I<sub>eff</sub>',F(fl.Ieff,1),'in&#8308;')+rowFn('I<sub>eff</sub> / I<sub>g</sub>',F(fl.Ieff/fl.Ig,4));
 }
 // 5.6.7 crack-control result rows (F5b / D-C1): scope (gross tension > 0.8 fr), actual spacing s of the layer
 // closest to the tension face vs s_crack, and the status. rowFn = R (panels, default) or RR (report).
@@ -8847,6 +8914,7 @@ function circParamsFromDOM(){
     bar2:parseInt(document.getElementById('circ_bar2').value)||8,n2:V('circ_n2'),
     bundle2:parseInt(document.getElementById('circ_bundle2').value)||1,Dr2:VE('circ_Dr2'),
     trans:document.getElementById('circ_trans_type').value,closure:document.getElementById('circ_hoop_closure').value,shN:shN,s:VE('shear_s'),
+    dv_method:document.getElementById('circ_dv_method').value,
     tie_legs:Math.max(0,Math.round(V('circ_tie_legs')||0)),
     tie_bar:parseInt(document.getElementById('circ_tie_bar').value)||4};
 }
@@ -8860,6 +8928,7 @@ function circParamsFromState(inp){
     ring2:!!inp.circ_ring2,bar2:parseInt(inp.circ_bar2)||8,n2:num(inp.circ_n2,0),
     bundle2:parseInt(inp.circ_bundle2)||1,Dr2:num(inp.circ_Dr2,0),
     trans:inp.circ_trans_type||'hoop',closure:inp.circ_hoop_closure||'lap',shN:shN_eff,s:num(inp.shear_s,4),
+    dv_method:inp.circ_dv_method||'geometric',
     tie_legs:Math.max(0,Math.round(num(inp.circ_tie_legs,0))),tie_bar:parseInt(inp.circ_tie_bar)||4};
 }
 // Engine payload keys for a circular section (merged over the rect-style payload)
@@ -8869,6 +8938,7 @@ function circPayload(p){
     circ_ring2:!!p.ring2,circ_bar2:p.bar2,circ_n2:Math.round(p.n2||0),circ_bundle2:p.bundle2,circ_Dr2:p.Dr2,
     circ_orient1:p.orient1||'tangential',circ_orient2:p.orient2||'tangential',
     circ_trans_type:p.trans,circ_hoop_closure:p.closure||'lap',circ_tie_legs:p.tie_legs,circ_tie_bar:p.tie_bar,
+    circ_dv_method:p.dv_method,
     shear_legs:(p.shN===0)?0:2,at_add_bar_N:0,s_at_add:0,
     As_top_ovr:null,As_bot_ovr:null,mr_rows_top:null,mr_rows_bot:null};
 }
@@ -9078,6 +9148,8 @@ document.getElementById('h_total').addEventListener('input',()=>validatePtYBound
 document.getElementById('circ_D').addEventListener('change',()=>{validatePtYBounds();debouncedPtCalc();});
 document.getElementById('circ_D').addEventListener('input',()=>validatePtYBounds());
 document.getElementById('circ_trans_type').addEventListener('change',()=>updateSectionFields());
+document.getElementById('circ_dv_help').innerHTML=circDvHelp();
+document.getElementById('ri_dv_help').innerHTML=riDvHelp();
 /* ====== MULTI-ROW REINFORCEMENT ====== */
 let mrSide='top'; // 'top' or 'bot'
 let mrRowCount=0;

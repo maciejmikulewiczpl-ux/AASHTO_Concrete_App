@@ -153,6 +153,7 @@ def test_mphi_unavailable_is_note_not_error(tmp_path):
     run_batch(inp, st, res)
     r = results(res)[0]
     assert r[col("calc.status")] != "ERROR" and r[col("calc.mphi_note")] != ""
+    assert "Ieff at Ms:" in r[col("calc.message")]
     assert r[col("mphi.first_yield.M")] == ""
 
 

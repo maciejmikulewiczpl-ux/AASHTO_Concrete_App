@@ -1,5 +1,29 @@
 # AASHTO Concrete App - Recent Fixes & Testing Guide
 
+## Selectable effective shear depth — 2026-12-28 (DV1)
+
+Select **Effective shear depth** with the transverse reinforcement in the app. Excel Settings has separate **Circular dv method** and **Rect & I dv method** choices. Older projects and workbooks keep the geometric circular and moment rectangular/I defaults. Run **Full** after switching methods; a previously governing case may no longer govern. Results report the method and selected depth, with alternative depths where evaluated. Service-only rows omit shear.
+
+- Circular: `geometric` uses max(0.9de, 0.72D). `moment` uses nominal moment without axial load divided by the reinforcement force for the tension half (mid-depth groups count half). Both follow the circular discussion in C5.7.2.8. Comparisons include the minimum; unavailable alternatives are blank in Excel.
+- Rectangular/I: `moment` retains the existing calculation. With `resultants` selected, the app also displays the original moment-based value for comparison.
+- All shapes: `resultants` uses the distance between the compression and tension force centroids at pure bending, based on Art. 5.7.2.8. Forces include concrete, all steel layers and bonded tendons. The app applies the permitted minimum max(0.9de, 0.72h); rect/I uses the refined tensile centroid for de, circular retains its geometric effective depth including the existing PT weighting. Axial load remains in demand and resistance checks. New strain-compatible methods do not support unbonded tendons. See DV1 for limitations.
+
+## Flanged prestressed flexure and shear depth — 2026-12-28 (R7)
+
+For blocks entering the web, the detailed calculation and report take moments about the web compression resultant. The row calculation takes moments about the tension bars, so the tendon arm is `dp - ds`. The PT web-block shear depth uses pure-bending equilibrium and the same compression-steel eligibility as the detailed calculation. Axial force still affects shear demand and the separate P–M lookup. Tests in `tests/test_pt_full.py` cover both bending directions, tendon depth overrides, axial load, and included/excluded compression bars.
+
+## Table inertia for instantaneous deflections — 2026-12-28 (R6)
+
+Nonprestressed rectangular, I and circular sections use the magnitude of the applied service moment for the table, not the moment about the cracked neutral axis. The Service tab and report distinguish this estimate from the axial-load-dependent moment–curvature secant. Prestressed Service III checks and Excel secant outputs are unchanged. Of 180 rect/I golden cases, 15 changed; restoring only the former `flexure.Ieff` reproduced every original digest.
+
+## Independent review: circular sections, stiffness and PT losses — 2026-12-24
+
+- R2: apply the transverse design stress ceiling for nonzero torque in both detailed and row shear/torsion calculations. Shear-only eligibility remains a separate verification item.
+- R3/R4: reject overlapping circular ring layouts and calculate crack-control cover on the service tension face.
+- R5: locate the initial cracking peak from individual concrete strip strain limits, prefer the intact axial branch, and check service secant equilibrium. An unattainable circular crack-control demand now gives NG with an explanation instead of a fictitious curvature. Requested but unavailable service stiffness is noted in the batch message.
+- R9: measure friction distance from the jack, distribute remaining seating loss after full-length slip, and report cumulative angular change and actual length.
+- R1: user retained the existing batch acceptance scope. Excel OK does not establish longitudinal shear/torsion adequacy. R6–R8 and R10 remain open; see [verification register](OPEN_VERIFICATION_ITEMS.md).
+
 ## Strict crack-control D/C — 2026-12-21 (CC1)
 
 Select **Strict** on Inputs or `strict` in Excel Settings → Crack-control mode.

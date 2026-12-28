@@ -167,6 +167,15 @@ for _k, _lab in _FACTOR_LABELS.items():
     SETTINGS_ROWS.append(_c(f"{_lab} value", _k + "_ovr_val", "dimensionless", ALL, False,
                             default=_FACTOR_DEFAULTS.get(_k, ""), group="Factor overrides"))
 SETTINGS_ROWS += [
+    _c("Rect & I dv method", "ri_dv_method", "choice", ALL, False, ("moment", "resultants"), "moment",
+       group="Run", note="Rectangular and I only. Moment = existing Mn/T method. Resultants = direct "
+       "force centroid spacing using strain compatibility at P=0 (Art. 5.7.2.8 interpretation); "
+       "bonded PT only. Minimum max(0.9de, 0.72h). Rerun Full after changes."),
+    _c("Circular dv method", "circ_dv_method", "choice", ALL, False,
+       ("geometric", "moment", "resultants"), "geometric", group="Run",
+       note="Circular only. BDS-10 C5.7.2.8: geometric = 0.9de; moment = Mn at P=0 / half-section "
+            "reinforcement force. Resultants = force centroid spacing at P=0 (app interpretation of "
+            "5.7.2.8, not a separate code equation). All use at least max(0.9de, 0.72D). Rerun Full after changes."),
     _c("Shear capacity for D/C", "shear_method", "choice", ALL, False, ("gp", "simp", "b5"), "gp", group="Run",
        note="gp = General Procedure, simp = Simplified, b5 = Appendix B5 (as the app's D/C selector)"),
     _c("M-φ concrete model", "mphi_model", "choice", ALL, False, ("service", "confined", "sgs", "sdc"), "service",
@@ -227,6 +236,10 @@ RESULT_COLUMNS: list[RCol] = (
          ("Shear method", "calc.shear_method", "text"), ("Vr (selected)", "calc.Vr", "force"),
          ("Vr simplified", "row.Vr1", "force"), ("Vr general", "row.Vr2", "force"), ("Vr B5", "row.Vr3", "force"),
          ("dv", "res.shear.dv", "length"), ("bv", "res.shear.bv", "length"),
+         ("dv method", "calc.dv_method", "text"),
+         ("dv geometric", "res.flexure.dv_geometric", "length"),
+         ("dv moment", "calc.dv_moment", "length"),
+         ("dv resultants", "res.flexure.dv_resultants", "length"),
          ("β", "calc.beta", "dimensionless"), ("θ", "calc.theta", "fixed:deg"),
          ("Vc", "calc.Vc", "force"), ("Vs", "calc.Vs", "force"), ("εs", "res.shear.eps_s", "dimensionless"),
          ("Vn,max", "res.shear.Vnmax", "force"), ("Av,min", "res.shear.Av_min", "area"),

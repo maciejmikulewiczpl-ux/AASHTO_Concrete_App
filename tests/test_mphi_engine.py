@@ -16,6 +16,27 @@ from tests.fixtures import demand, make_inputs
 from tests.test_circular import circ_inputs
 
 
+def test_first_crossing_near_circular_cracking_is_grid_independent():
+    inp = circ_inputs(Ec=3986.5484596626015)
+    for n in (140, 160, 320, 640):
+        r = me.moment_curvature_section(inp, Ms=2460, n_kappa=n)
+        assert r["service"]["phi"] == pytest.approx(6.973998e-6, rel=1e-5)
+        assert r["service"]["Ieff"] == pytest.approx(88482.27, rel=1e-5)
+
+
+@pytest.mark.parametrize("ps", [50, -3000])
+def test_circular_service_axial_branch(ps):
+    r = me.moment_curvature_section(circ_inputs(), Ms=2000, Ps=ps)
+    assert r["available"] and r["service"]["Ieff"] > 0
+
+
+def test_unattainable_service_moment_not_reported_as_equilibrium():
+    r = calculate_all(circ_inputs(), [demand(Ms=13000)], 0)
+    assert "No circular service equilibrium" in r["row_results"][0]["serviceError"]
+    assert r["row_results"][0]["crackStatus"] == "NG"
+    assert r["flexure"]["curv"] is None
+
+
 def _engine_icr(inp, Ms):
     return calculate_all(inp, [demand(Mu=abs(Ms) * 1.5, Ms=Ms)], 0)["flexure"]["Icr"]
 

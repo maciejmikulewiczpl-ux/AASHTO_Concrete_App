@@ -104,10 +104,20 @@ def circ_layout(I):
             r = R - cover - d_tr - bar["d"] / 2.0 - _bundle_centroid_offset(bar["d"], nb, radial)
         else:
             r = float(Dr_in) / 2.0
-        if r <= 0:
+        if not math.isfinite(r) or r <= 0:
             raise ValueError(f"Circular ring {ring}: bar circle diameter must be > 0 (check D, cover, bar sizes)")
         As_pos = nb * bar["a"]
         sub = _BUNDLE_BARS[(nb, radial)]
+        if ring == 2:
+            if not rings:
+                raise ValueError("Circular ring 2 requires an outer ring")
+            outer = rings[0]
+            outer_sub = _BUNDLE_BARS[(outer["bundle"], outer["orient"] == "radial")]
+            # Both rings start at the crown. Check individual bundle extents, not just centroids.
+            outer_inside = outer["r"] + (min(u for _, u in outer_sub) - 0.5) * outer["bar_d"]
+            inner_outside = r + (max(u for _, u in sub) + 0.5) * bar["d"]
+            if inner_outside > outer_inside + 1e-9:
+                raise ValueError("Circular ring 2 must fit inside ring 1 without overlapping its bars")
         for i in range(n):
             ang = 2.0 * math.pi * i / n
             sa, ca = math.sin(ang), math.cos(ang)
@@ -120,6 +130,8 @@ def circ_layout(I):
                 "y_bars": [r * ca + bar["d"] * (-t * sa + u * ca) for t, u in sub],
             })
         chord = 2.0 * r * math.sin(math.pi / n) if n > 1 else 0.0
+        if n > 1 and chord < _bundle_width(bar["d"], nb, radial) - 1e-9:
+            raise ValueError(f"Circular ring {ring}: bars or bundles overlap at this diameter")
         rings.append({
             "ring": ring, "barN": int(barN), "n": n, "bundle": nb, "bar_d": bar["d"],
             "orient": "radial" if radial else "tangential",
@@ -580,6 +592,41 @@ def cracked_section_circ(I, rows, dp_cf):
     return {"c_cr": c_cr, "Icr": Icr, "A_tr": A_tr, "A_seg": A, "I_seg": I_seg, "n_pt": n_pt}
 
 
+def _shear_depth(I, st, dp, As_half, floor):
+    """Compare circular depths using the same zero-axial-load flexural state."""
+    D = I["D"]
+    method = I.get("circ_dv_method", "geometric")
+    # The single tendon group is assigned by half-section, not neutral axis.
+    pt_share = 0.5 if abs(dp - D / 2) <= 1e-9 else float(dp > D / 2)
+    half_force = As_half * ce.fy_flex(I) + pt_share * st["Tp"]
+    forces = [(b["F"], b["d_cf"]) for b in st["bars"]]
+    forces.extend([(st["Tp"], dp), (-st["Cc"], st["y_cc"])])
+    centers = ce.force_centroids(forces)
+    moment = direct = None
+    if centers:
+        yt, yc = centers
+        direct = yt - yc
+        if half_force > 0:
+            moment = st["Mn"] / half_force
+
+    def usable(arm):
+        return max(floor, arm) if arm is not None and 0 < arm <= D else None
+
+    bonded = not I["Aps"] or (I.get("pt_flags") or {}).get("bonded", True)
+    options = {"geometric": floor, "moment": usable(moment) if bonded else None,
+               "resultants": usable(direct) if bonded else None}
+    if method not in options:
+        raise ValueError(f"Unknown circular shear depth method: {method}")
+    if not bonded and method != "geometric":
+        raise ValueError("Circular moment and resultant shear depths require bonded tendons.")
+    if options[method] is None:
+        raise ValueError(f"Circular dv ({method}): no valid zero-load lever arm within the diameter. "
+                         "Check reinforcement and tendon location or select another method.")
+    return {"dv_method": method, "dv_geometric": floor, "dv_moment": options["moment"],
+            "dv_resultants": options["resultants"], "dv_half_force": half_force,
+            "dv_moment_raw": moment, "dv_resultants_raw": direct, "dv": options[method]}
+
+
 def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
     """Circular flexure: strain-compatibility Mn at Pu = 0, φ, dv/de/bv, Mcr, crack control,
     cracked-section service stress. `pm` = (sag, hog) curves to reuse; built when None."""
@@ -679,10 +726,9 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
         de = dp
     else:
         de = de_s
-    dv1 = 0.0
     dv2 = 0.72 * D
     dv3 = 0.9 * de
-    dv = max(dv2, dv3)
+    depths = _shear_depth(I, st, dp, As_t, max(dv2, dv3))
     bv = D
 
     # ── P-M ──
@@ -724,7 +770,8 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
     # dc: extreme tension fibre to the centre of the closest individual bar (§5.6.7 "center of the flexural
     # reinforcement located closest thereto"); for bundles that is the outermost bar, not the centroid
     # (user decision 2026-12-09). Single bars: identical to the centroid depth.
-    sgn = -1.0 if comp_face == "top" else 1.0
+    s_face = "top" if Ms >= 0 else "bottom"
+    sgn = -1.0 if s_face == "top" else 1.0
     d_ext_bar = max((R + sgn * y for b in I["circ_bars"] for y in b.get("y_bars", [R - b["d_top"]])),
                     default=d_ext)
     dc = D - d_ext_bar
@@ -737,7 +784,6 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
     s_max_ck = min(1.5 * D, 18)
 
     # ── Cracked section (service; sign from Ms) ──
-    s_face = "top" if Ms >= 0 else "bottom"
     s_rows = _rows_cf(I["circ_bars"], s_face, D)
     s_dp = (D - I["dp"]) if (s_face == "bottom" and I["dp"] > 0) else I["dp"]
     cr = cracked_section_circ(I, s_rows, s_dp)
@@ -772,6 +818,11 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
     # moment-curvature fibre engine (ce.service_state: linear concrete in compression, no tension, all bars)
     # replaces the superposition above; c_cr / Icr stay the pure-bending cracked section (Ieff).
     svc = ce.service_state(I, Ms, Ps) if s_As > 0 else None
+    service_error = None
+    if svc is None and s_As > 0 and not I.get("hasPT"):
+        service_error = f"No circular service equilibrium for Ms={Ms:g} kip-in, Ps={Ps:g} kip"
+        serv_bd = ce.EqBreakdown(service_error)
+        c_serv, curv = None, None
     if svc is not None:
         fss = max(min(svc["eps"](s_ds) * Es, fy), -fy)
         c_serv, curv = svc["c"], abs(svc["kappa"])
@@ -799,6 +850,9 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
     crack_ok = (not crack_applies_v) or (s_As <= 0) or crack_spacing_ok
     if crack_mode == "strict" and fss_over_limit:
         crack_ok = False
+    if service_error:
+        crack_ok = False
+        s_crack = 0
     bd_crack = ce.EqBreakdown("Crack Control per AASHTO 5.6.7 (circular)")
     bd_crack.add(f"dc = D − d_bar = {ce.fmt_num(D, 2)} − {ce.fmt_num(d_ext_bar, 3)}",
                  "extreme tension fibre to centre of closest bar (outermost bar of a bundle)", dc, "in")
@@ -829,11 +883,15 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
     bd_crack.add("f_t (gross section, service tension face, incl. Ps and prestress) vs 0.8·fr",
                  f"0.8·fr = {ce.fmt_num(0.8 * fr, 3)} ksi → {'5.6.7 applies' if crack_applies_v else '5.6.7 does not apply'}",
                  crack_f_t, "ksi")
+    if service_error:
+        bd_crack = ce.EqBreakdown(service_error)
+        fss = fss_used = eps_rb = s_crack_actual = None
+        fss_over_limit = False
 
     # ── Gross / effective inertia ──
     Ig = I["Ig"]
     Mcr_serv = fr * Ig / R if R > 0 else 0
-    Ma = abs(M_total_serv) if abs(M_total_serv) > 0 else 1e-10
+    Ma = M_serv  # Applied moment, not the moment transferred to the cracked neutral axis.
     Ieff = ce.ieff_table(Ma, Mcr_serv, Ig, Icr)  # BDS-10 Table 5.6.3.5.2a-1
     Ieff, Ieff_basis, Ieff_srv3 = ce.ieff_with_prestress(I, Ms, Ps, Ig, Ieff)
 
@@ -878,7 +936,7 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
         "Mn": Mn, "Mr": Mr, "Mr_atPu": Mr_atPu,
         "breakdown_na": na_bd.to_dict(), "breakdown_mn": mn_bd.to_dict(),
         "breakdown_phi": phi_bd.to_dict(), "breakdown_serv": serv_bd.to_dict(),
-        "dv": dv, "dv1": dv1, "dv2": dv2, "dv3": dv3, "de": de,
+        **depths, "dv1": depths["dv_moment_raw"], "dv2": dv2, "dv3": dv3, "de": de,
         "bv": bv, "tot_tens": tot_tens,
         "c_ds_ratio": c / dt if dt > 0 else 0,
         "c_ds_limit": 0.003 / (0.003 + ecl) if ecl > 0 else 1.0,
@@ -905,10 +963,10 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
         "crack_s_note": "" if outer["n"] > 1 else "single bar: s = D (judgement, not AASHTO text)",
         "crack_f_t": crack_f_t, "crack_f_lim": 0.8 * fr, "crack_applies": crack_applies_v, "crack_ok": crack_ok,
         "fss_over_limit": fss_over_limit,
-        **ce.strict_crack_dc(crack_mode, fss_actual if crack_applies_v and s_As > 0 else None,
+        **ce.strict_crack_dc(crack_mode, fss_actual if crack_applies_v and s_As > 0 and not service_error else None,
                              fss_simp, s_bar, s_crack),
         "n_mod": n_mod, "nAs": nAs, "n_pt": n_pt, "nAps": nAps,
-        "c_cr": c_cr, "Icr": Icr, "c_serv": c_serv,
+        "c_cr": c_cr, "Icr": Icr, "c_serv": c_serv, "service_error": service_error,
         "M_serv": M_serv, "addlBM": addlBM, "fss": fss, "fps_serv": fps_serv,
         "eps_rb": eps_rb, "curv": curv, "Ieff": Ieff, "Ieff_basis": Ieff_basis, "Ieff_srv3": Ieff_srv3, "Ig": Ig,
         "serv_comp_face": s_face, "serv_ds": s_ds,
@@ -1046,8 +1104,9 @@ def compute_row_capacities_circ(I, pm_sag, pm_hog, Pu, Mu, Vu, Tu, Vp, Ms, Ps, d
         "Vn2_uncapped": sh["Vn2_uncapped"], "Vn2_capped": sh["Vn2_capped"],
         "Vn3_uncapped": sh["Vn3_uncapped"], "Vn3_capped": sh["Vn3_capped"],
         "crackStatus": crack_status, "crackS": fl["crack_s_bar"], "crackSlim": fl["s_crack"],
+        "serviceError": fl["service_error"],
         "crackApplies": fl["crack_applies"],
-        "crackFss": max(fl["fss"], 0.0) if fl["crack_applies"] else None,
+        "crackFss": max(fl["fss"], 0.0) if fl["crack_applies"] and not fl["service_error"] else None,
         "crackFssUsed": fl["fss_used"] if fl["crack_applies"] else None,
         "crackFssOver": fl["fss_over_limit"],
         **({"crackDC": fl["crackDC"], "crackGoverning": fl["crackGoverning"]} if "crackDC" in fl else {}),

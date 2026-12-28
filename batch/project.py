@@ -129,6 +129,8 @@ def state_from_form(form: dict, demand_rows: list[dict], units: dict) -> dict:
         "circ_bar2": js_parse_int(raw("circ_bar2")), "circ_n2": V("circ_n2"),
         "circ_bundle2": js_parse_int(raw("circ_bundle2")), "circ_Dr2": V("circ_Dr2"),
         "circ_trans_type": raw("circ_trans_type"), "circ_hoop_closure": raw("circ_hoop_closure"),
+        "circ_dv_method": raw("circ_dv_method") or "geometric",
+        "ri_dv_method": raw("ri_dv_method") or "moment",
         "circ_tie_legs": V("circ_tie_legs"), "circ_tie_bar": js_parse_int(raw("circ_tie_bar")),
     }
     rows = []

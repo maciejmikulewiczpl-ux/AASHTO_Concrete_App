@@ -316,10 +316,24 @@ class _Model:
             M += f * (yr - y)
         return N, M
 
+    def cracking_ea(self, k, y):
+        # Stay on the tensile side of the stress drop despite roundoff in forces().
+        return k * (y - self.yref) - self.cover_m.eps_cr + 1e-15
+
     def solve_ea(self, k, P):
         def g(ea):
             return self.forces(ea, k)[0] - P
         lo, hi = -0.01, 0.005
+        if isinstance(self.cover_m, NominalConcrete) and not self.cover_m.linear:
+            # Prefer the ascending compression branch and the intact tension branch
+            # while these can equilibrate the axial load.
+            peak = self.cover_m.eps0 - k * (self.yref - self.y_top)
+            if peak > lo and g(peak) >= 0:
+                hi = peak
+            if self.cover_m.tension:
+                intact = self.cracking_ea(k, self.y_bot)
+                if lo < intact < hi and g(intact) <= 0:
+                    lo = intact
         for _ in range(40):
             if g(lo) <= 0.0 <= g(hi):
                 break
@@ -508,9 +522,55 @@ def moment_curvature_section(raw_inputs, Ms=0.0, Ps=0.0, model="service", expect
         e_c, e_s = limits(mdl.solve_ea(k, P), k)
         return max(e_c / eps_cu, e_s / eps_su)
 
+    crack_events = {}
+    if not confined and tension and info.get("fr"):
+        # Track successive tension losses up to the initial peak. A sampled
+        # curve can miss this entire branch, especially on a circular section.
+        last_m = -math.inf
+        for y, _, _ in sorted(strips, reverse=True):
+            if y <= yref:
+                break
+
+            def at_cracking(k):
+                return mdl.forces(mdl.cracking_ea(k, y), k)[0] - P
+
+            upper = (cover_m.eps0 + cover_m.eps_cr) / (y - mdl.y_top)
+            if not at_cracking(0) < 0 <= at_cracking(upper):
+                break
+            k = _brentq(at_cracking, 0, upper, xtol=1e-16)
+            m = mdl.forces(mdl.cracking_ea(k, y), k)[1]
+            if m <= last_m:
+                break
+            crack_events[k] = y
+            last_m = m
+        ks = sorted(set(ks).union(crack_events))
+
+    def curve_state(k):
+        # Keep axial equilibrium between adjacent cracking strains rather than
+        # jumping to an alternative root with more cracked strips.
+        previous_y = None
+        for limit, y in crack_events.items():
+            if k == limit:
+                ea = mdl.cracking_ea(k, y)
+                return ea, mdl.forces(ea, k)[1]
+            if k < limit:
+                if previous_y is not None:
+                    lo = mdl.cracking_ea(k, y)
+                    hi = mdl.cracking_ea(k, previous_y) - 2e-15
+
+                    def residual(e):
+                        return mdl.forces(e, k)[0] - P
+
+                    if residual(lo) <= 0 <= residual(hi):
+                        ea = _brentq(residual, lo, hi, xtol=1e-14)
+                        return ea, mdl.forces(ea, k)[1]
+                break
+            previous_y = y
+        return mdl.state(k, P)
+
     for k in ks:
         try:
-            ea, m = mdl.state(k, P)
+            ea, m = curve_state(k)
         except RuntimeError:
             failure = "equilibrium lost"
             break
@@ -529,7 +589,7 @@ def moment_curvature_section(raw_inputs, Ms=0.0, Ps=0.0, model="service", expect
     phi_u, M_u = phi[-1], M[-1]
 
     def m_at(k):
-        return mdl.state(k, P)[1]
+        return curve_state(k)[1]
 
     def secant(k, m):
         EI = m / k if k > 0 else None
@@ -542,18 +602,9 @@ def moment_curvature_section(raw_inputs, Ms=0.0, Ps=0.0, model="service", expect
            "ultimate": {"M": M_u, "phi": phi_u, "failure": failure}}
 
     # Cracking (nominal with tension): extreme tension concrete fibre reaches eps_cr
-    if not confined and tension and info.get("fr"):
-        eps_cr = info["fr"] / Ec
-
-        def crack_margin(k):
-            ea = mdl.solve_ea(k, P)
-            return -(ea + k * (yref - mdl.y_bot)) - eps_cr
-        try:
-            if crack_margin(phi_u) > 0:
-                k_cr = _brentq(crack_margin, 1e-12, phi_u, xtol=1e-14)
-                out["cracking"] = secant(k_cr, m_at(k_cr))
-        except RuntimeError:
-            pass
+    k_cr = next(iter(crack_events), None)
+    if k_cr is not None and k_cr <= phi_u:
+        out["cracking"] = secant(k_cr, m_at(k_cr))
 
     # First yield: extreme tension steel at eps_y or extreme compression concrete at 0.002.
     # Seismic presets: first reinforcing bar yield only (SGS 8.5, SDC 5.3.6.3).
@@ -562,7 +613,9 @@ def moment_curvature_section(raw_inputs, Ms=0.0, Ps=0.0, model="service", expect
         return (e_s - eps_y) if preset else max(e_s - eps_y, e_c - 0.002)
     k_fy = None
     try:
-        if fy_margin(phi_u) >= 0:
+        if fy_margin(0.0) >= 0:
+            notes.append("First yield already reached under axial load alone.")
+        elif fy_margin(phi_u) >= 0:
             k_fy = _brentq(fy_margin, 1e-12, phi_u, xtol=1e-14)
             out["first_yield"] = secant(k_fy, m_at(k_fy))
         else:
@@ -593,7 +646,13 @@ def moment_curvature_section(raw_inputs, Ms=0.0, Ps=0.0, model="service", expect
             k_s = k_lo
         else:
             k_s = _brentq(lambda k: m_at(k) - Ma, k_lo, k_hi, xtol=1e-15)
-        out["service"] = secant(k_s, Ma)
+        ea_s, m_s = curve_state(k_s)
+        n_s, _ = mdl.forces(ea_s, k_s)
+        if (k_s <= 0 or abs(m_s - Ma) > 1e-6 * max(1, Ma)
+                or abs(n_s - P) > 1e-6 * max(1, abs(P))):
+            out["service_error"] = "No equilibrium at the requested service moment and axial load."
+        else:
+            out["service"] = secant(k_s, Ma)
         if k_fy and k_s > k_fy:
             notes.append("Service moment is beyond first yield.")
 
@@ -627,23 +686,30 @@ def service_strain_state(I, Ms, Ps):
     mdl = _Model(strips, bars, yref, cover_m, core_m, steel_fn)
     P, Ma = -Ps, abs(Ms)
     try:
-        if Ma < 1e-9:
-            k, ea, yielded = 0.0, mdl.solve_ea(0.0, P), False
+        m0 = mdl.state(0.0, P)[1]
+        if abs(Ma - m0) < 1e-9:
+            k = 0.0
         else:
-            k_hi, yielded = 1e-6, False
-            while mdl.state(k_hi, P)[1] < Ma:
-                k_hi *= 2.0
-                if k_hi > 1.0:
-                    yielded = True
+            direction = 1 if Ma > m0 else -1
+            bound = direction * 1e-6
+            bracketed = True
+            while direction * (mdl.state(bound, P)[1] - Ma) < 0:
+                bound *= 2.0
+                if abs(bound) > 1.0:
+                    if I.get("isCirc"):
+                        return None
+                    # Rect/I reports still use the legacy fully yielded limit state.
+                    bracketed = False
                     break
-            if yielded:
-                k = k_hi
-            else:
-                k = _brentq(lambda kk: mdl.state(kk, P)[1] - Ma, 0.0, k_hi, xtol=1e-15)
-            ea = mdl.solve_ea(k, P)
+            k = (_brentq(lambda kk: mdl.state(kk, P)[1] - Ma, min(0, bound), max(0, bound), xtol=1e-15)
+                 if bracketed else bound)
+        ea, m = mdl.state(k, P)
+        if I.get("isCirc") and abs(m - Ma) > 1e-6 * max(1, Ma):
+            return None
     except RuntimeError:
         return None
-    return {"c": (yref + ea / k) if k > 0 else None, "kappa": k, "yielded": yielded,
+    yielded = any(abs(ea + k * (yref - y)) >= steel_fn(n).eps_y for y, _, n, _ in bars)
+    return {"c": (yref + ea / k) if k else None, "kappa": k, "yielded": yielded,
             "eps": lambda d: -(ea + k * (yref - d))}
 
 

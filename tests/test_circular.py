@@ -30,6 +30,63 @@ def run(dem=None, **kw):
     return raw, calculate_all(raw, [dem or demand(Mu=4000, Vu=100, Ms=2000)], 0)
 
 
+@pytest.mark.parametrize("dp,share", [(5, 0), (18, 0.5), (31, 1)])
+def test_circular_depth_forces(dp, share):
+    _, res = run(nStrands=12, dp=dp, fpe=160, circ_dv_method="resultants")
+    f = res["flexure"]
+    ci = f["circ"]
+    assert f["dv_moment_raw"] == pytest.approx(f["Mn"] / (6 * 60 + share * ci["Tps"]))
+    tension = sum(max(b["F"], 0) for b in ci["flex_bars"]) + ci["Tps"]
+    assert f["dv_resultants_raw"] == pytest.approx(f["Mn"] / tension)
+    assert res["shear"]["dv"] == pytest.approx(max(f["Mn"] / tension, 0.72 * 36, 0.9 * f["de"]))
+
+
+def test_unbonded_circular_depth_does_not_assume_strain_compatibility():
+    raw = circ_inputs(nStrands=12, dp=29, fpe=160, pt_flags={"bonded": False})
+    fl = calculate_all(raw, [demand()], 0)["flexure"]
+    assert fl["dv_moment"] is None and fl["dv_resultants"] is None
+    with pytest.raises(ValueError, match="bonded tendons"):
+        calculate_all(dict(raw, circ_dv_method="resultants"), [demand()], 0)
+
+
+def test_circular_depth_selection_drives_each_row():
+    rows = [demand(Pu=p, Mu=m, Vu=100) for p, m in [(0, 4000), (-600, -4000)]]
+    raw = circ_inputs()
+    default = calculate_all(raw, rows, 0)
+    for i in range(2):
+        res = calculate_all(dict(raw, circ_dv_method="moment"), rows, i)
+        assert res["shear"]["dv"] == pytest.approx(27.2732433)
+        assert res["row_results"][i]["Vr2"] == pytest.approx(res["shear"]["Vr2"])
+        assert res["shear"]["Vr2"] > default["row_results"][i]["Vr2"]
+    with pytest.raises(ValueError, match="Unknown circular"):
+        run(circ_dv_method="invalid")
+
+
+@pytest.mark.parametrize("raw", [circ_inputs(), make_inputs()])
+def test_torsion_transverse_ceiling_is_row_local(raw):
+    rows = [demand(Tu=-4400), demand()]
+    high = calculate_all(dict(raw, fy_trans=80), rows, 0)
+    capped = calculate_all(dict(raw, fy_trans=75), rows, 0)
+    assert high["torsion"]["Tr"] == pytest.approx(capped["torsion"]["Tr"])
+    for key in ("Tr", "Vr1", "Vr2", "Vr3"):
+        assert high["row_results"][0][key] == pytest.approx(capped["row_results"][0][key])
+    assert high["row_results"][1]["Vr2"] > capped["row_results"][1]["Vr2"]
+
+
+@pytest.mark.parametrize("diameter", [40, 29.622, 27, 2])
+def test_inner_ring_must_clear_outer_and_radial_bundles(diameter):
+    with pytest.raises(ValueError, match="ring 2"):
+        run(ring2=True, n2=12, bar2=9, Dr2=diameter, bundle1=2, circ_orient1="radial")
+
+
+def test_odd_ring_crack_face_follows_service_not_strength():
+    for ms, ok in [(2300, False), (-2300, True)]:
+        rows = [demand(Mu=mu, Ms=ms) for mu in (-1000, 1000)]
+        a, b = calculate_all(circ_inputs(n1=9), rows, 0)["row_results"]
+        assert a["crackSlim"] == pytest.approx(b["crackSlim"])
+        assert a["crackStatus"] == b["crackStatus"] == ("OK" if ok else "NG")
+
+
 def strips(R, a, n=20000):
     """Numerical segment (depth a from top): area, centroid depth, I about centre."""
     A = Q = Ic = 0.0

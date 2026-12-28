@@ -10,9 +10,88 @@ contribution, PT impact on flexural capacity and phi.
 import copy
 import math
 import pytest
+import pt_engine
 
 from tests.fixtures import make_inputs, demand
 from calc_engine import calculate_all
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_resultant_depth_flanged_bonded_pt(reverse):
+    raw = make_inputs(secType="T-SECTION", h=60, b=36, bw_input=12,
+                      hf_top=6 if reverse else 4, hf_bot=4 if reverse else 6,
+                      d_top=3, nBars_top=4 if reverse else 0, barN_top=8,
+                      d_bot=57, nBars_bot=0 if reverse else 4, nStrands=12,
+                      dp=30, fpe=160, sectionClass="CIP_PT", ri_dv_method="resultants")
+    rows = [dict(demand(Pu=p, Mu=-10000 if reverse else 10000, Vu=600),
+                 dp=6 if reverse else 54) for p in (0, -600)]
+    # Both the mild steel and bonded strands reach their respective stress caps.
+    ts, tp = 3.16 * 60, 2.604 * raw["fpy"]
+    flange = 3.4 * 24 * 4
+    a = (ts + tp - flange) / (3.4 * 12)
+    yt = (ts * 57 + tp * 54) / (ts + tp)
+    yc = (flange * 2 + (ts + tp - flange) * a / 2) / (ts + tp)
+    for i in range(2):
+        res = calculate_all(raw, rows, i)
+        assert res["flexure"]["dv"] == pytest.approx(yt - yc)
+        assert res["row_results"][i]["Vr2"] == pytest.approx(res["shear"]["Vr2"])
+
+
+def test_rectangular_resultant_depth_minimum():
+    raw = make_inputs(h=36, b=18, d_bot=33, nBars_bot=8, barN_bot=11,
+                      nBars_top=0, ri_dv_method="resultants")
+    fl = calculate_all(raw, [demand(Mu=3000)], 0)["flexure"]
+    assert fl["dv_yt"] - fl["dv_yc"] < 0.9 * 33
+    assert fl["dv"] == pytest.approx(0.9 * 33)
+
+
+@pytest.mark.parametrize("n_top,d_top,compression", [(0, 3, 0), (2, 2, 37.2), (2, 3, 0)])
+@pytest.mark.parametrize("pu", [0, -600, 100])
+def test_flanged_pt_web_block_moment_and_shear(n_top, d_top, compression, pu):
+    raw = make_inputs(secType="T-SECTION", h=60, b=36, bw_input=12, hf_top=4, hf_bot=6,
+                      d_bot=57, barN_top=5, nBars_top=n_top, d_top=d_top,
+                      nStrands=12, dp=54, fpe=160, shN=6, s_shear=6, sectionClass="CIP_PT")
+    result = calculate_all(raw, [demand(Pu=pu, Mu=10000, Vu=600)], 0)
+    fl, row = result["flexure"], result["row_results"][0]
+    a = fl["a"]
+    assert a > 4
+    # Independent force and moment balance about the top fibre.
+    cf, cw = 3.4 * 24 * 4, 3.4 * 12 * a
+    ts, tp = 3.16 * 60, 2.604 * fl["fps_calc"]
+    assert cf + cw + compression == pytest.approx(ts + tp)
+    expected = ts * 57 + tp * 54 - cf * 2 - cw * a / 2 - compression * d_top
+    assert fl["Mn"] == pytest.approx(expected)
+    assert fl["breakdown_mn"]["steps"][-1]["result"] == pytest.approx(expected)
+    assert fl["dv"] == pytest.approx(expected / (ts + tp))
+    assert fl["dv"] < 60
+    assert row["Vr2"] == pytest.approx(result["shear"]["Vr2"])
+    assert row["Vr2"] < 600 and row["shearStatus"] == "NG"
+
+
+def test_flanged_pt_hogging_uses_row_tendon_depth():
+    raw = make_inputs(secType="T-SECTION", h=60, b=36, bw_input=12, hf_top=6, hf_bot=4,
+                      d_top=3, nBars_top=4, barN_top=8, nBars_bot=0,
+                      nStrands=12, dp=54, fpe=160, shN=6, s_shear=6, sectionClass="CIP_PT")
+    rows = [demand(Mu=10000), dict(demand(Pu=-600, Mu=-10000, Vu=600), dp=6)]
+    result = calculate_all(raw, rows, 1)
+    assert result["flexure"]["dv"] == pytest.approx(50.063788)
+    assert result["row_results"][1]["Vr2"] == pytest.approx(540.688906)
+    assert result["row_results"][1]["shearStatus"] == "NG"
+
+
+@pytest.mark.parametrize("end", ["left", "right"])
+def test_full_length_seating_and_shifted_profile(end):
+    spans = [dict(x_left=30, y_left=0, x_mid=80, y_mid=24, x_right=130, y_right=0)]
+    profile = pt_engine.build_tendon_profile(spans)
+    left, right = pt_engine.friction_loss(200, 0, .001, profile)
+    assert left[0] == right[-1] == 200
+    assert left[-1] == pytest.approx(200 * math.exp(-.1))
+    result = pt_engine.compute_full_profile(dict(spans=spans, fpj=200, mu=0, kappa=0,
+                                                 delta_set=.25, jack_end=end))
+    summary = result["loss_summary"]
+    assert summary["L_total_ft"] == summary[f"x_set_{end}_ft"] == 100
+    assert summary["total_angle_rad"] == pytest.approx(2 * math.atan(.08), abs=.00005)
+    assert summary["fp_avg_before_ES"] == pytest.approx(200 - .25 * 28500 / 1200, abs=.005)
 
 
 def _pt_inputs(**overrides):

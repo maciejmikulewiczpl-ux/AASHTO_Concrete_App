@@ -551,6 +551,61 @@ def _get_steel_rows(I, side, comp_face, h):
     return [{"d_cf": d_cf, "As": As_val}]
 
 
+def force_centroids(forces):
+    """Signed (force, depth) pairs at pure bending; tension is positive."""
+    tension = sum(f for f, _ in forces if f > 0)
+    compression = sum(-f for f, _ in forces if f < 0)
+    if min(tension, compression) <= 0 or abs(tension - compression) > 1e-7 * max(tension, compression):
+        return None
+    return (sum(f * d for f, d in forces if f > 0) / tension,
+            sum(-f * d for f, d in forces if f < 0) / compression)
+
+
+def _resultant_depth(I, face):
+    """Rect/I: solve nominal axial equilibrium at P=0 using the P-M material laws."""
+    h, b, bw = I["h"], I["b"], I["bw"]
+    hf, far = I["hf_top"], I["hf_bot"]
+    dp = I["dp"]
+    if face == "bottom":
+        hf, far = far, hf
+        if dp > 0:
+            dp = h - dp
+    if I["Aps"] and (not 0 < dp < h or not (I.get("pt_flags") or {}).get("bonded", True)):
+        raise ValueError("Resultant shear depth requires bonded tendons inside the section.")
+    layers = (_get_steel_rows(I, "bot", face, h) + _get_steel_rows(I, "top", face, h))
+    fy = fy_flex(I)
+    lo, hi = 0.0, h / I["beta1"]
+    for _ in range(55):
+        c = (lo + hi) / 2
+        a = I["beta1"] * c
+        stress = I["alpha1"] * I["fc"]
+        if I["isRect"]:
+            forces = [(-stress * b * a, a / 2)]
+        else:
+            near_depth = min(a, hf)
+            far_depth = max(0, a - (h - far))
+            forces = [(-stress * bw * a, a / 2),
+                      (-stress * (b - bw) * near_depth, near_depth / 2),
+                      (-stress * (b - bw) * far_depth, a - far_depth / 2)]
+        for layer in layers:
+            d = layer["d_cf"]
+            fs = max(-fy, min(fy, I["Es"] * 0.003 * (d - c) / c))
+            forces.append((layer["As"] * fs, d))
+        if I["Aps"]:
+            fps = I["fpe"] + I["Ept"] * 0.003 * (dp - c) / c
+            forces.append((I["Aps"] * max(-I["fpy"], min(I["fpy"], fps)), dp))
+        if sum(f for f, _ in forces) > 0:
+            lo = c
+        else:
+            hi = c
+    centers = force_centroids(forces)
+    if not centers or not 0 <= centers[1] < centers[0] <= h:
+        raise ValueError("No valid pure-bending force resultants for shear depth. Check the reinforcement.")
+    yt, yc = centers
+    return {"dv_method": "resultants", "dv_yt": yt, "dv_yc": yc,
+            "dv_resultants": max(yt - yc, 0.9 * yt, 0.72 * h)}
+
+
 def build_pm_curve(I, comp_face="top"):
     """Build factored P-M interaction diagram data (40-point sweep).
     Supports multiple reinforcement rows per face.
@@ -1830,11 +1885,12 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
         mn_breakdown.add(f"Cw = α₁·fc·bw·a",
                         f"= {fmt_num(alpha1, 3)}·{fmt_num(fc, 1)}·{fmt_num(bw, 1)}·{fmt_num(a, 3)}", Cw, "kip")
         
-        Mn = (Cf * (ds - hf / 2) + Cw * (ds - a / 2)
+        # Take moments about the web block centroid: Cw has zero arm.
+        Mn = (As * fy_long * (ds - a / 2) + Cf * (a - hf) / 2
               + (Aps_tens * fps_calc * (dp - a / 2) if Aps_tens > 0 else 0)
               + (As_comp * fs_comp * (a / 2 - d_s_comp) if comp_steel_yields and As_comp > 0 else 0))
-        mn_breakdown.add(f"Mn = Cf·(ds−hf/2) + Cw·(ds−a/2)" + (f" + Aps·fps·(dp−a/2)" if Aps_tens > 0 else "") + (f" + A's·f's·(a/2−d's)" if comp_steel_yields and As_comp > 0 else ""),
-                        f"= {fmt_num(Cf, 1)}·({fmt_num(ds, 2)}−{fmt_num(hf/2, 2)}) + {fmt_num(Cw, 1)}·({fmt_num(ds, 2)}−{fmt_num(a/2, 2)})"
+        mn_breakdown.add("Mn = As·fy_long·(ds−a/2) + Cf·(a−hf)/2" + (" + Aps·fps·(dp−a/2)" if Aps_tens > 0 else "") + (" + A's·f's·(a/2−d's)" if comp_steel_yields and As_comp > 0 else ""),
+                        f"= {fmt_num(As*fy_long, 1)}·({fmt_num(ds, 2)}−{fmt_num(a/2, 2)}) + {fmt_num(Cf, 1)}·({fmt_num(a, 2)}−{fmt_num(hf, 2)})/2"
                         + (f" + {fmt_num(Aps_tens*fps_calc, 1)}·({fmt_num(dp, 2)}−{fmt_num(a/2, 2)})" if Aps_tens > 0 else "")
                         + (f" + {fmt_num(As_comp*fs_comp, 1)}·({fmt_num(a/2, 2)}−{fmt_num(d_s_comp, 2)})" if comp_steel_yields and As_comp > 0 else ""),
                         Mn, "kip-in")
@@ -1897,6 +1953,13 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
         de = ds
     dv3 = 0.9 * de
     dv = max(dv1, dv2, dv3)
+    depth_info = {}
+    if I.get("ri_dv_method", "moment") not in ("moment", "resultants"):
+        raise ValueError("Unknown rectangular/I-section shear depth method.")
+    if I.get("ri_dv_method") == "resultants":
+        depth_info = _resultant_depth(I, comp_face)
+        depth_info["dv_moment"] = dv
+        dv = depth_info["dv_resultants"]
 
     # ── P-M Interaction Diagram ──
     pm_curve = build_pm_curve(I, comp_face)
@@ -2183,7 +2246,7 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
 
     # Ieff — BDS-10 Table 5.6.3.5.2a-1 (Bischoff & Scanlon); Mcr = fr*Ig/yt, Eq. 5.6.3.5.2a-1
     Mcr_serv = fr * Ig / yt_serv if yt_serv > 0 else 0
-    Ma = abs(M_total_serv) if abs(M_total_serv) > 0 else 1e-10
+    Ma = M_serv  # Applied moment, not the moment transferred to the cracked neutral axis.
     Ieff = ieff_table(Ma, Mcr_serv, Ig, Icr)
     Ieff, Ieff_basis, Ieff_srv3 = ieff_with_prestress(I, Ms, Ps, Ig, Ieff)
 
@@ -2210,6 +2273,7 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
 
     return {
         # Core results
+        **depth_info,
         "c": c, "a": a, "beta1": beta1, "alpha1": alpha1, "dt": dt, "eps_t": eps_t,
         "sec_status": sec_status, "phi_f": phi_f, "fps_calc": fps_calc,
         "Mn": Mn, "Mr": Mr, "Mr_atPu": Mr_atPu,
@@ -2633,11 +2697,18 @@ def compute_torsion_threshold(I, Tu):
 
 # ─── Shear ──────────────────────────────────────────────────────────
 
+def _torsion_yield(fy, Es):
+    # BDS-10 5.7.2.7: the higher shear-only allowance excludes concurrent torsion.
+    return min(fy, 75.0, 0.0035 * Es) if fy > 60 else fy
+
+
 def do_shear(I, flex, Pu, Mu, Vu, Tu, Vp, tors_info=None):
     """Compute shear capacity (3 methods). Returns dict of all results.
     tors_info: dict from compute_torsion_threshold with consider, Ao, ph."""
     fc, fy_long, Es, Ept = I["fc"], I["fy_long"], I["Es"], I["Ept"]
     fy_trans = I["fy_trans"]
+    if Tu:
+        fy_trans = _torsion_yield(fy_trans, Es)
     fpu, ecl, ag, lam = I["fpu"], I["ecl"], I["ag"], I["lam"]
     phi_v = I["phi_v"]
     is_rect, b, h, bw = I["isRect"], I["b"], I["h"], I["bw"]
@@ -3173,6 +3244,8 @@ def do_torsion(I, flex, shear, Pu, Mu, Vu, Tu, Vp):
     """
     fc, fy_long, lam, phi_v = I["fc"], I["fy_long"], I["lam"], I["phi_v"]
     fy_trans = I["fy_trans"]
+    if Tu:
+        fy_trans = _torsion_yield(fy_trans, I["Es"])
     is_rect, b, h, bw, cover = I["isRect"], I["b"], I["h"], I["bw"], I["cover"]
     hf_top, hf_bot = I["hf_top"], I["hf_bot"]
     ds = flex["ds"]
@@ -3356,6 +3429,8 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
     """
     fc, fy_long, Es, Ept = I["fc"], fy_flex(I), I["Es"], I["Ept"]
     fy_trans = I["fy_trans"]
+    if Tu:
+        fy_trans = _torsion_yield(fy_trans, Es)
     fpu, fpy, ecl = I["fpu"], I["fpy"], I["ecl"]
     alpha1, beta1, k_pt, etl = I["alpha1"], I["beta1"], I["k_pt"], I["etl"]
     is_rect, b, h, bw = I["isRect"], I["b"], I["h"], I["bw"]
@@ -3411,6 +3486,24 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
         c = 0.01
     a = c * beta1
 
+    # For flanged PT, the lever arm comes from pure bending, not the extra
+    # compression required to equilibrate Pu. Keep Pu for the demand checks.
+    if not is_rect and Aps > 0 and dp > 0 and hf > 0 and c_denom > 0:
+        tension = As * fy_long + Aps * fpu
+        trial = (tension - As_comp * fy_long) / c_denom
+        include_comp = trial >= 3 * d_s_comp and I["fy_long"] <= 60
+        if include_comp:
+            tension -= As_comp * fy_long
+        pure_c = tension / c_denom
+        if a > hf or pure_c * beta1 > hf:
+            if pure_c * beta1 > hf:
+                pure_c = (tension - alpha1 * fc * (b - bw) * hf) / (
+                    alpha1 * fc * beta1 * bw + k_pt * Aps * fpu / dp)
+            if 0 < pure_c <= dp:
+                c, a = pure_c, pure_c * beta1
+                if not include_comp:
+                    As_comp = 0
+
     # PT-in-compression-zone check (AASHTO: Aps = tension-side PT only)
     pt_in_compression = (Aps > 0 and dp > 0 and dp < c)
     if pt_in_compression:
@@ -3437,8 +3530,9 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
     else:
         Cf = alpha1 * fc * (b - bw) * hf
         Cw = alpha1 * fc * bw * a
+        # Here moments are about ds, so the tendon arm is dp - ds.
         Mn = (Cf * (ds - hf / 2) + Cw * (ds - a / 2)
-              + (Aps_tens * fps_calc * (dp - a / 2) if Aps_tens > 0 else 0)
+              + (Aps_tens * fps_calc * (dp - ds) if Aps_tens > 0 else 0)
               + (As_comp * fy_long * (ds - d_s_comp) if As_comp > 0 else 0))
 
     tot_tens = As * fy_long + (Aps_tens * fps_calc if Aps_tens > 0 else 0)
@@ -3449,6 +3543,8 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
     else:
         de_row = ds
     dv = max(Mn / tot_tens if tot_tens > 0 else 0, 0.72 * h, 0.9 * de_row)
+    if I.get("ri_dv_method") == "resultants":
+        dv = _resultant_depth(I, "top" if Mu >= 0 else "bottom")["dv_resultants"]
 
     # Shear common
     fpo = 0.7 * fpu

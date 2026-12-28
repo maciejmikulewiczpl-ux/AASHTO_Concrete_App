@@ -61,6 +61,8 @@ XLSX_RESULT_SOURCES = (
     "calc.input_row", "calc.status", "calc.message",
     "calc.Pu", "calc.Mu", "calc.phi_Pu", "calc.Mn_Pu", "row.Mr", "calc.dc_M", "meta.dc_limit_flex",
     "calc.Vu", "calc.Vc", "calc.Vs", "calc.Vr", "calc.dc_V",
+    "calc.dv_method", "res.shear.dv", "res.flexure.dv_geometric",
+    "calc.dv_moment", "res.flexure.dv_resultants",
     "calc.Tu", "calc.Tr", "calc.dc_T",
     "calc.Ps", "calc.Ms", "row.crackApplies", "row.crackFss", "row.crackFssUsed", "row.crackFssOver",
     "row.crackS", "row.crackSlim",

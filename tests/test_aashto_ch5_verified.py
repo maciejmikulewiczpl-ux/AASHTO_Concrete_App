@@ -122,6 +122,29 @@ def test_ie1_table_5_6_3_5_2a_1_hand_values():
     assert ieff_table(1e9, Mcr, Ig, Icr) == pytest.approx(Icr, rel=1e-6)
 
 
+@pytest.mark.parametrize("section", ["RECTANGULAR", "T-SECTION", "CIRCULAR"])
+def test_table_inertia_uses_applied_moment_not_axial_offset(section):
+    from tests.test_circular import circ_inputs
+
+    if section == "CIRCULAR":
+        raw = circ_inputs()
+    else:
+        raw = make_inputs(secType=section, b=36, h=36, nBars_top=4, barN_top=8,
+                          **(dict(bw_input=12, hf_top=4, hf_bot=4) if section == "T-SECTION" else {}))
+
+    def flex(ms, ps):
+        return calculate_all(raw, [demand(Ms=ms, Ps=ps)], 0)["flexure"]
+
+    axial = flex(0, -600)
+    assert axial["Ieff"] == axial["Ig"]
+    for ms in (-4000, 4000):
+        bending = flex(ms, 0)
+        combined = flex(ms, -200)
+        assert combined["Ieff"] == pytest.approx(bending["Ieff"])
+        assert combined["Ieff"] < combined["Ig"]
+        assert combined["fss"] < bending["fss"]
+
+
 def test_ie1_engine_uses_table_with_eq_5_6_3_5_2a_1_mcr():
     import math
     for Ms in (100.0, 1500.0, 3000.0, 9000.0):
