@@ -29,6 +29,32 @@ from tests.fixtures import (
 from calc_engine import BARS, calculate_all
 
 
+def test_concurrent_shear_reserves_duct_reduced_steel():
+    raw = make_inputs(b=18, h=40, nBars_bot=5, barN_bot=9, d_bot=36, shN=5, s_shear=6,
+                      ductDia=4, nStrands=6, dp=28, fpe=160, sectionClass="CIP_PT")
+    d = demand(Mu=1500, Vu=245, Tu=700)
+    r = calculate_all(raw, [d], 0)
+    t, sh = r["torsion"], r["shear"]
+    share = (245 / 0.9 - sh["Vc2"]) / sh["Vs2"]
+    assert t["At_s_avail"] == pytest.approx((1 - share) * .31 / 6)
+    assert t["Tr"] == pytest.approx(496.80875)
+    assert not t["comb_reinf_ok"] and r["row_results"][0]["Tr"] == pytest.approx(t["Tr"])
+    raw["factor_overrides"] = {"lambda_duct_f": 1.0}
+    override = calculate_all(raw, [d], 0)
+    assert override["row_results"][0]["Tr"] == pytest.approx(override["torsion"]["Tr"])
+
+
+def test_dedicated_loops_only_supply_torsion():
+    raw = make_inputs(nBars_bot=6, barN_bot=9, shN=4, s_shear=12)
+    d = demand(Tu=3000)
+    base = calculate_all(raw, [d], 0)
+    raw.update(at_add_bar_N=5, s_at_add=6)
+    extra = calculate_all(raw, [d], 0)
+    assert not base["torsion"]["comb_reinf_ok"] and extra["torsion"]["comb_reinf_ok"]
+    assert base["shear"]["Vs2"] == extra["shear"]["Vs2"]
+    assert not calculate_all(raw, [demand(Tu=3000, Vu=900)], 0)["torsion"]["comb_reinf_ok"]
+
+
 SHEAR_SECTIONS = [
     "Rect_TopBot_Sym",
     "Rect_TopBot_Asym",

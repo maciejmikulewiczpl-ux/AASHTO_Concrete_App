@@ -95,7 +95,7 @@ def _calc_fields(res, rr, mp, demand, method, status_parts, limit=None):
             "dc_M": "inf" if rr.get("pmOutside") else
                     _dc(demand["Mu"], abs(rr["Mr"]) if rr.get("Mr") is not None else None),
             "dc_V": _dc(demand["Vu"], vr),
-            "dc_T": _dc(demand["Tu"], rr.get("Tr")),
+            "dc_T": _dc(demand["Tu"], rr.get("Tr")) if rr["torsionConsider"] else None,
             "dc_crack": _crack_dc(rr),
             "Pu": demand["Pu"], "Mu": demand["Mu"], "Vu": demand["Vu"], "Tu": demand["Tu"], "Tr": rr.get("Tr"),
             "Ps": demand["Ps"], "Ms": demand["Ms"]}

@@ -3363,7 +3363,7 @@ function renderExtremeRow(n, cap, d){
   setDC(n,'xM',d.Mu,cap.Mr);
   if(cap.pmOutside) set('dc_xM_'+n,'\u221E','dc-fail','(Pu, Mu) lies beyond the opposite side of the P-M diagram');
   setDC(n,'xV',d.Vu,Vr);
-  setDC(n,'xT',d.Tu,cap.Tr);
+  setTorsionDC(n,'xT',d.Tu,cap);
   const ld=cap['long_dc_'+k];
   set('dc_xlong_'+n,ld!=null?ld.toFixed(2):'\u2014',ld==null?'dc-na':(ld<=1?'dc-ok':'dc-fail'));
   set('st_xflex_'+n,cap.flexStatus,cap.flexStatus==='OK'?'dc-ok':'dc-fail',cap.pmOutside?'NG: (Pu, Mu) beyond the opposite side of the P-M diagram':'');
@@ -5345,7 +5345,7 @@ function runAllCalculations(){
           setDC(n,'M',demandRows[i].Mu,cap.Mr);
           { const dcM=document.getElementById('dc_M_'+n); if(dcM){ dcM.title=cap.pmOutside?'(Pu, Mu) lies beyond the opposite side of the P-M diagram (e.g. axial tension with unequal top / bottom steel): not resisted even with a smaller moment.':''; if(cap.pmOutside){ dcM.textContent='\u221E'; dcM.classList.remove('dc-pass','dc-ok','dc-na','dc-warn'); dcM.classList.add('dc-fail'); } } }
           setDCShear(n,demandRows[i].Vu,cap.Vr1,cap.Vr2,cap.Vr3);
-          setDC(n,'T',demandRows[i].Tu,cap.Tr);
+          setTorsionDC(n,'T',demandRows[i].Tu,cap);
           const stCrack=document.getElementById('st_crack_'+n);
           const stFlex=document.getElementById('st_flex_'+n);
           const stShear=document.getElementById('st_shear_'+n);
@@ -6431,6 +6431,20 @@ function renderShear(sh,inp,dem,fl){
   document.getElementById('shearParams').innerHTML=o;
 }
 
+function setTorsionDC(n,type,tu,cap){
+  if(cap.torsionConsider) setDC(n,type,tu,cap.Tr);
+  else setDC(n,type,0,0);
+}
+function torsionAllocation(tor,row){
+  const unit='in&sup2;/in';
+  let out=row('All shear legs / s',F(tor.Av_s_all_legs,5),unit);
+  out+=row('Shear demand / s (all legs)',F(tor.Av_s_shear,5),unit);
+  out+=row('External legs / s',F(tor.Av_ext_s,5),unit);
+  out+=row('External share of shear demand / s',F(tor.Av_s_external_demand,5),unit);
+  out+=row('Available per closed leg after shear / s',F(tor.At_s_avail,5),unit);
+  out+=row('Dedicated torsion loops / s (per leg)',F(tor.At_s_additional,5),unit);
+  return out+row('Design A<sub>t</sub>/s including dedicated loops',F(tor.At_s_design,5),unit);
+}
 function renderTorsion(tor,inp,dem){
   const Tu=dem.Tu, Vu=dem.Vu;
   const phi_v=V('phi_v');
@@ -6452,16 +6466,21 @@ function renderTorsion(tor,inp,dem){
 
   o='';
   o+=SH('Torsion Capacity (5.7.3.6.2)');
+  if(tor.Av_s_total!=null) o+=torsionAllocation(tor,R);
+  else {
   o+=R('A<sub>v</sub>/s provided (shear stirrups)',F(tor.Av_s_prov,5),'in&sup2;/in');
   o+=R('A<sub>v</sub>/s required for shear',F(tor.Av_s_shear,5),'in&sup2;/in');
   const shearUtil = tor.Av_s_prov>0 ? (tor.Av_s_shear/tor.Av_s_prov*100) : 0;
   o+=R('Shear utilization',F(shearUtil,1)+'%');
   o+=R('Available A<sub>t</sub>/s per leg = (A<sub>v</sub>/s<sub>prov</sub> &minus; A<sub>v</sub>/s<sub>shear</sub>)/2',F(tor.At_s_avail,5),'in&sup2;/in');
+  }
   o+=R('&theta; (from GP)',F(tor.theta,2),'&deg;');
+  if(tor.Av_s_total!=null) o+=R('T<sub>n</sub> using design A<sub>t</sub>/s',F(tor.Tn,1),'kip-in');
+  else
   o+=R('T<sub>n</sub> = 2A<sub>o</sub>(A<sub>t</sub>/s)<sub>avail</sub>f<sub>y</sub>cot&theta;&lambda;<sub>duct</sub> <small>(5.7.3.6.2-1)</small>',F(tor.Tn,1),'kip-in');
   o+=R('<b>T<sub>r</sub> = &phi;T<sub>n</sub></b>',F(tor.Tr,1),'kip-in');
   o+=R('T<sub>u</sub>',F(Tu,1),'kip-in');
-  o+=R('T<sub>r</sub> &ge; T<sub>u</sub>',BG(tor.Tr>=Math.abs(Tu)));
+  o+=R('T<sub>r</sub> &ge; |T<sub>u</sub>|',tor.consider?BG(tor.Tr>=Math.abs(Tu)):'Not required');
   document.getElementById('torsionCapacity').innerHTML=o;
 
   o=SH('Interaction Check');
@@ -6474,6 +6493,8 @@ function renderTorsion(tor,inp,dem){
   o+=R('A<sub>v</sub>/s for shear',F(tor.Av_s_shear,5),'in&sup2;/in');
   o+=R('2A<sub>t</sub>/s for torsion',F(2*tor.At_s_tors,5),'in&sup2;/in');
   o+=R('Combined A<sub>v</sub>/s required',F(tor.Av_s_comb,5),'in&sup2;/in');
+  if(tor.Av_s_total!=null) o+=R('Total provided including dedicated loops',F(tor.Av_s_total,5),'in&sup2;/in');
+  else
   o+=R('A<sub>v</sub>/s provided',F(tor.Av_s_prov,5),'in&sup2;/in');
   o+=R('Combined reinf. adequate?',BG(tor.comb_reinf_ok));
   document.getElementById('combinedShearTorsion').innerHTML=o;
@@ -8455,6 +8476,10 @@ function generateReport(){
   if(ck('rpt_torsion')){
     h2+=`<h2>12 &mdash; Torsion Capacity &amp; Details ${RREF('AASHTO 5.7.3.6')}</h2>`;
     h2+=`<h3>12.1 Torsional Resistance ${RREF('5.7.3.6.2')}</h3>`;
+    if(tor.Av_s_total!=null){
+      h2+=torsionAllocation(tor,RR);
+      h2+=REQ('T<sub>n</sub> = 2A<sub>o</sub>(A<sub>t</sub>/s)<sub>design</sub> f<sub>y</sub> cot&theta; &lambda;<sub>duct</sub>');
+    } else {
     h2+=`<div class="rpt-note">Per C5.7.3.6.2, the same stirrups resist both shear and torsion. The torsional resistance T<sub>n</sub> is based on the stirrup capacity remaining after shear demand is met.</div>`;
     h2+=REQ("T<sub>n</sub> = 2A<sub>o</sub>&middot;(A<sub>t</sub>/s)<sub>avail</sub>&middot;f<sub>y</sub>&middot;cot&theta;&middot;&lambda;<sub>duct</sub> &nbsp; "+RREF('5.7.3.6.2-1'));
     h2+=RR('A<sub>v</sub>/s provided (shear stirrups)',F(tor.Av_s_prov,5),'in&sup2;/in');
@@ -8462,13 +8487,15 @@ function generateReport(){
     const shearUtilRpt=tor.Av_s_prov>0?(tor.Av_s_shear/tor.Av_s_prov*100):0;
     h2+=RR('Shear utilization of stirrups',F(shearUtilRpt,1),'%');
     h2+=REQ("(A<sub>t</sub>/s)<sub>avail</sub> = (A<sub>v</sub>/s<sub>prov</sub> &minus; A<sub>v</sub>/s<sub>shear</sub>) / 2 = ("+F(tor.Av_s_prov,5)+" &minus; "+F(tor.Av_s_shear,5)+") / 2 = "+F(tor.At_s_avail,5)+" in&sup2;/in");
+    }
     h2+=RR('A<sub>o</sub> (shear flow area)',F(tor.Ao,2),'in&sup2;');
     h2+=RR('&theta; (from GP method)',F(tor.theta,2),'&deg;');
     h2+=RR('&lambda;<sub>duct</sub>',F(sh.lambda_duct,4));
     h2+=RR('T<sub>n</sub>',F(tor.Tn,1),'kip-in');
     h2+=RR('<b>T<sub>r</sub> = &phi;T<sub>n</sub></b>','<b>'+F(tor.Tr,1)+'</b>','kip-in');
     h2+=RR('T<sub>u</sub> (demand)',F(Math.abs(Tu),1),'kip-in');
-    h2+=RR('T<sub>r</sub> &ge; T<sub>u</sub>',RCHK(tor.Tr>=Math.abs(Tu),'D/C = '+F(Math.abs(Tu)/(tor.Tr||1),3),'D/C = '+F(Math.abs(Tu)/(tor.Tr||1),3)));
+    const torqueDC=tor.Tr>0?'D/C = '+F(Math.abs(Tu)/tor.Tr,3):'D/C = &infin;';
+    h2+=RR('T<sub>r</sub> &ge; |T<sub>u</sub>|',tor.consider?RCHK(tor.Tr>=Math.abs(Tu),torqueDC,torqueDC):'Not required');
     h2+=renderDetailedBreakdown(tor.breakdown_torsion_tcr, showDetails);
     h2+=renderDetailedBreakdown(tor.breakdown_torsion_tn, showDetails);
     h2+=`<h3>12.2 Combined Shear + Torsion Stress <small>(supplementary check &mdash; not an AASHTO LRFD equation)</small></h3>`;
@@ -8481,13 +8508,19 @@ function generateReport(){
     h2+=RR('Combined check',RCHK(tor.comb_ok));
     h2+=`<h3>12.3 Transverse Reinforcement ${RREF('5.7.3.6.2')}</h3>`;
     h2+=`<div class="rpt-note">Combined transverse reinforcement demand: shear stirrups (A<sub>v</sub>/s) plus torsion stirrups (2A<sub>t</sub>/s).</div>`;
+    if(sh.lambda_duct!==1) h2+=REQ('A<sub>v</sub>/s = V<sub>steel</sub> / (f<sub>y</sub>d<sub>v</sub> cot&theta; &lambda;<sub>duct</sub>)');
+    else
     h2+=REQ("(A<sub>v</sub>/s)<sub>req'd</sub> = V<sub>steel</sub>/(f<sub>y</sub>d<sub>v</sub>cot&theta;) &nbsp; "+RREF('from 5.7.3.3-4'));
     h2+=RR('A<sub>v</sub>/s for shear',F(tor.Av_s_shear,5),'in&sup2;/in');
+    if(sh.lambda_duct!==1) h2+=REQ('A<sub>t</sub>/s = |T<sub>u</sub>| / (&phi;2A<sub>o</sub>f<sub>y</sub> cot&theta; &lambda;<sub>duct</sub>)');
+    else
     h2+=REQ("(A<sub>t</sub>/s)<sub>req'd</sub> = T<sub>u</sub>/(&phi;2A<sub>o</sub>f<sub>y</sub>cot&theta;) &nbsp; "+RREF('5.7.3.6.2-1'));
     h2+=RR('A<sub>t</sub>/s required for torsion',F(tor.At_s_tors,5),'in&sup2;/in');
     h2+=RR('2A<sub>t</sub>/s for torsion',F(2*tor.At_s_tors,5),'in&sup2;/in');
     h2+=REQ("(A<sub>v</sub>/s)<sub>comb</sub> = A<sub>v</sub>/s + 2A<sub>t</sub>/s = "+F(tor.Av_s_shear,5)+" + "+F(2*tor.At_s_tors,5)+" = "+F(tor.Av_s_comb,5)+" in&sup2;/in");
     h2+=RR('Combined required',F(tor.Av_s_comb,5),'in&sup2;/in');
+    if(tor.Av_s_total!=null) h2+=RR('Total provided including dedicated loops',F(tor.Av_s_total,5),'in&sup2;/in');
+    else
     h2+=RR('Provided',F(tor.Av_s_prov,5),'in&sup2;/in');
     h2+=RR('Adequate?',RCHK(tor.comb_reinf_ok));
     h2+=RR('Min transverse = 0.0316&middot;&lambda;&middot;&radic;f\'<sub>c</sub>&middot;b<sub>v</sub>&middot;s/f<sub>y</sub>',F(tor.min_trans,4),'in&sup2;');

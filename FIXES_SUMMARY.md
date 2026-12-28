@@ -1,5 +1,11 @@
 # AASHTO Concrete App - Recent Fixes & Testing Guide
 
+## Concurrent shear and torsion — 2026-12-28 (R10)
+
+Reserve shear steel using the same duct-reduced resistance as the general procedure, including the row's factor override. Only the remaining external closed legs and dedicated closed loops resist torque. Dedicated loops cannot cover a shear deficit. The app and Excel omit torsion D/C at or below the consideration threshold. Above it, zero resistance is NG and Excel shows `inf` instead of an empty numeric cell. Run Full again to refresh governing cases.
+
+The 180-case baseline was compared against the R8 checkpoint before refresh. All 76 changed cases differed only in torsion results, allocation fields or their breakdowns. No longitudinal acceptance checks were added.
+
 ## PT transfer and service stresses — 2026-12-28 (R8)
 
 Temporary rows interpolate local prestress after seating and elastic shortening but before long-term losses. Enter the station for a varying profile. Summary-only inputs retain the supplied section stress. The uncracked concrete limits are checked independently at both fibres. If the face opposite the service moment tension face exceeds 0.8fr, the separate spacing check requires review; the moment-side spacing calculation cannot establish compliance on that face.

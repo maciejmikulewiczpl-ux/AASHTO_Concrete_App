@@ -224,7 +224,7 @@ def test_governing_rows_per_group_ties_ng_and_inf():
 
 
 GOV_ROWS = [row(**RECT, Tu=0), row(section_id="B1", Mu=500, Vu=90), row(section_id="B1", Mu=100, Vu=5),
-            row(section_id="B1", Mu=100, Vu=5, Tu=60), row(**dict(CIRC, Mu=2000))]
+            row(section_id="B1", Mu=100, Vu=5, Tu=200), row(**dict(CIRC, Mu=2000))]
 
 
 def _gov_run(tmp_path, mode, groups=None):

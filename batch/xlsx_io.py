@@ -143,7 +143,7 @@ INSTRUCTIONS = [
     "Notes",
     "- Flexure: Mr = φ·Mn at the row's axial load Pu (from the P-M interaction curve, as the app's demand",
     "  table shows); D/C flexure = |Mu| / Mr. Mn at Pu = Mr / φ. Pu: compression negative. D/C shear = |Vu| / Vr,",
-    "  D/C torsion = |Tu| / Tr.",
+    "  D/C torsion = |Tu| / Tr when torsion must be considered; blank below or at threshold, inf at zero resistance.",
     "- Crack control (Art. 5.6.7): D/C crack = bar spacing s / s,max at the row's Ps, Ms. 'Crack check applies'",
     "  is FALSE (D/C crack, s,max blank) when the tension under Ps, Ms is at most 0.8·fr (every mode). 'fss calc.'",
     "  = steel stress from the cracked section under Ps, Ms; 'fss for s,max' depends on Settings 'Crack-control",
@@ -1242,7 +1242,7 @@ def write_results(path: str, lines: list[list[str]], meta: list | None = None, n
             cell.border = BOX
             if v == "":
                 continue
-            if kind != "text":
+            if kind != "text" and v != "inf":
                 try:
                     v = float(v)
                 except ValueError:

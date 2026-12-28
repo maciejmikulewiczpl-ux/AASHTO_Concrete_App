@@ -3305,16 +3305,20 @@ def do_torsion(I, flex, shear, Pu, Mu, Vu, Tu, Vp):
     cott = 1 / math.tan(thr) if thr > 0 else 0
 
     lambda_duct = shear["lambda_duct"]
+    if lambda_duct <= 0:
+        raise ValueError("The duct reduction factor must be positive.")
 
     # Available stirrup capacity for torsion (C5.7.3.6.2)
     # Only 2 external legs of stirrups form closed loop for torsion; interior legs resist shear only
     V_steel = max(abs(Vu) / phi_v - Vc_gp - Vp, 0) if phi_v > 0 else 0
-    Av_s_shear = V_steel / (fy_trans * dv * cott) if (fy_trans * dv * cott) > 0 else 0
+    Av_s_shear = V_steel / (fy_trans * dv * cott * lambda_duct) if (fy_trans * dv * cott) > 0 else 0
 
     # Only 2 external legs available for torsion (St. Venant shear flows on outer perimeter)
     shBar_a = I["shBar_a"]
     shear_legs_val = max(I.get("shear_legs", 1), 1)
     Av_ext_s = 2 * shBar_a / s_shear if s_shear > 0 else 0  # 2 external legs capacity
+    if I.get("shear_legs", 0) < 2:
+        Av_ext_s = 0
     Av_s_shear_ext = Av_s_shear * (2 / shear_legs_val)  # shear demand from external legs
     At_s_avail = max(Av_ext_s - Av_s_shear_ext, 0) / 2  # available per leg after shear demand
     if I.get("isCirc") and I.get("circ_spiral"):
@@ -3378,9 +3382,11 @@ def do_torsion(I, flex, shear, Pu, Mu, Vu, Tu, Vp):
     comb_ok = comb_stress <= comb_lim
 
     V_steel_dup = V_steel  # already computed above
-    At_s_tors = abs(Tu) / (phi_v * 2 * Ao * fy_trans * cott) if consider and (phi_v * 2 * Ao * fy_trans * cott) > 0 else 0
+    At_s_tors = abs(Tu) / (phi_v * 2 * Ao * fy_trans * cott * lambda_duct) if consider and (phi_v * 2 * Ao * fy_trans * cott) > 0 else 0
     Av_s_comb = Av_s_shear + 2 * At_s_tors
-    comb_reinf_ok = Av_ext_s >= Av_s_comb
+    # Dedicated loops cannot cover a shear deficit; interior legs cannot carry torsion.
+    shear_provided = Av / s_shear if s_shear > 0 else 0
+    comb_reinf_ok = shear_provided >= Av_s_shear and (not consider or Tr >= abs(Tu))
     if I.get("isCirc") and I.get("circ_spiral") and consider:
         comb_reinf_ok = False
 
@@ -3409,6 +3415,9 @@ def do_torsion(I, flex, shear, Pu, Mu, Vu, Tu, Vp):
         "Av_s_shear": Av_s_shear, "At_s_tors": At_s_tors,
         "Av_s_comb": Av_s_comb, "Av_ext_s": Av_ext_s,
         "Av_s_prov": Av_ext_s,  # alias used by HTML report
+        **({"Av_s_total": shear_provided + 2 * At_s_additional,
+            "Av_s_external_demand": Av_s_shear_ext, "Av_s_all_legs": shear_provided}
+           if At_s_additional or shear_provided != Av_ext_s else {}),
         "comb_reinf_ok": comb_reinf_ok,
         "min_trans": min_trans,
         "s_max_tors": s_max_tors,
@@ -3553,6 +3562,9 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
     # Shear common
     fpo = 0.7 * fpu
     lambda_duct = max(1 - 2 * (duct_dia / bv) ** 2, 0.5) if duct_dia > 0 and bv > 0 else 1
+    lambda_duct = I.get("factor_overrides", {}).get("lambda_duct_f", lambda_duct)
+    if lambda_duct <= 0:
+        raise ValueError("The duct reduction factor must be positive.")
 
     # Torsion threshold for this row (5.7.2.1-3 and 5.7.2.3)
     tors_row = compute_torsion_threshold(I, Tu)
@@ -3699,12 +3711,14 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
     # Available stirrup capacity for torsion (C5.7.3.6.2)
     # Only 2 external legs of stirrups form closed loop for torsion
     V_steel_row = max(abs(Vu) / phi_v - Vc2 - Vp, 0) if phi_v > 0 else 0
-    Av_s_shear_row = V_steel_row / (fy_trans * dv * cott) if (fy_trans * dv * cott) > 0 else 0
+    Av_s_shear_row = V_steel_row / (fy_trans * dv * cott * lambda_duct) if (fy_trans * dv * cott) > 0 else 0
 
     # Only 2 external legs available for torsion
     shBar_a = I["shBar_a"]
     shear_legs_val = max(I.get("shear_legs", 1), 1)
     Av_ext_s_row = 2 * shBar_a / s_shear if s_shear > 0 else 0
+    if I.get("shear_legs", 0) < 2:
+        Av_ext_s_row = 0
     Av_s_shear_ext_row = Av_s_shear_row * (2 / shear_legs_val)
     At_s_avail_row = max(Av_ext_s_row - Av_s_shear_ext_row, 0) / 2
 

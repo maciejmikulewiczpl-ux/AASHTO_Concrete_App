@@ -751,6 +751,19 @@ def test_strict_crack_dc_in_workbook(tmp_path):
     assert low["D/C crack"] == pytest.approx(low["fss calc."] / 36)
 
 
+def test_spiral_torsion_threshold_and_zero_capacity_in_excel(tmp_path):
+    p = str(tmp_path / "spiral.xlsx")
+    xlsx_io.build_template(p)
+    control = dict(CIRC, circ_D=36, circ_bar1=9, circ_n1=12, shear_s=6, circ_trans_type="spiral")
+    _fill(p, [control], csi=[[7, x, "T", "Combination", None, 0, 0, 0, tu, 0, 0]
+                            for x, tu in [(0, 100), (120, 800)]])
+    xlsx_io.run_workbook(p)
+    low, high = _results(p).values()
+    assert low["Tr"] == high["Tr"] == 0
+    assert low["D/C torsion"] is None and low["Status"] == "OK"
+    assert high["D/C torsion"] == "inf" and high["Status"] == "NG"
+
+
 def test_circular_torsion_and_impossible_ring_in_results(tmp_path):
     p = str(tmp_path / "circular.xlsx")
     xlsx_io.build_template(p)
