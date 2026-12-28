@@ -18,6 +18,7 @@ else was checked against AASHTO LRFD BDS 10th Ed. (2024) Chapter 5 on 2026-09-29
 import math
 
 import calc_engine as ce
+import pt_engine
 
 # AASHTO 10th Ed §5.6.4.4 (C5.6.4.4: "values of 0.85 and 0.80 in Eqs. 5.6.4.4-2 and -3"):
 #   0.85 — spirals, or hoops closed by full-welded splice / full-mechanical coupler /
@@ -845,12 +846,12 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
     # one bar -> s = D (width of the tension face, judgement). 5.6.7 applies where gross tension > 0.8 fr.
     s_bar = outer["s_arc"] if outer["n"] > 1 else D
     crack_spacing_ok = s_crack > 0 and s_bar <= s_crack
-    crack_f_t, crack_applies_v = ce.crack_applies(I, Ms, Ps, fr)
+    crack_f_t, crack_applies_v, pt_review = ce.crack_applies(I, Ms, Ps, fr)
     fss_over_limit = bool(crack_applies_v and s_As > 0 and fss_actual > 0.6 * fy)
     crack_ok = (not crack_applies_v) or (s_As <= 0) or crack_spacing_ok
     if crack_mode == "strict" and fss_over_limit:
         crack_ok = False
-    if service_error:
+    if service_error or pt_review:
         crack_ok = False
         s_crack = 0
     bd_crack = ce.EqBreakdown("Crack Control per AASHTO 5.6.7 (circular)")
@@ -958,6 +959,7 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
         "crack_mode": crack_mode, "fss_used": fss_used,
         "s_crack_capped": s_crack_capped, "s_crack_actual": s_crack_actual,
         "breakdown_crack": bd_crack.to_dict(),
+        **({"pt_crack_review": True} if pt_review else {}),
         "s_min_ck": s_min_ck, "s_max_ck": s_max_ck,
         "crack_s_bar": s_bar, "crack_n_bars": outer["n"],
         "crack_s_note": "" if outer["n"] > 1 else "single bar: s = D (judgement, not AASHTO text)",
@@ -1066,11 +1068,15 @@ def compute_row_capacities_circ(I, pm_sag, pm_hog, Pu, Mu, Vu, Tu, Vp, Ms, Ps, d
     # Crack status (D-C1 / F5b, 2026-12-04): same rule as the single section - 5.6.7 applies where gross
     # tension > 0.8 fr; then fss <= 0.6 fy and outer-ring spacing s <= s_crack (selected fss mode).
     crack_status = "OK" if fl["crack_ok"] else "NG"
+    if fl.get("pt_crack_review"):
+        crack_status = "REVIEW"
 
     pt_stress_status, pt_stress_result, ftop, fbot = "NA", None, 0.0, 0.0
     if Aps > 0 and I.get("hasPT"):
         lc = (dr_row or {}).get("load_case", "service_I_full") or "service_I_full"
         fpi = float((I.get("pt_loss_summary") or {}).get("fpi", 0.0))
+        if lc == "temporary":
+            fpi = pt_engine.transfer_stress(I, dr_row)
         fpe = I.get("fpe", 0) or 0
         pt_stress_result = ce._pt_row_service_check(
             I, lc, P_xfr_kip=fpi * Aps, P_serv_kip=fpe * Aps, M_kipin=Ms,
@@ -1103,13 +1109,13 @@ def compute_row_capacities_circ(I, pm_sag, pm_hog, Pu, Mu, Vu, Tu, Vp, Ms, Ps, d
         "Vn1_uncapped": sh["Vn1_uncapped"], "Vn1_capped": sh["Vn1_capped"],
         "Vn2_uncapped": sh["Vn2_uncapped"], "Vn2_capped": sh["Vn2_capped"],
         "Vn3_uncapped": sh["Vn3_uncapped"], "Vn3_capped": sh["Vn3_capped"],
-        "crackStatus": crack_status, "crackS": fl["crack_s_bar"], "crackSlim": fl["s_crack"],
+        "crackStatus": crack_status, "crackS": fl["crack_s_bar"], "crackSlim": None if fl.get("pt_crack_review") else fl["s_crack"],
         "serviceError": fl["service_error"],
         "crackApplies": fl["crack_applies"],
-        "crackFss": max(fl["fss"], 0.0) if fl["crack_applies"] and not fl["service_error"] else None,
-        "crackFssUsed": fl["fss_used"] if fl["crack_applies"] else None,
-        "crackFssOver": fl["fss_over_limit"],
-        **({"crackDC": fl["crackDC"], "crackGoverning": fl["crackGoverning"]} if "crackDC" in fl else {}),
+        "crackFss": max(fl["fss"], 0.0) if fl["crack_applies"] and not fl["service_error"] and not fl.get("pt_crack_review") else None,
+        "crackFssUsed": fl["fss_used"] if fl["crack_applies"] and not fl.get("pt_crack_review") else None,
+        "crackFssOver": fl["fss_over_limit"] and not fl.get("pt_crack_review"),
+        **({"crackDC": fl["crackDC"], "crackGoverning": fl["crackGoverning"]} if "crackDC" in fl and not fl.get("pt_crack_review") else {}),
         "flexStatus": flex_status, "pmOutside": pm_outside, "shearStatus": shear_status,
         "ptStressStatus": pt_stress_status, "ptStressFtop": ftop, "ptStressFbot": fbot,
         "pt_stress": pt_stress_result,

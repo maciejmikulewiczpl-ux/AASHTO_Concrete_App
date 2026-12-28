@@ -1,5 +1,9 @@
 # AASHTO Concrete App - Recent Fixes & Testing Guide
 
+## PT transfer and service stresses — 2026-12-28 (R8)
+
+Temporary rows interpolate local prestress after seating and elastic shortening but before long-term losses. Enter the station for a varying profile. Summary-only inputs retain the supplied section stress. The uncracked concrete limits are checked independently at both fibres. If the face opposite the service moment tension face exceeds 0.8fr, the separate spacing check requires review; the moment-side spacing calculation cannot establish compliance on that face.
+
 ## Selectable effective shear depth — 2026-12-28 (DV1)
 
 Select **Effective shear depth** with the transverse reinforcement in the app. Excel Settings has separate **Circular dv method** and **Rect & I dv method** choices. Older projects and workbooks keep the geometric circular and moment rectangular/I defaults. Run **Full** after switching methods; a previously governing case may no longer govern. Results report the method and selected depth, with alternative depths where evaluated. Service-only rows omit shear.

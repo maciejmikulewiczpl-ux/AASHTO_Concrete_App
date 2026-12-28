@@ -268,15 +268,16 @@ def crack_layer(I, side):
 
 def crack_applies(I, Ms, Ps, fr):
     """Art. 5.6.7 scope: "tension in the cross-section exceeds 80 percent of the modulus of rupture ... at the
-    applicable service limit state" -> (f_t, applies). Gross-section extreme-fibre stress on the Ms tension
-    face (tension +) with Ps and the effective prestress fpe·Aps at the row's dp."""
+    applicable service limit state" -> (maximum tension, applies, opposite face needs PT review)."""
     h, yb_c = I["h"], I["yb_centroid"]
     P = (I.get("fpe", 0) or 0) * I.get("Aps", 0) if I.get("hasPT") else 0.0
     dp = I.get("dp", 0) or 0
     e = (dp - yb_c) if (P > 0 and dp > 0) else 0.0
     f_top, f_bot = _pt_fiber_stress(P, Ms, I["Ag"], I["Ig"], e, yb_c, h - yb_c, Ps_kip=Ps)
     f_t = f_bot if Ms >= 0 else f_top
-    return f_t, f_t > 0.8 * fr
+    opposite = f_top if Ms >= 0 else f_bot
+    review = P > 0 and opposite > 0.8 * fr
+    return max(f_t, opposite), max(f_t, opposite) > 0.8 * fr, review
 
 
 # Crack-control fss source (5.6.7, user decisions 2026-12-11): 'actual' = calculated fss (default);
@@ -2165,13 +2166,15 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
         s_crack_actual = 0
     fss_used = crack_fss_used(crack_mode, fss_actual, I["fy_long"])
     s_crack = (700 * gamma_e) / (beta_s * fss_used) - 2 * dc if fss_used * beta_s > 0 else 0
-    crack_f_t, crack_applies_v = crack_applies(I, Ms, Ps, fr)
+    crack_f_t, crack_applies_v, pt_review = crack_applies(I, Ms, Ps, fr)
     # The original three modes report excess stress as a warning only.
     fss_over_limit = bool(crack_applies_v and s_As > 0 and fss_actual > 0.6 * I["fy_long"])
     crack_ok = (not crack_applies_v) or (s_As <= 0) or (
         s_crack > 0 and ck_s <= s_crack)
 
     if crack_mode == "strict" and fss_over_limit:
+        crack_ok = False
+    if pt_review:
         crack_ok = False
 
     # Full equation breakdown for the crack-control report
@@ -2310,6 +2313,7 @@ def do_flexure(I, Pu, Mu, Ms, Ps):
         "crack_mode": crack_mode, "fss_used": fss_used,
         "s_crack_capped": s_crack_capped, "s_crack_actual": s_crack_actual,
         "breakdown_crack": breakdown_crack.to_dict(),
+        **({"pt_crack_review": True} if pt_review else {}),
         # Spacing
         "s_min_ck": s_min_ck, "s_max_ck": s_max_ck,
         "crack_s_bar": ck_s, "crack_n_bars": ck_n, "crack_s_note": ck_note,
@@ -3724,7 +3728,7 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
     fss_simp = 0.6 * I["fy_long"]
     s_crack_val = (700 * gamma_e) / (beta_s_val * fss_simp) - 2 * dc if (beta_s_val * fss_simp) > 0 else 0
     fr_ck = 0.24 * I.get("lam", 1.0) * math.sqrt(fc) if fc > 0 else 0
-    crack_f_t_r, crack_applies_r = crack_applies(I, Ms, Ps, fr_ck)
+    crack_f_t_r, crack_applies_r, pt_review = crack_applies(I, Ms, Ps, fr_ck)
     crack_status = "OK"
     crack_fss_r = crack_fss_used_r = None  # row fss (strain compatibility) / fss behind s_max, when 5.6.7 applies
     crack_fss_over_r = False
@@ -3776,6 +3780,11 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
         if s_crack_val <= 0 or ck_s_r > s_crack_val:
             crack_status = "NG"
 
+    if pt_review:
+        crack_status = "REVIEW"
+        crack_fss_r = crack_fss_used_r = s_crack_val = None
+        crack_fss_over_r = False
+
     # Per-row PT service-stress check (AASHTO LRFD 10th Ed. §5.9.2.3).
     # Each row's load_case ∈ {"temporary", "service_I_sust", "service_I_full",
     # "service_III"} selects which limits apply; engine reads P from fpi or
@@ -3787,6 +3796,8 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
     if Aps > 0 and I.get("hasPT"):
         load_case_row = (dr_row or {}).get("load_case", "service_I_full") or "service_I_full"
         fpi_section = float((I.get("pt_loss_summary") or {}).get("fpi", 0.0))
+        if load_case_row == "temporary":
+            fpi_section = pt_engine.transfer_stress(I, dr_row)
         fpe_row = I.get("fpe", 0) or 0
         dp_row_val = I.get("dp", 0) or 0
         pt_stress_result = _pt_row_service_check(

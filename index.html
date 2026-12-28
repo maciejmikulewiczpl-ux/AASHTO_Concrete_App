@@ -8723,7 +8723,8 @@ function generateReport(){
       h2+=`<h3>14.6 Time-Dependent Losses &Delta;f<sub>pLT</sub> ${RREF('AASHTO 5.9.3.3')}</h3>`;
       h2+=`<div class="rpt-note">Approximate lump-sum estimate of long-term losses per AASHTO 5.9.3.3.</div>`;
       h2+=REQ("&Delta;f<sub>pLT</sub> = 10 f<sub>pi</sub> (A<sub>ps</sub>/A<sub>g</sub>) &gamma;<sub>h</sub> &gamma;<sub>st</sub> + 12 &gamma;<sub>h</sub> &gamma;<sub>st</sub> + &Delta;f<sub>pR</sub> &nbsp; "+RREF('Eq. 5.9.3.3-1'));
-      h2+=RR('f<sub>pi</sub> (prestress after transfer)',F(ls.fpi,2),'ksi');
+      h2+=RR('Average f<sub>pi</sub> after transfer (loss calculation)',F(ls.fpi,2),'ksi');
+      h2+=`<div class="rpt-note">Temporary stress checks use local prestress after elastic shortening. Enter a row station for a varying profile. Without a profile the section average is used. Stress limits apply to uncracked concrete.</div>`;
       h2+=RR('A<sub>ps</sub>/A<sub>g</sub>',F(ls.Aps/ls.Ag,6));
       h2+=REQ("&gamma;<sub>h</sub> = 1.7 &minus; 0.01H = 1.7 &minus; 0.01&times;"+F(ls.H,0)+" = "+F(ls.gamma_h,4));
       h2+=REQ("&gamma;<sub>st</sub> = 5/(1 + f'<sub>ci</sub>) = 5/(1 + "+F(ls.fci,2)+") = "+F(ls.gamma_st,4));
@@ -8868,6 +8869,7 @@ function CRACK_ROWS(fl,label,rowFn){
   const rf=rowFn||R, rep=!!rowFn;
   let o='';
   o+=rf('Gross tension f<sub>t</sub> vs 0.8f<sub>r</sub> <small>(5.6.7 scope)</small>',F(fl.crack_f_t,3)+' '+(fl.crack_applies?'&gt;':'&le;')+' '+F(fl.crack_f_lim,3)+' ksi &rarr; '+(fl.crack_applies?'5.6.7 applies':'5.6.7 does not apply'));
+  if(fl.pt_crack_review) return o+rf('Spacing: REVIEW','Prestress puts the opposite face above the threshold. The moment-side spacing values do not verify that face. Check separately; PT stress limits still govern independently.');
   o+=rf(label||'Bar spacing s <small>(layer closest to the tension face)</small>',F(fl.crack_s_bar,2)+' in'+(fl.crack_s_note?' <small>('+fl.crack_s_note+')</small>':''));
   if(fl.crack_mode==='strict'){
     const basis=fl.crackGoverning==='Stress'?'f<sub>ss</sub> / (0.6f<sub>y</sub>)':'s / s<sub>max</sub>';

@@ -23,6 +23,7 @@ Tests:
 """
 import math
 import pytest
+import pt_engine
 
 from tests.fixtures import make_inputs, demand, PT_STRAND_AREA
 from calc_engine import (
@@ -318,6 +319,35 @@ def test_isection_asymmetric_closed_form_match():
     assert pt["Ig"] == pytest.approx(Ig, abs=1e-3)
     assert pt["f_top"] == pytest.approx(f_top_expected, abs=1e-3)
     assert pt["f_bot"] == pytest.approx(f_bot_expected, abs=1e-3)
+
+
+def test_local_transfer_and_opposite_face_service_tension():
+    profile = pt_engine.compute_full_profile(dict(
+        spans=[dict(x_left=0, y_left=28, x_mid=200, y_mid=28, x_right=400, y_right=28)],
+        fpj=200, mu=0, kappa=.001, delta_set=0, jack_end="left",
+        Aps=5.208, Ag=1296, Ig=139968, yb=18))
+    raw = _pt_inputs(b=36, fc=4, nStrands=24, strand_area=.217)
+    raw.update(pt_profile=profile["profile"], pt_loss_summary=profile["loss_summary"])
+    rows = [_row("temporary", Ms=0, x=x) for x in (0, 4800)]
+    rows.append(_row("service_III", Ms=0, x=0, fpe=179))
+    res = calculate_all(raw, rows, 2)
+    jack, far, service = res["row_results"]
+    assert jack["ptStressFtop"] == pytest.approx(200 * 5.208 * (10 * 18 / 139968 - 1 / 1296))
+    assert jack["ptStressStatus"] == "NG" and far["ptStressStatus"] == "OK"
+    assert far["pt_stress"]["fp_used"] == pytest.approx(200 * math.exp(-.4))
+    assert service["ptStressStatus"] == "NG" and service["pt_stress"]["fp_used"] == 179
+    assert res["flexure"]["crack_f_t"] == pytest.approx(service["ptStressFtop"])
+    assert service["crackApplies"] and service["crackStatus"] == "REVIEW"
+    with pytest.raises(ValueError, match="station"):
+        calculate_all(raw, [_row("temporary", Ms=0)], 0)
+
+
+def test_transfer_interpolates_after_elastic_shortening():
+    raw = _pt_inputs()
+    raw["pt_profile"] = [{"x_ft": 10, "fp_immediate": 200}, {"x_ft": 20, "fp_immediate": 180}]
+    raw["pt_loss_summary"]["elastic_shortening"] = 4
+    res = calculate_all(raw, [_row("temporary", x=12.5 * 12)], 0)
+    assert res["row_results"][0]["pt_stress"]["fp_used"] == 191
 
 
 def test_temporary_uses_fpi_not_fpe():

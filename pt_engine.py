@@ -579,6 +579,7 @@ def compute_full_profile(inputs):
             "fp_left_after_set": round(fp_left_set[i], 4),
             "fp_right_after_set": round(fp_right_set[i], 4),
             "fp_immediate": round(fp_immediate[i], 4),
+            "fpi": round(max(fp_immediate[i] - dfpES, 0.0), 4),
             "fpe": round(fpe, 4),
             "P_eff": round(P_eff, 4),
             "Vp": round(Vp, 4),
@@ -681,16 +682,41 @@ def interpolate_at_x(profile, x_ft, key):
     return v0 + frac * (v1 - v0)
 
 
+def transfer_stress(inputs, row):
+    """Temporary rows use the station stress after seating and elastic shortening."""
+    summary = inputs.get("pt_loss_summary") or {}
+    profile = inputs.get("pt_profile")
+    x = row.get("x")
+    if profile and x is None:
+        key = "fpi" if "fpi" in profile[0] else "fp_immediate"
+        if key not in profile[0] or any(point[key] != profile[0][key] for point in profile):
+            raise ValueError("Enter a station for the temporary row: transfer stress varies along the tendon.")
+        x = profile[0]["x_ft"] * 12
+    if not profile:
+        if "fpi" not in summary:
+            raise ValueError("Transfer stress unavailable: calculate the PT losses first.")
+        return float(summary["fpi"])
+    x_ft = x / 12.0
+    if not profile[0]["x_ft"] <= x_ft <= profile[-1]["x_ft"]:
+        raise ValueError("Transfer station is outside the tendon profile.")
+    if "fpi" in profile[0]:
+        return interpolate_at_x(profile, x_ft, "fpi")
+    if "fp_immediate" not in profile[0] or "elastic_shortening" not in summary:
+        raise ValueError("Local transfer stress unavailable: recalculate the PT profile.")
+    return max(0.0, interpolate_at_x(profile, x_ft, "fp_immediate") - summary["elastic_shortening"])
+
+
 def section_props_at(profile, x_ft, yb_centroid):
     """Return tendon properties interpolated at a given x along the beam.
 
     Returns dict {'fpe', 'dp', 'e_cgs', 'Vp', 'theta_deg', 'P_eff'}.
     e_cgs = dp - yb_centroid, positive when CGS is BELOW section centroid.
-    Note: fpi is section-wide (post-ES) and NOT in the per-point profile;
-    callers take it from loss_summary["fpi"] separately.
+    New profiles also include local post-shortening fpi.
     """
     keys = ("fpe", "dp", "Vp", "theta_deg", "P_eff")
     out = {k: interpolate_at_x(profile, x_ft, k) for k in keys}
+    if profile and "fpi" in profile[0]:
+        out["fpi"] = interpolate_at_x(profile, x_ft, "fpi")
     if out["dp"] is None:
         out["e_cgs"] = None
     else:
