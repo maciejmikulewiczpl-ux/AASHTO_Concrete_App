@@ -137,7 +137,8 @@ INSTRUCTIONS = [
     "   frames and other notes below the results, writes 'DC Summary' (per bent: Strength and Extreme",
     "   flexure, shear and torsion separately, plus Service crack control). Each block shows the worst",
     "   D/C relative to its limit, the limit, case and Results link. Red bars exceed the dashed limits.",
-    "   The overall chart shows the largest D/C divided by its applicable limit (1.00 = fully utilized). The app saves",
+    "   Governing check identifies the largest D/C divided by its applicable limit (1.00 = fully utilized),",
+    "   also shown in the overall chart. The app saves",
     "   <workbook name>.aashto.json next to it and opens those sections in the app.",
     "",
     "Notes",
@@ -1351,11 +1352,12 @@ SUMMARY_PER_CHECK = ("D/C", "Limit", "Load case", "Results row")
 # Results column with each check's per-row D/C limit (blank / other checks = 1.0)
 SUMMARY_LIMIT_COLS = {"Flexure": "D/C limit flexure"}
 SUMMARY_UTILIZATION = "Max utilization"
+SUMMARY_GOVERNING = "Governing check"
 
 
 def summarize(lines: list[list[str]]) -> list[dict]:
     """Per bent (the Bent label, or the Section ID when no label), in first-appearance order:
-    {bent, section, frames, checks, errors, status, max (utilization), (check, state): {dc, limit, case, row}}.
+    {bent, section, frames, checks, errors, status, max (utilization), governing, (check, state): {dc, limit, case, row}}.
     lines: Results-sheet lines (XLSX_RESULT_COLUMNS order; header, units, data). The governing row of a
     check is the one with the largest D/C / limit (limit: the row's Frame Map flexure limit, else 1.0); the
     first such row wins a tie; 'row' is the Results sheet row of that check."""
@@ -1367,7 +1369,7 @@ def summarize(lines: list[list[str]]) -> list[dict]:
         sid, bent = line[h["Section ID"]], line[h["Bent"]]
         key = bent or sid
         g = groups.setdefault(key, {"bent": key, "section": [], "frames": [], "checks": 0, "errors": 0,
-                                    "ng": 0, "max": None})
+                                    "ng": 0, "max": None, "governing": None})
         g["checks"] += 1
         if sid and sid not in g["section"]:
             g["section"].append(sid)
@@ -1394,6 +1396,7 @@ def summarize(lines: list[list[str]]) -> list[dict]:
                                         "case": line[h["Load case"]] or line[h["Input row"]], "row": r}
             if g["max"] is None or utilization > g["max"]:
                 g["max"] = utilization
+                g["governing"] = f"{name} - {limit_state}"
     out = []
     for g in groups.values():
         g["status"] = "ERROR" if g["errors"] else ("NG" if g["ng"] else "OK")
@@ -1426,7 +1429,7 @@ def _write_summary(wb, lines: list[list[str]]) -> None:
         del wb[SUMMARY_SHEET]
     ws = wb.create_sheet(SUMMARY_SHEET, wb.sheetnames.index("Results") + 1)
     ws.sheet_properties.tabColor = TAB_COLORS["Results"]
-    lead = ("Bent", "Section ID", "Frames", "Checks", "Errors", "Status", SUMMARY_UTILIZATION)
+    lead = ("Bent", "Section ID", "Frames", "Checks", "Errors", "Status", SUMMARY_UTILIZATION, SUMMARY_GOVERNING)
     heads = list(lead) + [x for _ in SUMMARY_CHECKS for x in SUMMARY_PER_CHECK]
     groups = ["Bent"] * len(lead) + [f"{n} - {state}" for n, state, _ in SUMMARY_CHECKS for _ in SUMMARY_PER_CHECK]
     hr = C.RESULTS_HEADER_ROW
@@ -1438,13 +1441,13 @@ def _write_summary(wb, lines: list[list[str]]) -> None:
                                "number to jump to that check.")
     units.font = Font(italic=True, color=NOTE_TEXT)
     widths = {"Bent": 18, "Section ID": 16, "Frames": 16, "Load case": 28, "Status": 9,
-              "Checks": 8, "Errors": 8, "D/C": 8, SUMMARY_UTILIZATION: 16, "Results row": 9}
+              "Checks": 8, "Errors": 8, "D/C": 8, SUMMARY_UTILIZATION: 16, SUMMARY_GOVERNING: 25, "Results row": 9}
     for n, head in enumerate(heads, 1):
         ws.column_dimensions[get_column_letter(n)].width = widths.get(head, 12)
     rows = summarize(lines)
     first = C.RESULTS_FIRST_DATA_ROW
     for r, g in enumerate(rows, first):
-        vals = [g["bent"], g["section"], g["frames"], g["checks"], g["errors"], g["status"], g["max"]]
+        vals = [g["bent"], g["section"], g["frames"], g["checks"], g["errors"], g["status"], g["max"], g["governing"]]
         for name, state, _ in SUMMARY_CHECKS:
             b = g.get((name, state))
             vals += [b["dc"], b["limit"], b["case"], b["row"]] if b else \

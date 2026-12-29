@@ -472,8 +472,7 @@ def test_dc_summary_sheet(ran):
     res = _results(wb)
     assert "Location" not in heads and "Frame" not in heads
     for i, (name, state, col) in enumerate(xlsx_io.SUMMARY_CHECKS):
-        k = len(("Bent", "Section ID", "Frames", "Checks", "Errors", "Status", "Max utilization")) + \
-            len(xlsx_io.SUMMARY_PER_CHECK) * i
+        k = heads.index("D/C") + len(xlsx_io.SUMMARY_PER_CHECK) * i
         for s, ids in zip(rows, (("B1",), ("C1",))):
             cand = {r: v for r, v in res.items() if v["Section ID"] in ids and v[col] is not None
                     and (v["Limit state"] == state or
@@ -820,7 +819,7 @@ def test_strength_and_service_force_sheets(tmp_path):
     assert book["Frame Map"].cell(C.INPUT_FIRST_DATA_ROW, 4).value == 3
     ws = book["DC Summary"]
     heads = [ws.cell(C.RESULTS_HEADER_ROW, c).value for c in range(1, ws.max_column + 1)]
-    k = 7 + len(xlsx_io.SUMMARY_PER_CHECK) * [n for n, _, _ in xlsx_io.SUMMARY_CHECKS].index("Crack control")
+    k = heads.index("D/C") + len(xlsx_io.SUMMARY_PER_CHECK) * [n for n, _, _ in xlsx_io.SUMMARY_CHECKS].index("Crack control")
     got = [ws.cell(C.RESULTS_FIRST_DATA_ROW, k + j).value for j in range(1, 5)]
     assert heads[k] == "D/C" and got[0] == pytest.approx(sv1["D/C crack"])
     assert got[2] == "SVC1" and got[3] == rows[1][0]
@@ -962,20 +961,22 @@ def test_frame_map_labels_per_limit_state_and_flexure_limit(tmp_path, legacy):
     heads = [ws.cell(C.RESULTS_HEADER_ROW, c).value for c in range(1, ws.max_column + 1)]
     row = [ws.cell(C.RESULTS_FIRST_DATA_ROW, c).value for c in range(1, len(heads) + 1)]
     assert row[0] == "A8" and row[heads.index("Status")] == "NG" and row[heads.index("Frames")] == "7, E7, S7"
-    assert heads[7:9] == ["D/C", "Limit"] and row[8] == pytest.approx(0.01)
-    assert row[16] == 1.0  # shear: no user limit
-    assert row[7:10] == [st_r["D/C flexure"], 0.01, "S1"]
-    assert row[11:14] == [ex_r["D/C flexure"], ex_limit, "EQ1"]
+    assert heads[6:10] == ["Max utilization", "Governing check", "D/C", "Limit"]
+    assert row[7] == ("Flexure - Strength" if st_r["D/C flexure"] / 0.01 >= ex_r["D/C flexure"] / ex_limit
+                      else "Flexure - Extreme")
+    assert row[17] == 1.0  # shear: no user limit
+    assert row[8:11] == [st_r["D/C flexure"], 0.01, "S1"]
+    assert row[12:15] == [ex_r["D/C flexure"], ex_limit, "EQ1"]
     assert row[heads.index("Max utilization")] == pytest.approx(
         max(st_r["D/C flexure"] / 0.01, ex_r["D/C flexure"] / ex_limit))
     assert [point.idx for point in ws._charts[-1].series[0].dPt] == [0]
-    assert row[10] == C.RESULTS_FIRST_DATA_ROW and row[14] == C.RESULTS_FIRST_DATA_ROW + 1
+    assert row[11] == C.RESULTS_FIRST_DATA_ROW and row[15] == C.RESULTS_FIRST_DATA_ROW + 1
     assert [s.tx.v for s in ws._charts[0].series] == ["Strength", "Extreme"]
     assert [s.val.numRef.f for s in ws._charts[0].series] == [
-        "'DC Summary'!$H$4", "'DC Summary'!$L$4"]
+        "'DC Summary'!$I$4", "'DC Summary'!$M$4"]
     if not legacy:
         assert [s.val.numRef.f for s in ws._charts[0]._charts[1].series] == [
-            "'DC Summary'!$I$4", "'DC Summary'!$M$4"]
+            "'DC Summary'!$J$4", "'DC Summary'!$N$4"]
         assert [len(s.dPt) for s in ws._charts[0].series] == [1, 0]
     assert ws._charts[-1].series[0].val.numRef.f == "'DC Summary'!$G$4"
     with zipfile.ZipFile(p) as z:
