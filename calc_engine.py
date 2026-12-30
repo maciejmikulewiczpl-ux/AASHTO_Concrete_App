@@ -2701,6 +2701,18 @@ def compute_torsion_threshold(I, Tu):
 
 # ─── Shear ──────────────────────────────────────────────────────────
 
+SHEAR_METHODS = {"simp": 1, "gp": 2, "b5": 3}
+
+
+def _selected_method(I, b5_valid):
+    method = I.get("shear_method", "gp")
+    if method not in SHEAR_METHODS:
+        raise ValueError(f"Unknown shear method: {method}")
+    if method == "b5" and not b5_valid:
+        raise ValueError("Selected Appendix B5 shear method is outside its valid range.")
+    return SHEAR_METHODS[method]
+
+
 def _torsion_yield(fy, Es):
     # BDS-10 5.7.2.7: the higher shear-only allowance excludes concurrent torsion.
     return min(fy, 75.0, 0.0035 * Es) if fy > 60 else fy
@@ -3027,9 +3039,6 @@ def do_shear(I, flex, Pu, Mu, Vu, Tu, Vp, tors_info=None):
             0, "kip"
         )
 
-    # Shear reinf required? (5.7.2.3)
-    sh_reqd = abs(Vu) > 0.5 * phi_v * (Vc2 + Vp)
-
     # Max spacing (5.7.2.6)
     vu = abs(abs(Vu) - phi_v * Vp) / (phi_v * bv * dv) if (phi_v * bv * dv) > 0 else 0
     s_max_sh = min(0.8 * dv, 24) if vu < 0.125 * fc else min(0.4 * dv, 12)
@@ -3044,23 +3053,33 @@ def do_shear(I, flex, Pu, Mu, Vu, Tu, Vp, tors_info=None):
     ld_N = 0.5 * Pu / phi_for_N if phi_for_N > 0 else 0
     long_cap = As * fy_long + (Aps_tens * fps_calc if Aps_tens > 0 else 0)
 
-    # --- Method 2 (General Procedure) - existing logic, kept as primary ---
-    Vs_des = min(Vs2, abs(Vu) / phi_v) if phi_v > 0 else Vs2
-    cott = 1 / math.tan(math.radians(th2)) if th2 > 0 else 0
-    ld_V_shear = max(abs(Vu) / phi_v - Vp, 0) - 0.5 * Vs_des if phi_v > 0 else 0
     if torsion_consider and tors_Ao > 0:
         ld_T_tors = 0.45 * tors_ph * abs(Tu) / (2 * tors_Ao * phi_v) if phi_v > 0 else 0
-        ld_VT = math.sqrt(max(ld_V_shear, 0) ** 2 + ld_T_tors ** 2)
     else:
         ld_T_tors = 0
-        ld_VT = max(ld_V_shear, 0)
-    ld_V = ld_V_shear  # keep for display
-    long_dem = ld_M + ld_N + ld_VT * cott
-    long_ok = long_cap >= long_dem
+
+    def longitudinal(Vs, theta):
+        credited = min(Vs, abs(Vu) / phi_v) if phi_v > 0 else Vs
+        cot = 1.0 if theta == 45 else 1 / math.tan(math.radians(theta))
+        shear = max(abs(Vu) / phi_v - Vp, 0) - 0.5 * credited if phi_v > 0 else 0
+        combined = math.hypot(max(shear, 0), ld_T_tors)
+        demand = ld_M + ld_N + combined * cot
+        return credited, cot, shear, combined, demand, long_cap >= demand
+
+    k = _selected_method(I, b5_valid)
+    simplified = longitudinal(Vs1, th1)
+    general = longitudinal(Vs2, th2)
+    appendix = longitudinal(Vs3, th3) if b5_valid else (None,) * 6
+    Vs_des_1, cott_1, ld_V_1, ld_VT_1, long_dem_1, long_ok_1 = simplified
+    Vs_des, cott, ld_V, ld_VT, long_dem, long_ok = general
+    Vs_des_3, cott_3, ld_V_3, ld_VT_3, long_dem_3, long_ok_3 = appendix
+    selected = (simplified, general, appendix)[k - 1]
+    credit, _, shear_term, combined_term, total, passed = selected
+    theta = (th1, th2, th3)[k - 1]
 
     # ─── Eq. 5.7.3.6.3-1 Breakdown (combined longitudinal demand & capacity) ───
     # Symbolic form + numeric substitution, rendered in the torsion report
-    # via renderDetailedBreakdown(). Method 2 (general procedure) used for θ.
+    # via renderDetailedBreakdown() for the selected method.
     long_breakdown = EqBreakdown("Combined Longitudinal Reinforcement (AASHTO 5.7.3.6.3-1)")
     long_breakdown.add(
         f"ld_M = |Mu| / (dv · φf)   [φf = {fmt_num(phi_f, 3)}, strain-region flexure]",
@@ -3076,8 +3095,8 @@ def do_shear(I, flex, Pu, Mu, Vu, Tu, Vp, tors_info=None):
     )
     long_breakdown.add(
         f"ld_V = max(|Vu|/φv − Vp − 0.5·Vs, 0)   [φv = {fmt_num(phi_v, 3)}]",
-        f"ld_V = max(|{fmt_num(Vu, 1)}|/{fmt_num(phi_v, 2)} − {fmt_num(Vp, 1)} − 0.5·{fmt_num(Vs_des, 2)}, 0)",
-        max(ld_V, 0), "kip"
+        f"ld_V = max(|{fmt_num(Vu, 1)}|/{fmt_num(phi_v, 2)} − {fmt_num(Vp, 1)} − 0.5·{fmt_num(credit, 2)}, 0)",
+        max(shear_term, 0), "kip"
     )
     if torsion_consider:
         long_breakdown.add(
@@ -3087,19 +3106,19 @@ def do_shear(I, flex, Pu, Mu, Vu, Tu, Vp, tors_info=None):
         )
         long_breakdown.add(
             "ld_VT = √(ld_V² + ld_T²)",
-            f"ld_VT = √({fmt_num(max(ld_V, 0), 2)}² + {fmt_num(ld_T_tors, 2)}²)",
-            ld_VT, "kip"
+            f"ld_VT = √({fmt_num(max(shear_term, 0), 2)}² + {fmt_num(ld_T_tors, 2)}²)",
+            combined_term, "kip"
         )
     else:
         long_breakdown.add(
             "ld_VT = ld_V   (no torsion contribution)",
-            f"ld_VT = {fmt_num(max(ld_V, 0), 2)}",
-            ld_VT, "kip"
+            f"ld_VT = {fmt_num(max(shear_term, 0), 2)}",
+            combined_term, "kip"
         )
     long_breakdown.add(
         "Demand = ld_M + ld_N + cot(θ) · ld_VT",
-        f"Demand = {fmt_num(ld_M, 1)} + {fmt_num(ld_N, 1)} + cot({fmt_num(th2, 1)}°) · {fmt_num(ld_VT, 1)}",
-        long_dem, "kip"
+        f"Demand = {fmt_num(ld_M, 1)} + {fmt_num(ld_N, 1)} + cot({fmt_num(theta, 1)}°) · {fmt_num(combined_term, 1)}",
+        total, "kip"
     )
     long_breakdown.add(
         "Capacity = As · fy + Aps · fps",
@@ -3108,46 +3127,17 @@ def do_shear(I, flex, Pu, Mu, Vu, Tu, Vp, tors_info=None):
     )
     long_breakdown.add(
         "Check:  Capacity ≥ Demand",
-        f"{fmt_num(long_cap, 1)} ≥ {fmt_num(long_dem, 1)}  →  {'PASS' if long_ok else 'FAIL'}",
-        long_cap - long_dem, "kip"
+        f"{fmt_num(long_cap, 1)} ≥ {fmt_num(total, 1)}  →  {'PASS' if passed else 'FAIL'}",
+        long_cap - total, "kip"
     )
-
-    # --- Method 1 (Simplified, θ=45°) ---
-    Vs_des_1 = min(Vs1, abs(Vu) / phi_v) if phi_v > 0 else Vs1
-    cott_1 = 1.0  # cot(45°) = 1.0
-    ld_V_shear_1 = max(abs(Vu) / phi_v - Vp, 0) - 0.5 * Vs_des_1 if phi_v > 0 else 0
-    if torsion_consider and tors_Ao > 0:
-        ld_VT_1 = math.sqrt(max(ld_V_shear_1, 0) ** 2 + ld_T_tors ** 2)
-    else:
-        ld_VT_1 = max(ld_V_shear_1, 0)
-    long_dem_1 = ld_M + ld_N + ld_VT_1 * cott_1
-    long_ok_1 = long_cap >= long_dem_1
-
-    # --- Method 3 (Appendix B5) ---
-    if b5_valid and th3 > 0:
-        Vs_des_3 = min(Vs3, abs(Vu) / phi_v) if phi_v > 0 else Vs3
-        cott_3 = 1 / math.tan(math.radians(th3))
-        ld_V_shear_3 = max(abs(Vu) / phi_v - Vp, 0) - 0.5 * Vs_des_3 if phi_v > 0 else 0
-        if torsion_consider and tors_Ao > 0:
-            ld_VT_3 = math.sqrt(max(ld_V_shear_3, 0) ** 2 + ld_T_tors ** 2)
-        else:
-            ld_VT_3 = max(ld_V_shear_3, 0)
-        long_dem_3 = ld_M + ld_N + ld_VT_3 * cott_3
-        long_ok_3 = long_cap >= long_dem_3
-    else:
-        Vs_des_3 = None
-        cott_3 = None
-        ld_VT_3 = None
-        long_dem_3 = None
-        long_ok_3 = None
 
     # Per AASHTO 5.7.2.3: transverse reinf required if Vu > 0.5φ(Vc+Vp)
     # OR where torsion must be considered (Tu > 0.25φTcr per 5.7.2.1-3)
-    sh_reqd_shear = abs(Vu) > 0.5 * phi_v * (Vc2 + Vp)
+    sh_reqd_shear = abs(Vu) > 0.5 * phi_v * ((Vc1, Vc2, Vc3)[k - 1] + Vp)
     sh_reqd = sh_reqd_shear or torsion_consider
 
     # AASHTO 5.7.3.4.1 scope (M3): nonprestressed, no axial tension, and either at least
-    # min Av (5.7.2.5) or overall depth < 16.0 in. (Footing case not modelled.) Info only.
+    # min Av (5.7.2.5) or overall depth < 16.0 in. (Footing case not modelled.)
     m1_na = []
     if Aps > 0:
         m1_na.append("prestressed section")
@@ -3187,7 +3177,8 @@ def do_shear(I, flex, Pu, Mu, Vu, Tu, Vp, tors_info=None):
         "Vc3": Vc3, "Vs3": Vs3, "Vn3": Vn3, "Vr3": Vr3,
         "Vn3_uncapped": Vn3_uncapped, "Vn3_capped": Vn3_capped,
         # Shear reinf checks
-        "sh_reqd": sh_reqd,
+        "sh_reqd": sh_reqd, "selected_method": k, "selected_long_dem": total,
+        "ld_V_1": ld_V_1, "ld_V_3": ld_V_3,
         "sh_reqd1": abs(Vu) > 0.5 * phi_v * (Vc1 + Vp) or torsion_consider,
         "sh_reqd2": abs(Vu) > 0.5 * phi_v * (Vc2 + Vp) or torsion_consider,
         "sh_reqd3": (abs(Vu) > 0.5 * phi_v * (Vc3 + Vp) or torsion_consider) if b5_valid else False,
@@ -3260,10 +3251,9 @@ def do_torsion(I, flex, shear, Pu, Mu, Vu, Tu, Vp):
     At = tBar_a  # Area of single stirrup bar leg (same as shear bar)
     shBar_d = I["shBar_d"]
     dv, bv = flex["dv"], flex["bv"]
-    theta_gp = shear["th2"]
-    Vc_gp = shear["Vc2"]
-    long_demand = shear["long_dem"]
-    long_capacity = shear["long_cap"]
+    k = shear["selected_method"]
+    theta = shear[f"th{k}"]
+    Vc = shear[f"Vc{k}"]
     fps_calc, phi_f = flex["fps_calc"], flex["phi_f"]
 
     if is_rect:
@@ -3300,7 +3290,6 @@ def do_torsion(I, flex, shear, Pu, Mu, Vu, Tu, Vp):
     thresh = 0.25 * phi_v * Tcr
     consider = abs(Tu) > thresh
 
-    theta = theta_gp if theta_gp else 35
     thr = math.radians(theta)
     cott = 1 / math.tan(thr) if thr > 0 else 0
 
@@ -3310,7 +3299,7 @@ def do_torsion(I, flex, shear, Pu, Mu, Vu, Tu, Vp):
 
     # Available stirrup capacity for torsion (C5.7.3.6.2)
     # Only 2 external legs of stirrups form closed loop for torsion; interior legs resist shear only
-    V_steel = max(abs(Vu) / phi_v - Vc_gp - Vp, 0) if phi_v > 0 else 0
+    V_steel = max(abs(Vu) / phi_v - Vc - Vp, 0) if phi_v > 0 else 0
     Av_s_shear = V_steel / (fy_trans * dv * cott * lambda_duct) if (fy_trans * dv * cott) > 0 else 0
 
     # Only 2 external legs available for torsion (St. Venant shear flows on outer perimeter)
@@ -3401,8 +3390,8 @@ def do_torsion(I, flex, shear, Pu, Mu, Vu, Tu, Vp):
     # reads. Eq. 5.7.3.6.3-2 (longitudinal Al for torsion) applies to box
     # sections only and is NOT evaluated by this app — see the I-section
     # warning rendered in the report when torsion is considered.
-    long_dem_comb = shear.get("long_dem", 0)
-    long_cap_val = shear.get("long_cap", 0)
+    long_dem_comb = shear["selected_long_dem"]
+    long_cap_val = shear["long_cap"]
     long_comb_ok = (long_cap_val >= long_dem_comb) if consider else True
 
     return {
@@ -3434,18 +3423,17 @@ def do_torsion(I, flex, shear, Pu, Mu, Vu, Tu, Vp):
 
 # ─── Compute Row Capacities ────────────────────────────────────────
 
-def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms, Ps, dr_row=None):
+def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms, Ps, dr_row=None, flex=None):
     """Compute capacities and status for a single demand row.
 
     `dr_row` (optional): the full demand-row dict. Currently used to read the
     row's `load_case` for the per-row PT service-stress check (AASHTO 5.9.2.3).
     """
-    fc, fy_long, Es, Ept = I["fc"], fy_flex(I), I["Es"], I["Ept"]
+    fc, Es, Ept = I["fc"], I["Es"], I["Ept"]
     fy_trans = I["fy_trans"]
     if Tu:
         fy_trans = _torsion_yield(fy_trans, Es)
-    fpu, fpy, ecl = I["fpu"], I["fpy"], I["ecl"]
-    alpha1, beta1, k_pt, etl = I["alpha1"], I["beta1"], I["k_pt"], I["etl"]
+    fpu, fpy = I["fpu"], I["fpy"]
     is_rect, b, h, bw = I["isRect"], I["b"], I["h"], I["bw"]
     hf_top, hf_bot = I["hf_top"], I["hf_bot"]
     As_top, As_bot = I["As_top"], I["As_bot"]
@@ -3461,103 +3449,17 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
     tBar_a = I["tBar_a"]
     shBar_d = I["shBar_d"]
     s_torsion = I["s_torsion"]
-    code_edition, section_class = I["codeEdition"], I["sectionClass"]
-
-    # Sign convention: assign tension/compression based on Mu sign
-    if Mu >= 0:
-        As = As_bot; ds = d_bot; As_comp = As_top; d_s_comp = d_top
-        hf = hf_top if not is_rect else ds
-        bar_d_tens = bar_d_bot; nBars = nBars_bot
-        dp = dp_orig
-    else:
-        As = As_top; ds = h - d_top; As_comp = As_bot; d_s_comp = h - d_bot
-        hf = hf_bot if not is_rect else ds
-        bar_d_tens = bar_d_top; nBars = nBars_top
-        dp = h - dp_orig if dp_orig > 0 else 0
-
-    bv = b if is_rect else bw
 
     # Mr from P-M (use correct curve based on Mu sign); signed in the demand direction (PM1)
     pm_curve = pm_curve_sag if Mu >= 0 else pm_curve_hog
     Mr = get_mr_at_pu(pm_curve, Pu, 1 if Mu >= 0 else -1)
     pm_outside = pm_opposite_side_ng(pm_curve_sag, pm_curve_hog, Pu, Mu)
 
-    # c, Mn, dv for shear calcs
-    # Step 1: Solve as rectangular
-    c_denom = alpha1 * fc * beta1 * b + (k_pt * Aps * fpu / dp if Aps > 0 and dp > 0 else 0)
-    c = (As * fy_long + Aps * fpu - As_comp * fy_long - Pu) / c_denom if c_denom > 0 else 0.01
-    if c <= 0:
-        c = 0.01
-    a = c * beta1
-    # Step 2: If T-section and a > hf, re-solve with T-formula
-    if not is_rect and a > hf and hf > 0:
-        c_T_denom = alpha1 * fc * beta1 * bw + (k_pt * Aps * fpu / dp if Aps > 0 and dp > 0 else 0)
-        c_T = (As * fy_long + Aps * fpu - As_comp * fy_long - alpha1 * fc * (b - bw) * hf - Pu) / c_T_denom if c_T_denom > 0 else c
-        if c_T > 0:
-            c = c_T
-    if c <= 0:
-        c = 0.01
-    a = c * beta1
-
-    # For flanged PT, the lever arm comes from pure bending, not the extra
-    # compression required to equilibrate Pu. Keep Pu for the demand checks.
-    if not is_rect and Aps > 0 and dp > 0 and hf > 0 and c_denom > 0:
-        tension = As * fy_long + Aps * fpu
-        trial = (tension - As_comp * fy_long) / c_denom
-        include_comp = trial >= 3 * d_s_comp and I["fy_long"] <= 60
-        if include_comp:
-            tension -= As_comp * fy_long
-        pure_c = tension / c_denom
-        if a > hf or pure_c * beta1 > hf:
-            if pure_c * beta1 > hf:
-                pure_c = (tension - alpha1 * fc * (b - bw) * hf) / (
-                    alpha1 * fc * beta1 * bw + k_pt * Aps * fpu / dp)
-            if 0 < pure_c <= dp:
-                c, a = pure_c, pure_c * beta1
-                if not include_comp:
-                    As_comp = 0
-
-    # PT-in-compression-zone check (AASHTO: Aps = tension-side PT only)
-    pt_in_compression = (Aps > 0 and dp > 0 and dp < c)
-    if pt_in_compression:
-        # Re-solve c without Aps
-        c_denom2 = alpha1 * fc * beta1 * b
-        c = (As * fy_long - As_comp * fy_long - Pu) / c_denom2 if c_denom2 > 0 else 0.01
-        if c <= 0:
-            c = 0.01
-        a = c * beta1
-        if not is_rect and a > hf and hf > 0:
-            c_T_d2 = alpha1 * fc * beta1 * bw
-            c_T2 = (As * fy_long - As_comp * fy_long - alpha1 * fc * (b - bw) * hf - Pu) / c_T_d2 if c_T_d2 > 0 else c
-            if c_T2 > 0:
-                c = c_T2
-        if c <= 0:
-            c = 0.01
-        a = c * beta1
-
-    Aps_tens = 0 if pt_in_compression else Aps
-    fps_calc = fpu * (1 - k_pt * c / dp) if Aps_tens > 0 and dp > 0 else 0
-
-    if is_rect or a <= hf:
-        Mn = As * fy_long * (ds - a / 2) + (Aps_tens * fps_calc * (dp - a / 2) if Aps_tens > 0 else 0)
-    else:
-        Cf = alpha1 * fc * (b - bw) * hf
-        Cw = alpha1 * fc * bw * a
-        # Here moments are about ds, so the tendon arm is dp - ds.
-        Mn = (Cf * (ds - hf / 2) + Cw * (ds - a / 2)
-              + (Aps_tens * fps_calc * (dp - ds) if Aps_tens > 0 else 0)
-              + (As_comp * fy_long * (ds - d_s_comp) if As_comp > 0 else 0))
-
-    tot_tens = As * fy_long + (Aps_tens * fps_calc if Aps_tens > 0 else 0)
-    if Aps_tens > 0 and As > 0:
-        de_row = (Aps_tens * fps_calc * dp + As * fy_long * ds) / tot_tens if tot_tens > 0 else ds
-    elif Aps_tens > 0:
-        de_row = dp
-    else:
-        de_row = ds
-    dv = max(Mn / tot_tens if tot_tens > 0 else 0, 0.72 * h, 0.9 * de_row)
-    if I.get("ri_dv_method") == "resultants":
-        dv = _resultant_depth(I, "top" if Mu >= 0 else "bottom")["dv_resultants"]
+    # Use the same pure-bending depth and steel as the detailed shear and torsion reports.
+    if flex is None:
+        flex = do_flexure(I, Pu, Mu, Ms, Ps)
+    dv, bv = flex["dv"], flex["bv"]
+    As, Aps_tens, fps_calc = flex["As"], flex["Aps_tens"], flex["fps_calc"]
 
     # Shear common
     fpo = 0.7 * fpu
@@ -3675,7 +3577,7 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
             th3, bt3 = th_new, bt_new
             break
         th3, bt3 = th_new, bt_new
-    Vr3 = 0
+    Vc3 = Vr3 = 0
     Vn3_uncapped = 0
     Vn3_capped = False
     if b5_valid:
@@ -3705,12 +3607,15 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
         be_t = Acp_web / pc_web if pc_web > 0 else 0
         Ao = (bw - be_t) * (h - be_t)
         ph = (bw - 2 * cover - shBar_d) * 2 + (h - 2 * cover - shBar_d) * 2
-    theta = th2 if th2 else 35
+    k = _selected_method(I, b5_valid)
+    theta = (45, th2, th3)[k - 1]
+    Vc = (Vc1, Vc2, Vc3)[k - 1]
+    Vr = (Vr1, Vr2, Vr3)[k - 1]
     cott = 1 / math.tan(math.radians(theta)) if theta > 0 else 0
 
     # Available stirrup capacity for torsion (C5.7.3.6.2)
     # Only 2 external legs of stirrups form closed loop for torsion
-    V_steel_row = max(abs(Vu) / phi_v - Vc2 - Vp, 0) if phi_v > 0 else 0
+    V_steel_row = max(abs(Vu) / phi_v - Vc - Vp, 0) if phi_v > 0 else 0
     Av_s_shear_row = V_steel_row / (fy_trans * dv * cott * lambda_duct) if (fy_trans * dv * cott) > 0 else 0
 
     # Only 2 external legs available for torsion
@@ -3876,10 +3781,10 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
         flex_status = "OK"
 
     # Shear status
-    sh_reqd = abs(Vu) > 0.5 * phi_v * (Vc2 + Vp) or torsion_consider_row
+    sh_reqd = abs(Vu) > 0.5 * phi_v * (Vc + Vp) or torsion_consider_row
     vu_stress = abs(Vu) / (phi_v * bv * dv) if (phi_v * bv * dv) > 0 else 0
     s_max_sh = min(0.8 * dv, 24) if vu_stress < 0.125 * fc else min(0.4 * dv, 12)
-    if Vr2 < abs(Vu):
+    if Vr < abs(Vu) or (k == 1 and (Aps > 0 or Pu > 0 or (not has_min_av and h >= 16))):
         shear_status = "NG"
     elif sh_reqd and not has_min_av:
         shear_status = "NG"
@@ -3896,10 +3801,7 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
     # Longitudinal reinforcement check (5.7.3.5-1 / 5.7.3.6.3-1) per row
     fo = I.get("factor_overrides", {})
     phi_c_row = fo.get("phi_c_f", 0.75)
-    dt_row = max(ds, dp) if (Aps_tens > 0 and dp > 0) else ds  # M13
-    eps_t_row = 0.003 * (dt_row - c) / c if c > 0 else 0.005
-    phi_f_row = get_phi_flex(code_edition, section_class, eps_t_row, ecl, etl, *phi_flex_overrides(I))
-    # (φf / φc overrides are applied inside get_phi_flex)
+    phi_f_row = flex["phi_f"]
     ld_M_row = abs(Mu) / (dv * phi_f_row) if (dv * phi_f_row) > 0 else 0
     # φ for the Nu term is sign-dependent, as in do_shear (audit D1)
     ld_N_row = 0.5 * Pu / (phi_c_row if Pu < 0 else phi_f_row)
@@ -4026,6 +3928,7 @@ def calculate_all(raw_inputs, demand_rows, active_row_idx):
 
     # Compute capacities for all demand rows
     row_results = []
+    shear_flex = {(Mu >= 0, pm_dp, pm_fpe): flex}
     for dr_row in demand_rows:
         # Per-row dp/fpe override
         row_dp = dr_row.get("dp")
@@ -4049,12 +3952,15 @@ def calculate_all(raw_inputs, demand_rows, active_row_idx):
             row_pm_sag = pm_curve_sag
             row_pm_hog = pm_curve_hog
 
+        key = (dr_row.get("Mu", 0) >= 0, I["dp"], I["fpe"])
+        if key not in shear_flex:
+            shear_flex[key] = do_flexure(I, 0, dr_row.get("Mu", 0), 0, 0)
         cap = compute_row_capacities(
             I, row_pm_sag, row_pm_hog,
             dr_row.get("Pu", 0), dr_row.get("Mu", 0), dr_row.get("Vu", 0),
             dr_row.get("Tu", 0), vp_effective(raw_inputs, dr_row.get("Vp", 0)),
             dr_row.get("Ms", 0), dr_row.get("Ps", 0),
-            dr_row=dr_row,
+            dr_row=dr_row, flex=shear_flex[key],
         )
         row_results.append(cap)
 

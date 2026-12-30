@@ -124,6 +124,18 @@ def test_shear_method_selects_capacity(tmp_path, method, k):
     assert r[col("calc.beta")] != "" or method == "b5"
 
 
+def test_simplified_batch_torsion_and_eligibility(tmp_path):
+    control = dict(CIRC, circ_D=36, circ_bar1=9, circ_n1=12, shear_s=6, Pu=-500,
+                   Mu=1700, Vu=140, Tu=1800)
+    inp, st, res = write_job(tmp_path, [row(**control), row(section_id="C1", Pu=1, Mu=200)],
+                             {"shear_method": "simp"})
+    run_batch(inp, st, res)
+    first, second = results(res)
+    assert num(first[col("calc.Tr")]) == pytest.approx(2447.173003)
+    assert second[col("calc.status")] == "NG"
+    assert "axial tension" in second[col("calc.message")]
+
+
 def test_failing_section_isolated(tmp_path, monkeypatch):
     real = calc_engine.calculate_all
 

@@ -2933,7 +2933,10 @@ function drawServiceDiagram(fl, inp){
 let pmChartData=null, pmChartDataHog=null, pmChartPu=0, pmChartMu=0, pmKeyPointsCache=[];
 let demandRowCount=0;
 let activeRow=0;
-let shearCapacityMethod='gp'; // Global selection for D/C ratio shear capacity
+let shearCapacityMethod='gp';
+function calculationPayload(inputs, demandRows, activeRow){
+  return JSON.stringify({inputs:{...inputs,shear_method:shearCapacityMethod},demandRows,activeRow});
+}
 let demandSubtab='strength'; // active subtab: 'strength' or 'service'
 
 /* ====== DEMAND SUBTAB & DYNAMIC THEAD ====== */
@@ -3379,7 +3382,7 @@ function runExtreme(inputs, demandRows){
     return;
   }
   const rows=extremeDemandRows(demandRows);
-  const payload=JSON.stringify({inputs:extremeInputs(inputs), demandRows:rows, activeRow:Math.max(0,activeRow-1)});
+  const payload=calculationPayload(extremeInputs(inputs),rows,Math.max(0,activeRow-1));
   window.pywebview.api.calculate(payload).then(json=>{
     const res=JSON.parse(json);
     if(res.error){
@@ -3866,7 +3869,7 @@ async function refreshProjectSummary(){
         console.error('buildInputsFromState error for '+name+':',e);
         continue;
       }
-      const payload=JSON.stringify({inputs,demandRows,activeRow:0});
+      const payload=calculationPayload(inputs,demandRows,0);
       let res;
       try{
         const json=await window.pywebview.api.calculate(payload);
@@ -3884,7 +3887,7 @@ async function refreshProjectSummary(){
       try{ for(const [d,c] of await extremePairs(inputs, demandRows)){ demandRows.push(d); rowResults.push(c); } }
       catch(e){ console.error('Summary Extreme calc failed for '+name+':',e); }
       const rowLbl=i=>i>nStr?(demandRows[i-1]._row+' (Extreme)'):i;
-      let worstMsag=-1, worstMhog=-1, worstV=-1, worstT=-1;
+      let worstMsag=-1, worstMhog=-1, worstV=-1, worstT=-1, shearNG=null;
       let idxMsag=null, idxMhog=null, idxV=null, idxT=null;
       for(let i=0;i<demandRows.length;i++){
         const d=demandRows[i], c=rowResults[i];
@@ -3897,18 +3900,23 @@ async function refreshProjectSummary(){
           else       { if(dc>worstMhog){worstMhog=dc;idxMhog=i+1;} }
         }
         const Vcap = shearCapacityMethod==='simp'?c.Vr1 : (shearCapacityMethod==='b5'?c.Vr3 : c.Vr2);
-        if(Vcap>0){ const dc=Math.abs(d.Vu)/Vcap; if(dc>worstV){worstV=dc;idxV=i+1;} }
-        if(c.Tr>0){ const dc=Math.abs(d.Tu)/c.Tr; if(dc>worstT){worstT=dc;idxT=i+1;} }
+        if(c.shearStatus==='NG' && Math.abs(d.Vu)<=Vcap) shearNG=i+1;
+        if(Vcap>0 || Math.abs(d.Vu)>0){ const dc=Vcap>0?Math.abs(d.Vu)/Vcap:Infinity; if(dc>worstV){worstV=dc;idxV=i+1;} }
+        if(c.torsionConsider){ const dc=c.Tr>0?Math.abs(d.Tu)/c.Tr:Infinity; if(dc>worstT){worstT=dc;idxT=i+1;} }
       }
       const setCell=(el,dc,rowIdx)=>{
         if(!el) return;
-        if(dc<0||!isFinite(dc)){ el.innerHTML='&mdash;'; el.className='ps-dc ps-na'; return; }
+        if(dc<0||isNaN(dc)){ el.innerHTML='&mdash;'; el.className='ps-dc ps-na'; return; }
         el.innerHTML=dc.toFixed(2)+(rowIdx!=null?'<span class="ps-dc-sub">row '+rowLbl(rowIdx)+'</span>':'');
         el.className='ps-dc '+(dc<=1?'ps-pass':'ps-fail');
       };
       setCell(document.getElementById('ps-dcMsag-'+idx),worstMsag,idxMsag);
       setCell(document.getElementById('ps-dcMhog-'+idx),worstMhog,idxMhog);
-      setCell(document.getElementById('ps-dcV-'+idx),worstV,idxV);
+      const shearCell=document.getElementById('ps-dcV-'+idx);
+      if(shearNG && shearCell){
+        shearCell.textContent='NG (row '+rowLbl(shearNG)+')';
+        shearCell.className='ps-dc ps-fail';
+      } else setCell(shearCell,worstV,idxV);
       setCell(document.getElementById('ps-dcT-'+idx),worstT,idxT);
     }
   } finally {
@@ -3943,7 +3951,7 @@ async function computeDCsForState(state){
   if(demandRows.length===0) return empty;
   let inputs;
   try{ inputs=buildInputsFromState(state); }catch(e){ return Object.assign({},empty,{error:e.message}); }
-  const payload=JSON.stringify({inputs, demandRows, activeRow:0});
+  const payload=calculationPayload(inputs,demandRows,0);
   let res;
   try{
     const json=await window.pywebview.api.calculate(payload);
@@ -3964,8 +3972,9 @@ async function computeDCsForState(state){
       else       { if(dc>wMhog) wMhog=dc; }
     }
     const Vcap = shearCapacityMethod==='simp'?c.Vr1 : (shearCapacityMethod==='b5'?c.Vr3 : c.Vr2);
-    if(Vcap>0){ const dc=Math.abs(d.Vu)/Vcap; if(dc>wV) wV=dc; }
-    if(c.Tr>0){ const dc=Math.abs(d.Tu)/c.Tr; if(dc>wT) wT=dc; }
+    if(c.shearStatus==='NG' && Math.abs(d.Vu)<=Vcap) wV=Infinity;
+    else if(Vcap>0){ const dc=Math.abs(d.Vu)/Vcap; if(dc>wV) wV=dc; }
+    if(c.torsionConsider){ const dc=c.Tr>0?Math.abs(d.Tu)/c.Tr:Infinity; if(dc>wT) wT=dc; }
   }
   return {
     dcMsag: wMsag<0?NaN:wMsag,
@@ -4104,8 +4113,8 @@ async function optimizeShear(state, tgtV, tgtT, params){
         const dcT = dcs.dcT;
         if(isFinite(dcV) && dcV < bestV) bestV = dcV;
         if(isFinite(dcT) && dcT < bestT) bestT = dcT;
-        const passV = !isFinite(dcV) ? true : (dcV <= tgtV);
-        const passT = !isFinite(dcT) ? true : (dcT <= tgtT);
+        const passV = !dcs.error && (isNaN(dcs.dcV) || dcV <= tgtV);
+        const passT = isNaN(dcT) || dcT <= tgtT;
         if(passV && passT){
           return { ok:true, config:{ shN, legs, s:+s.toFixed(2) }, dc:{ v:dcV, t:dcT }, allDCs: dcs };
         }
@@ -4187,7 +4196,7 @@ async function computeDCsCirc(state){
   if(demandRows.length===0) return empty;
   let res;
   try{
-    res=JSON.parse(await window.pywebview.api.calculate(JSON.stringify({inputs:buildInputsFromState(state), demandRows, activeRow:0})));
+    res=JSON.parse(await window.pywebview.api.calculate(calculationPayload(buildInputsFromState(state),demandRows,0)));
   }catch(e){ return Object.assign({},empty,{error:String(e)}); }
   if(!res || res.error) return Object.assign({},empty,{error:res&&res.error});
   const rows=res.row_results||[];
@@ -4202,7 +4211,8 @@ async function computeDCsCirc(state){
     else if(MrAbs>0 && Math.abs(d.Mu)>1e-9) dcM=Math.abs(d.Mu)/MrAbs;
     if(dcM!=null){ if(d.Mu>=0){ if(dcM>wMsag) wMsag=dcM; } else { if(dcM>wMhog) wMhog=dcM; } }
     const Vcap = shearCapacityMethod==='simp'?c.Vr1 : (shearCapacityMethod==='b5'?c.Vr3 : c.Vr2);
-    if(Math.abs(d.Vu)>0) { const dc=Vcap>0?Math.abs(d.Vu)/Vcap:Infinity; if(dc>wV) wV=dc; }
+    if(c.shearStatus==='NG' && Math.abs(d.Vu)<=Vcap) wV=Infinity;
+    else if(Math.abs(d.Vu)>0) { const dc=Vcap>0?Math.abs(d.Vu)/Vcap:Infinity; if(dc>wV) wV=dc; }
     if(Math.abs(d.Tu)>0 && c.torsionConsider) { const dc=c.Tr>0?Math.abs(d.Tu)/c.Tr:Infinity; if(dc>wT) wT=dc; }
   });
   return { dcMsag:wMsag<0?NaN:wMsag, dcMhog:wMhog<0?NaN:wMhog, dcV:wV<0?NaN:wV, dcT:wT<0?NaN:wT };
@@ -4279,7 +4289,7 @@ async function optimizeShearCirc(state, tgtV, tgtT, params){
         await yieldFrame();
         if(isFinite(dcs.dcV) && dcs.dcV < bestV) bestV = dcs.dcV;
         if(isFinite(dcs.dcT) && dcs.dcT < bestT) bestT = dcs.dcT;
-        const passV = isNaN(dcs.dcV) || dcs.dcV <= tgtV;
+        const passV = !dcs.error && (isNaN(dcs.dcV) || dcs.dcV <= tgtV);
         const passT = isNaN(dcs.dcT) || dcs.dcT <= tgtT;
         if(passV && passT) return { ok:true, config:{ shN, ties, s:+s.toFixed(2) }, dc:{ v:dcs.dcV, t:dcs.dcT }, allDCs:dcs };
       }
@@ -4632,7 +4642,7 @@ function extremeDemandRows(demandRows){
 async function extremePairs(inputs, demandRows){
   if(!demandRows.some(hasExtreme)) return [];
   const rows=extremeDemandRows(demandRows);
-  const res=JSON.parse(await window.pywebview.api.calculate(JSON.stringify({inputs:extremeInputs(inputs), demandRows:rows, activeRow:0})));
+  const res=JSON.parse(await window.pywebview.api.calculate(calculationPayload(extremeInputs(inputs),rows,0)));
   if(!res||res.error) throw new Error('Extreme: '+(res&&res.error));
   return rows.map((d,i)=>[Object.assign(d,{_ext:true,_row:i+1}), res.row_results[i]]).filter((p,i)=>hasExtreme(demandRows[i]));
 }
@@ -5299,7 +5309,7 @@ function runAllCalculations(){
     if(d) demandRows.push(d); else demandRows.push({Pu:0,Mu:0,Vu:0,Tu:0,Vp:0,Ms:0,Ps:0,x:null,dp:null,fpe:null,load_case:'service_I_full'});
   }
   const activeIdx=Math.max(0,activeRow-1);
-  const payload=JSON.stringify({inputs,demandRows,activeRow:activeIdx});
+  const payload=calculationPayload(inputs,demandRows,activeIdx);
   // Call Python bridge
   if(window.pywebview && window.pywebview.api){
     window.pywebview.api.calculate(payload).then(json=>{
@@ -6338,7 +6348,7 @@ function renderShear(sh,inp,dem,fl){
     // Method 1 (Simplified, θ=45°)
     o+=SH('Method 1 &mdash; Simplified (&theta; = 45&deg;)');
     if(sh.torsion_consider){
-      o+=R('Shear term: |V<sub>u</sub>/&phi;<sub>v</sub>-V<sub>p</sub>|-0.5V<sub>s1</sub>',F(Math.max(sh.ld_VT_1-(sh.ld_T_tors||0),0),1),'kip');
+      o+=R('Shear term: |V<sub>u</sub>/&phi;<sub>v</sub>-V<sub>p</sub>|-0.5V<sub>s1</sub>',F(Math.max(sh.ld_V_1,0),1),'kip');
       o+=R('cot&theta;&middot;&radic;(shear&sup2;+torsion&sup2;) <small>(5.7.3.6.3-1)</small>',F(sh.ld_VT_1*sh.cott_1,1),'kip');
     } else {
       o+=R('(|V<sub>u</sub>/&phi;<sub>v</sub>-V<sub>p</sub>|-0.5V<sub>s1</sub>)cot&theta;',F(sh.ld_VT_1*sh.cott_1,1),'kip');
@@ -6363,7 +6373,7 @@ function renderShear(sh,inp,dem,fl){
     o+=SH('Method 3 &mdash; Appendix B5 (&theta; = '+(sh.b5_valid?F(sh.th3,2):'N/A')+'&deg;)');
     if(sh.b5_valid && sh.long_dem_3!==null){
       if(sh.torsion_consider){
-        o+=R('Shear term: |V<sub>u</sub>/&phi;<sub>v</sub>-V<sub>p</sub>|-0.5V<sub>s3</sub>',F(Math.max(sh.ld_VT_3-(sh.ld_T_tors||0),0),1),'kip');
+        o+=R('Shear term: |V<sub>u</sub>/&phi;<sub>v</sub>-V<sub>p</sub>|-0.5V<sub>s3</sub>',F(Math.max(sh.ld_V_3,0),1),'kip');
         o+=R('cot&theta;&middot;&radic;(shear&sup2;+torsion&sup2;) <small>(5.7.3.6.3-1)</small>',F(sh.ld_VT_3*sh.cott_3,1),'kip');
       } else {
         o+=R('(|V<sub>u</sub>/&phi;<sub>v</sub>-V<sub>p</sub>|-0.5V<sub>s3</sub>)cot&theta;',F(sh.ld_VT_3*sh.cott_3,1),'kip');
@@ -6474,7 +6484,7 @@ function renderTorsion(tor,inp,dem){
   o+=R('Shear utilization',F(shearUtil,1)+'%');
   o+=R('Available A<sub>t</sub>/s per leg = (A<sub>v</sub>/s<sub>prov</sub> &minus; A<sub>v</sub>/s<sub>shear</sub>)/2',F(tor.At_s_avail,5),'in&sup2;/in');
   }
-  o+=R('&theta; (from GP)',F(tor.theta,2),'&deg;');
+  o+=R('&theta; (selected shear method)',F(tor.theta,2),'&deg;');
   if(tor.Av_s_total!=null) o+=R('T<sub>n</sub> using design A<sub>t</sub>/s',F(tor.Tn,1),'kip-in');
   else
   o+=R('T<sub>n</sub> = 2A<sub>o</sub>(A<sub>t</sub>/s)<sub>avail</sub>f<sub>y</sub>cot&theta;&lambda;<sub>duct</sub> <small>(5.7.3.6.2-1)</small>',F(tor.Tn,1),'kip-in');
@@ -8426,7 +8436,7 @@ function generateReport(){
     if(rptM1){
       h2+=`<h3>11.1 Method 1 &mdash; Simplified (&theta; = 45&deg;)</h3>`;
       if(sh.torsion_consider){
-        h2+=RR('Shear term: |V<sub>u</sub>/&phi;<sub>v</sub>&minus;V<sub>p</sub>|&minus;0.5V<sub>s1</sub>',F(Math.max(sh.ld_VT_1-(sh.ld_T_tors||0),0),1),'kip');
+        h2+=RR('Shear term: |V<sub>u</sub>/&phi;<sub>v</sub>&minus;V<sub>p</sub>|&minus;0.5V<sub>s1</sub>',F(Math.max(sh.ld_V_1,0),1),'kip');
         h2+=RR('cot&theta;&middot;&radic;(shear&sup2;+torsion&sup2;)',F(sh.ld_VT_1*sh.cott_1,1),'kip');
       } else {
         h2+=RR('(|V<sub>u</sub>/&phi;<sub>v</sub>&minus;V<sub>p</sub>|&minus;0.5V<sub>s1</sub>)cot&theta;',F(sh.ld_VT_1*sh.cott_1,1),'kip');
@@ -8456,7 +8466,7 @@ function generateReport(){
       h2+=`<h3>11.${m3sub} Method 3 &mdash; Appendix B5 (&theta; = ${sh.b5_valid?F(sh.th3,2):'N/A'}&deg;)</h3>`;
       if(sh.b5_valid && sh.long_dem_3!==null && sh.long_dem_3!==undefined){
         if(sh.torsion_consider){
-          h2+=RR('Shear term: |V<sub>u</sub>/&phi;<sub>v</sub>&minus;V<sub>p</sub>|&minus;0.5V<sub>s3</sub>',F(Math.max(sh.ld_VT_3-(sh.ld_T_tors||0),0),1),'kip');
+          h2+=RR('Shear term: |V<sub>u</sub>/&phi;<sub>v</sub>&minus;V<sub>p</sub>|&minus;0.5V<sub>s3</sub>',F(Math.max(sh.ld_V_3,0),1),'kip');
           h2+=RR('cot&theta;&middot;&radic;(shear&sup2;+torsion&sup2;)',F(sh.ld_VT_3*sh.cott_3,1),'kip');
         } else {
           h2+=RR('(|V<sub>u</sub>/&phi;<sub>v</sub>&minus;V<sub>p</sub>|&minus;0.5V<sub>s3</sub>)cot&theta;',F(sh.ld_VT_3*sh.cott_3,1),'kip');
@@ -8489,7 +8499,7 @@ function generateReport(){
     h2+=REQ("(A<sub>t</sub>/s)<sub>avail</sub> = (A<sub>v</sub>/s<sub>prov</sub> &minus; A<sub>v</sub>/s<sub>shear</sub>) / 2 = ("+F(tor.Av_s_prov,5)+" &minus; "+F(tor.Av_s_shear,5)+") / 2 = "+F(tor.At_s_avail,5)+" in&sup2;/in");
     }
     h2+=RR('A<sub>o</sub> (shear flow area)',F(tor.Ao,2),'in&sup2;');
-    h2+=RR('&theta; (from GP method)',F(tor.theta,2),'&deg;');
+    h2+=RR('&theta; (selected shear method)',F(tor.theta,2),'&deg;');
     h2+=RR('&lambda;<sub>duct</sub>',F(sh.lambda_duct,4));
     h2+=RR('T<sub>n</sub>',F(tor.Tn,1),'kip-in');
     h2+=RR('<b>T<sub>r</sub> = &phi;T<sub>n</sub></b>','<b>'+F(tor.Tr,1)+'</b>','kip-in');
@@ -8830,7 +8840,7 @@ function generateReport(){
       const d=X.rows[i], Vr=cap['Vr'+k], ld=cap['long_dc_'+k];
       h2+=`<tr><td>${i+1}</td><td>${F(d.Pu,1)}</td><td>${F(d.Mu,1)}</td><td>${F(d.Vu,1)}</td><td>${F(d.Tu,1)}</td>`
         +`<td>${F(Math.abs(cap.Mr),1)}</td><td>${F(Vr,1)}</td><td>${F(cap.Tr,1)}</td>`
-        +`<td>${cap.pmOutside?'&infin;':dcTxt(d.Mu,cap.Mr)}</td><td>${dcTxt(d.Vu,Vr)}</td><td>${dcTxt(d.Tu,cap.Tr)}</td><td>${ld!=null?F(ld,3):'&mdash;'}</td>`
+        +`<td>${cap.pmOutside?'&infin;':dcTxt(d.Mu,cap.Mr)}</td><td>${dcTxt(d.Vu,Vr)}</td><td>${cap.torsionConsider?dcTxt(d.Tu,cap.Tr):'&mdash;'}</td><td>${ld!=null?F(ld,3):'&mdash;'}</td>`
         +`<td>${cap.flexStatus}</td><td>${cap.shearStatus==='NR'?'N/R':cap.shearStatus}</td></tr>`;
     });
     h2+=`</tbody></table><hr>`;
@@ -9523,7 +9533,12 @@ window.addEventListener('load',()=>{
   });
   // Wire shear method checkboxes to rebuild demand table header
   ['chk_method1','chk_method2','chk_method3','chk_long_reinf'].forEach(id=>{
-    document.getElementById(id).addEventListener('change',()=>{rebuildDemandThead();applyDemandColVisibility();});
+    document.getElementById(id).addEventListener('change',()=>{
+      const previous=shearCapacityMethod;
+      rebuildDemandThead();
+      applyDemandColVisibility();
+      if(previous!==shearCapacityMethod) debouncedCalculate();
+    });
   });
   // Wire Service-tab inputs (crack_mode + PT case selectors + f'ci + phi_w + bonded) to trigger recalc banner
   ['crack_mode','pt_bonded','pt_fci_chk','pt_temp_comp_case','pt_temp_tens_case','pt_srv3_tens_case','pt_phi_w'].forEach(id=>{

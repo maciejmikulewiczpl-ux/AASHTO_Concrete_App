@@ -1090,7 +1090,8 @@ def compute_row_capacities_circ(I, pm_sag, pm_hog, Pu, Mu, Vu, Tu, Vp, Ms, Ps, d
     flex_status = "NG" if (not pu_in_range or not flex_cap_ok or pm_outside) else ("MIN" if not min_ok else "OK")
 
     sh_reqd = sh["sh_reqd"]
-    if sh["Vr2"] < abs(Vu):
+    k = sh["selected_method"]
+    if sh[f"Vr{k}"] < abs(Vu) or (k == 1 and not sh["m1_applicable"]):
         shear_status = "NG"
     elif sh_reqd and not sh["has_min_av"]:
         shear_status = "NG"

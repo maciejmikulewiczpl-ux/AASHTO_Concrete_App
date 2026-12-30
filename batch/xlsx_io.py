@@ -149,6 +149,8 @@ INSTRUCTIONS = [
     "- Flexure: Mr = φ·Mn at the row's axial load Pu (from the P-M interaction curve, as the app's demand",
     "  table shows); D/C flexure = |Mu| / Mr. Mn at Pu = Mr / φ. Pu: compression negative. D/C shear = |Vu| / Vr,",
     "  D/C torsion = |Tu| / Tr when torsion must be considered; blank below or at threshold, inf at zero resistance.",
+    "- Shear capacity for D/C selects the same method for shear status, hoop allocation, torsion resistance",
+    "  and longitudinal steel. Simplified uses 45 degrees; check eligibility per 5.7.3.4.1. Change method with Full.",
     "- Circular columns: longitudinal steel D/C includes flexure, axial load and shear (5.7.3.5-1), plus",
     "  torsion when required (5.7.3.6.3-1). Net compression displays as zero. Limit = 1.00, not the flexure limit.",
     "  Settings > Enforce longitudinal steel (Strength / Extreme): TRUE by default. FALSE keeps ratios and",
@@ -1127,13 +1129,13 @@ def _read(path: str) -> _Job:
         if csi[SHEET_FORCES_EXT] and fmap:
             notes.append(_extreme_note(settings_form))
 
-        # Older full runs did not retain longitudinal maxima.
-        fingerprint = "long-v1:" + digest.hexdigest()
+        # Changing shear method can also move the governing torsion and longitudinal cases.
+        fingerprint = run["shearCapacityMethod"] + ":" + digest.hexdigest()
         reduced = run["analysis_type"] == "Governing Cases Only"
         selected = None
         if reduced:
             if BASELINE not in wb or wb[BASELINE]["A1"].value != fingerprint:
-                raise ValueError("No matching CSI baseline. Run Full first and after changing forces or Frame Map.")
+                raise ValueError("No matching CSI baseline. Run Full first and after changing forces, Frame Map or shear method.")
             selected = {row for row, in wb[BASELINE].iter_rows(min_row=2, max_col=1, values_only=True)}
             if not selected or not all(isinstance(i, int) and i >= 0 for i in selected):
                 raise ValueError("No valid governing CSI cases. Run Full first.")

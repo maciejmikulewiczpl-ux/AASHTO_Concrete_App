@@ -29,6 +29,46 @@ from tests.fixtures import (
 from calc_engine import BARS, calculate_all
 
 
+@pytest.mark.parametrize("method,k", [("simp", 1), ("gp", 2), ("b5", 3)])
+@pytest.mark.parametrize("circular", [False, True])
+def test_selected_method_drives_concurrent_torsion_and_row_status(method, k, circular):
+    from tests.test_circular import circ_inputs
+    raw = circ_inputs() if circular else make_inputs(
+        b=36, h=36, shN=5, s_shear=6, nBars_bot=6, barN_bot=9, d_bot=32)
+    raw["shear_method"] = method
+    ds = [demand(Mu=1700, Pu=-500, Vu=v, Tu=1800) for v in (140, 260)]
+    result = calculate_all(raw, ds, 0)
+    for i, row in enumerate(result["row_results"]):
+        active = calculate_all(raw, ds, i)
+        sh, tor = active["shear"], active["torsion"]
+        assert tor["consider"] and tor["theta"] == sh[f"th{k}"]
+        cot = 1 / math.tan(math.radians(tor["theta"]))
+        needed = max(ds[i]["Vu"] / 0.9 - sh[f"Vc{k}"], 0) / (60 * sh["dv"] * cot)
+        assert tor["Av_s_shear"] == pytest.approx(needed)
+        tr = 0.9 * 2 * tor["Ao"] * max(.31 / 6 - needed / 2, 0) * 60 * cot
+        assert tor["Tr"] == pytest.approx(tr)
+        assert row["Tr"] == pytest.approx(tr)
+        assert row["shearStatus"] == ("NG" if ds[i]["Vu"] > sh[f"Vr{k}"] else "OK")
+        assert row[f"long_dc_{k}"] == pytest.approx(tor["long_dem_comb"] / sh["long_cap"])
+
+
+def test_simplified_longitudinal_torsion_threshold_is_strict_and_sign_independent():
+    from tests.test_circular import circ_inputs
+    raw = circ_inputs(shear_method="simp")
+    d = demand(Mu=3500, Vu=150)
+    threshold = calculate_all(raw, [d], 0)["torsion"]["thresh"]
+    ds = [dict(d, Tu=t) for t in (0, threshold, threshold + .01, -threshold - .01)]
+    result = calculate_all(raw, ds, 2)
+    rows = result["row_results"]
+    assert [r["torsionConsider"] for r in rows] == [False, False, True, True]
+    ratios = [r["long_dc_1"] for r in rows]
+    assert ratios[0] == ratios[1] < ratios[2] == ratios[3]
+    sh, tor = result["shear"], result["torsion"]
+    shear = 150 / .9 - .5 * min(sh["Vs1"], 150 / .9)
+    torque = .45 * tor["ph"] * (threshold + .01) / (2 * tor["Ao"] * .9)
+    assert tor["long_dem_comb"] == pytest.approx(sh["ld_M"] + math.hypot(shear, torque))
+
+
 def test_concurrent_shear_reserves_duct_reduced_steel():
     raw = make_inputs(b=18, h=40, nBars_bot=5, barN_bot=9, d_bot=36, shN=5, s_shear=6,
                       ductDia=4, nStrands=6, dp=28, fpe=160, sectionClass="CIP_PT")

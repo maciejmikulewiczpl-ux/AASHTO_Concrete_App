@@ -177,7 +177,8 @@ SETTINGS_ROWS += [
             "reinforcement force. Resultants = force centroid spacing at P=0 (app interpretation of "
             "5.7.2.8, not a separate code equation). All use at least max(0.9de, 0.72D). Rerun Full after changes."),
     _c("Shear capacity for D/C", "shear_method", "choice", ALL, False, ("gp", "simp", "b5"), "gp", group="Run",
-       note="gp = General Procedure, simp = Simplified, b5 = Appendix B5 (as the app's D/C selector)"),
+       note="gp = General Procedure, simp = Simplified, b5 = Appendix B5. Controls shear, torsion and "
+            "longitudinal steel together. Rerun Full when changed."),
     *(_c(f"Enforce longitudinal steel ({state})", f"long_{state.lower()}", "bool", ALL, False,
          default=True, group="Run",
          note="Circular columns: 5.7.3.5 or 5.7.3.6.3 with torsion. TRUE = D/C > 1 marks NG and can govern. "
@@ -252,7 +253,7 @@ RESULT_COLUMNS: list[RCol] = (
          ("Has min. Av", "res.shear.has_min_av", "text"), ("s,max", "res.shear.s_max_sh", "length"),
          ("D/C shear", "calc.dc_V", "dimensionless"),
          ("Long. steel D/C (V)", "calc.long_dc", "dimensionless"), ("Long. steel OK (V)", "calc.long_ok", "text"),
-         ("Shear status (engine, GP)", "row.shearStatus", "text"))
+         ("Shear status (selected)", "row.shearStatus", "text"))
     + _r("Torsion",
          ("Torsion considered", "res.torsion.consider", "text"), ("Tcr", "res.torsion.Tcr", "moment"),
          ("Torsion threshold", "res.torsion.thresh", "moment"), ("Tr", "res.torsion.Tr", "moment"),

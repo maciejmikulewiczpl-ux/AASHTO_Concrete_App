@@ -19,8 +19,6 @@ from batch.inputs import extreme_inputs, inputs_from_form
 from batch.project import build_project, state_from_form, write_project
 from batch.sheet_io import INPUT_UNITS, default_base_form, group_rows, parse_settings, read_tsv
 
-_METHOD_K = {"simp": 1, "gp": 2, "b5": 3}
-
 
 def _get(ctx: dict, path: str):
     cur = ctx
@@ -82,7 +80,7 @@ _STRENGTH_LIKE = (STRENGTH, EXTREME)
 
 
 def _calc_fields(res, rr, mp, demand, method, status_parts, limit=None):
-    k = _METHOD_K[method]
+    k = calc_engine.SHEAR_METHODS[method]
     sh = res.get("shear", {})
     flex = res.get("flexure", {})
     vr = rr.get(f"Vr{k}")
@@ -134,7 +132,10 @@ def _calc_fields(res, rr, mp, demand, method, status_parts, limit=None):
     if limit not in _STRENGTH_LIKE and rr.get("crackFssOver") and "crackDC" not in rr:
         calc["warning"] = "Warning: fss > 0.6·fy (5.6.7 limit; not counted as NG)"
     if limit != SERVICE and rr.get("shearStatus") == "NG":
-        status_parts.append("shear (engine)")
+        if k == 1 and not sh["m1_applicable"]:
+            status_parts.append("Simplified shear not applicable: " + sh["m1_na_reason"])
+        else:
+            status_parts.append("shear (engine)")
     return calc
 
 
@@ -147,6 +148,7 @@ def _run_section(sec, units, run, limits=None, on_row=None):
     exact (moment, axial) inputs. limits: per demand row, STRENGTH / SERVICE / None (both).
     on_row(limit): optional, called before each row is run (progress reporting)."""
     inputs = inputs_from_form(sec.form, units)
+    inputs["shear_method"] = run["shearCapacityMethod"]
     rows = [dict(d, Vp=0, x=None, dp=None, fpe=None, load_case="service_I_full") for d in sec.demands]
     limits = limits or [None] * len(rows)
     m = run["mphi"]
