@@ -135,7 +135,7 @@ def test_units_ft_converted():
 def test_settings_defaults_when_blank():
     form, units, opts = parse_settings([["Setting", "Value"]])
     assert units == KIP_IN and form["codeEdition"] == "CA" and form["crack_mode"] == "actual"
-    assert opts == {"shearCapacityMethod": "gp",
+    assert opts == {"shearCapacityMethod": "gp", "long_strength": True, "long_extreme": True,
                     "mphi": {"model": "service", "expected_concrete": False, "expected_steel": False},
                     "ieff_at_mu": True, "ieff_at_ms": True, "project_path": "", "overwrite_project": True,
                     "project_rows": "all", "analysis_type": "Full"}

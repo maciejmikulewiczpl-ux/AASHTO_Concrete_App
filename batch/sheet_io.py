@@ -133,6 +133,7 @@ def parse_settings(rows: list[list[str]]) -> tuple[dict, dict, dict]:
     form = {k: v for k, v in vals.items() if k not in RUN_KEYS}
     units = {"force": vals["unit_force"], "length": vals["unit_length"]}
     run = {"shearCapacityMethod": vals["shear_method"],
+           "long_strength": vals["long_strength"], "long_extreme": vals["long_extreme"],
            "mphi": {"model": vals["mphi_model"], "expected_concrete": bool(vals["mphi_exp_c"]),
                     "expected_steel": bool(vals["mphi_exp_s"])},
            "ieff_at_mu": vals["ieff_at_mu"] is not False,

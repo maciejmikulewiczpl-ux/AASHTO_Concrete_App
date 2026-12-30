@@ -64,6 +64,7 @@ XLSX_RESULT_SOURCES = (
     "calc.dv_method", "res.shear.dv", "res.flexure.dv_geometric",
     "calc.dv_moment", "res.flexure.dv_resultants",
     "calc.Tu", "calc.Tr", "calc.dc_T",
+    "calc.long_dc", "meta.long_mode",
     "calc.Ps", "calc.Ms", "row.crackApplies", "row.crackFss", "row.crackFssUsed", "row.crackFssOver",
     "row.crackS", "row.crackSlim",
     "calc.dc_crack", "row.crackStatus",
@@ -71,8 +72,9 @@ XLSX_RESULT_SOURCES = (
 )
 _META_HEADERS = {"meta.bent": "Bent", "meta.frame": "Frame", "meta.location": "Location",
                  "meta.case": "Load case", "meta.limit_state": "Limit state",
-                 "meta.dc_limit_flex": "D/C limit flexure"}
-_META_COLS = {"meta.dc_limit_flex": ("dimensionless", "Flexure")}  # (kind, group); others: text, Row
+                 "meta.dc_limit_flex": "D/C limit flexure", "meta.long_mode": "Check mode"}
+LONG_STEEL = "Longitudinal steel"
+_META_COLS = {"meta.dc_limit_flex": ("dimensionless", "Flexure"), "meta.long_mode": ("text", LONG_STEEL)}
 _XLSX_HEADERS = {"calc.Tr": "Tr", "row.crackS": "s bars", "row.crackSlim": "s,max (crack)",
                  "calc.dc_crack": "D/C crack"}  # the TSV route keeps the full header
 RI_LIMIT_STATE = "Strength + Service"  # 'Rect & I' rows carry Pu..Tu and Ps, Ms together
@@ -80,6 +82,7 @@ _RC_INDEX = {c.source: i for i, c in enumerate(C.RESULT_COLUMNS)}
 XLSX_RESULT_IDX = [_RC_INDEX.get(s) for s in XLSX_RESULT_SOURCES]
 XLSX_RESULT_COLUMNS = [
     C.RCol(_META_HEADERS[s], s, *_META_COLS.get(s, ("text", "Row"))) if i is None
+    else C.RESULT_COLUMNS[i]._replace(header="D/C longitudinal steel", group=LONG_STEEL) if s == "calc.long_dc"
     else C.RESULT_COLUMNS[i]._replace(group="Effective stiffness") if "mphi" in s
     else C.RESULT_COLUMNS[i]._replace(header=_XLSX_HEADERS.get(s, C.RESULT_COLUMNS[i].header))
     for s, i in zip(XLSX_RESULT_SOURCES, XLSX_RESULT_IDX)]
@@ -135,7 +138,8 @@ INSTRUCTIONS = [
     "5. The app writes the Results sheet into this workbook (one row per check; 'Input row' names the sheet",
     "   and row; ERROR rows carry the reason in Message), fills 'Rows checked' on the Frame Map, lists unmapped",
     "   frames and other notes below the results, writes 'DC Summary' (per bent: Strength and Extreme",
-    "   flexure, shear and torsion separately, plus Service crack control). Each block shows the worst",
+    "   flexure, shear, torsion and column longitudinal steel separately, plus Service crack control).",
+    "   Each block shows the worst",
     "   D/C relative to its limit, the limit, case and Results link. Red bars exceed the dashed limits.",
     "   Governing check identifies the largest D/C divided by its applicable limit (1.00 = fully utilized),",
     "   also shown in the overall chart. The app saves",
@@ -145,6 +149,10 @@ INSTRUCTIONS = [
     "- Flexure: Mr = φ·Mn at the row's axial load Pu (from the P-M interaction curve, as the app's demand",
     "  table shows); D/C flexure = |Mu| / Mr. Mn at Pu = Mr / φ. Pu: compression negative. D/C shear = |Vu| / Vr,",
     "  D/C torsion = |Tu| / Tr when torsion must be considered; blank below or at threshold, inf at zero resistance.",
+    "- Circular columns: longitudinal steel D/C includes flexure, axial load and shear (5.7.3.5-1), plus",
+    "  torsion when required (5.7.3.6.3-1). Net compression displays as zero. Limit = 1.00, not the flexure limit.",
+    "  Settings > Enforce longitudinal steel (Strength / Extreme): TRUE by default. FALSE keeps ratios and",
+    "  exceedance highlighting but excludes that check from NG, Max utilization and Governing check.",
     "- Crack control (Art. 5.6.7): D/C crack = bar spacing s / s,max at the row's Ps, Ms. 'Crack check applies'",
     "  is FALSE (D/C crack, s,max blank) when the tension under Ps, Ms is at most 0.8·fr (every mode). 'fss calc.'",
     "  = steel stress from the cracked section under Ps, Ms; 'fss for s,max' depends on Settings 'Crack-control",
@@ -153,7 +161,7 @@ INSTRUCTIONS = [
     "  strict = use the larger of fss / (0.6·fy) and s / s,max using actual fss. Crack status identifies",
     "  the governing ratio (Stress or Spacing), even when both checks pass.",
     "Analysis Type: Full checks all rows and saves the governing CSI cases for each Frame Map row.",
-    "  Governing Cases Only rechecks the last Full flexure, shear, torsion and crack maxima by limit state.",
+    "  Governing Cases Only rechecks the last Full flexure, shear, torsion, longitudinal and crack maxima by state.",
     "  Rect & I rows always run. Other settings (including Ieff) apply to the analyzed rows only.",
     "  Results and project are replaced per run. Changed CSI forces or mapping require Full.",
     "  For iteration only: reinforcement or settings can change which cases govern. Verify with Full.",
@@ -472,7 +480,7 @@ def _upgrade_layout(wb) -> None:
         missing = [s for s in C.SETTINGS_ROWS if s.header not in present]
         if missing:
             r = ws.max_row + 2
-            ws.cell(r, 1, "Added by app update (blank / FALSE = previous behaviour)").font = \
+            ws.cell(r, 1, "Added by app update (see defaults and notes)").font = \
                 Font(bold=True, color=GROUP_TEXT)
             for r, s in enumerate(missing, r + 1):
                 ws.cell(r, 1, s.header).alignment = Alignment(indent=1, vertical="center")
@@ -1119,7 +1127,8 @@ def _read(path: str) -> _Job:
         if csi[SHEET_FORCES_EXT] and fmap:
             notes.append(_extreme_note(settings_form))
 
-        fingerprint = digest.hexdigest()
+        # Older full runs did not retain longitudinal maxima.
+        fingerprint = "long-v1:" + digest.hexdigest()
         reduced = run["analysis_type"] == "Governing Cases Only"
         selected = None
         if reduced:
@@ -1161,6 +1170,8 @@ def _read(path: str) -> _Job:
                     out[full.index(next(c.header for c in C.INPUT_COLUMNS if c.key == k))] = \
                         _num_text(from_engine(d[src_k], kind, INPUT_UNITS))
                 m = {"bent": bent, "frame": frame, "location": loc, "case": case, "limit_state": limit}
+                if limit in (runner.STRENGTH, runner.EXTREME):
+                    m["long_mode"] = "Enforced" if run[f"long_{limit.lower()}"] else "Report only"
                 if flex_limits.get(limit) is not None:
                     m["dc_limit_flex"] = flex_limits[limit]
                 add(out, f"{SHEET_CIRC} row {def_row}", m)
@@ -1217,7 +1228,8 @@ def write_results(path: str, lines: list[list[str]], meta: list | None = None, n
 
     def pick(n: int, line: list[str]) -> list[str]:
         m = meta[n - 2] if n >= 2 and n - 2 < len(meta) else {}
-        return [line[i] if i is not None else (m.get(s[5:], "") if n >= 2 else "")
+        return ["" if n >= 2 and s == "calc.long_dc" and not m.get("long_mode")
+                else line[i] if i is not None else (m.get(s[5:], "") if n >= 2 else "")
                 for s, i in zip(XLSX_RESULT_SOURCES, XLSX_RESULT_IDX)]
 
     lines = [pick(n, line) for n, line in enumerate(lines)]
@@ -1260,7 +1272,7 @@ def write_results(path: str, lines: list[list[str]], meta: list | None = None, n
     if last_r >= C.RESULTS_FIRST_DATA_ROW:
         lim_n = next(n for n, c in enumerate(XLSX_RESULT_COLUMNS, 1) if c.source == "meta.dc_limit_flex")
         for n, col in enumerate(XLSX_RESULT_COLUMNS, 1):
-            if col.source.startswith("calc.dc_"):
+            if col.source.startswith("calc.dc_") or col.source == "calc.long_dc":
                 L = get_column_letter(n)
                 ws.conditional_formatting.add(f"{L}{C.RESULTS_FIRST_DATA_ROW}:{L}{last_r}", CellIsRule(
                     operator="greaterThan", formula=["1"], fill=PatternFill(bgColor=DC_BAD_FILL),
@@ -1345,7 +1357,7 @@ def _dc_value(v: str):
 
 SUMMARY_SHEET = "DC Summary"   # Excel sheet names cannot contain '/'
 SUMMARY_CHECKS = tuple((check, state, f"D/C {check.lower()}")
-                       for check in ("Flexure", "Shear", "Torsion")
+                       for check in ("Flexure", "Shear", "Torsion", LONG_STEEL)
                        for state in (runner.STRENGTH, runner.EXTREME)) + (
                            ("Crack control", runner.SERVICE, "D/C crack"),)
 SUMMARY_PER_CHECK = ("D/C", "Limit", "Load case", "Results row")
@@ -1394,6 +1406,8 @@ def summarize(lines: list[list[str]]) -> list[dict]:
             if best is None or utilization > best["dc"] / best["limit"]:
                 g[name, limit_state] = {"dc": dc, "limit": lim,
                                         "case": line[h["Load case"]] or line[h["Input row"]], "row": r}
+            if name == LONG_STEEL and line[h["Check mode"]] == "Report only":
+                continue
             if g["max"] is None or utilization > g["max"]:
                 g["max"] = utilization
                 g["governing"] = f"{name} - {limit_state}"
@@ -1431,7 +1445,12 @@ def _write_summary(wb, lines: list[list[str]]) -> None:
     ws.sheet_properties.tabColor = TAB_COLORS["Results"]
     lead = ("Bent", "Section ID", "Frames", "Checks", "Errors", "Status", SUMMARY_UTILIZATION, SUMMARY_GOVERNING)
     heads = list(lead) + [x for _ in SUMMARY_CHECKS for x in SUMMARY_PER_CHECK]
-    groups = ["Bent"] * len(lead) + [f"{n} - {state}" for n, state, _ in SUMMARY_CHECKS for _ in SUMMARY_PER_CHECK]
+    state_idx = XLSX_RESULT_SOURCES.index("meta.limit_state")
+    mode_idx = XLSX_RESULT_SOURCES.index("meta.long_mode")
+    report_only = {line[state_idx] for line in lines[2:] if line[mode_idx] == "Report only"}
+    groups = ["Bent"] * len(lead) + [
+        f"{n} - {state}" + (" (report only)" if n == LONG_STEEL and state in report_only else "")
+        for n, state, _ in SUMMARY_CHECKS for _ in SUMMARY_PER_CHECK]
     hr = C.RESULTS_HEADER_ROW
     _group_band(ws, hr - 1, groups)
     ws.row_dimensions[hr].height = 32
@@ -1441,7 +1460,7 @@ def _write_summary(wb, lines: list[list[str]]) -> None:
                                "number to jump to that check.")
     units.font = Font(italic=True, color=NOTE_TEXT)
     widths = {"Bent": 18, "Section ID": 16, "Frames": 16, "Load case": 28, "Status": 9,
-              "Checks": 8, "Errors": 8, "D/C": 8, SUMMARY_UTILIZATION: 16, SUMMARY_GOVERNING: 25, "Results row": 9}
+              "Checks": 8, "Errors": 8, "D/C": 8, SUMMARY_UTILIZATION: 16, SUMMARY_GOVERNING: 34, "Results row": 9}
     for n, head in enumerate(heads, 1):
         ws.column_dimensions[get_column_letter(n)].width = widths.get(head, 12)
     rows = summarize(lines)

@@ -178,6 +178,11 @@ SETTINGS_ROWS += [
             "5.7.2.8, not a separate code equation). All use at least max(0.9de, 0.72D). Rerun Full after changes."),
     _c("Shear capacity for D/C", "shear_method", "choice", ALL, False, ("gp", "simp", "b5"), "gp", group="Run",
        note="gp = General Procedure, simp = Simplified, b5 = Appendix B5 (as the app's D/C selector)"),
+    *(_c(f"Enforce longitudinal steel ({state})", f"long_{state.lower()}", "bool", ALL, False,
+         default=True, group="Run",
+         note="Circular columns: 5.7.3.5 or 5.7.3.6.3 with torsion. TRUE = D/C > 1 marks NG and can govern. "
+              "FALSE = report only. Uses selected shear and dv methods and specified fy. Rerun Full.")
+      for state in ("Strength", "Extreme")),
     _c("M-φ concrete model", "mphi_model", "choice", ALL, False, ("service", "confined", "sgs", "sdc"), "service",
        group="Run", note="service = unconfined, tension to fr; confined = Mander confined core; "
                          "sgs = AASHTO SGS 3rd Ed. seismic preset; sdc = Caltrans SDC 2.1 seismic preset"),
@@ -202,7 +207,8 @@ SETTINGS_ROWS += [
             "shear, torsion, crack control (s/s,max) and longitudinal steel D/C, plus every NG row"),
 ]
 
-RUN_KEYS = ("shear_method", "mphi_model", "mphi_exp_c", "mphi_exp_s", "ieff_at_mu", "ieff_at_ms", "project_path",
+RUN_KEYS = ("shear_method", "long_strength", "long_extreme", "mphi_model", "mphi_exp_c", "mphi_exp_s",
+            "ieff_at_mu", "ieff_at_ms", "project_path",
             "overwrite_project", "project_rows", "analysis_type", "unit_force", "unit_length")
 # Settings labels of older workbooks (before 2026-12-03 the units also applied to the inputs)
 LEGACY_SETTING_LABELS = {"Force unit": "unit_force", "Length unit": "unit_length"}

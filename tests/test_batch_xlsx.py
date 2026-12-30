@@ -216,7 +216,13 @@ def test_results_match_tsv_route(ran, tmp_path):
         want = dict(zip(ALL_RH, want_all))
         for col in xlsx_io.XLSX_RESULT_COLUMNS:
             h = col.header
-            if h in ("Input row", "Bent", "Frame", "Location", "Load case", "Limit state", "D/C limit flexure"):
+            if col.source.startswith("meta.") or h == "Input row":
+                continue
+            if col.source == "calc.long_dc":
+                if got["Limit state"] == xlsx_io.RI_LIMIT_STATE:
+                    assert got[h] is None  # Excel enforcement is specific to circular CSI columns
+                else:
+                    assert got[h] == pytest.approx(max(0, float(want[by_src[col.source]])))
                 continue
             if got["Limit state"] == runner_mod.STRENGTH and h in hidden:
                 assert got[h] is None, h  # circular CSI rows: strength only, the TSV route runs both
@@ -244,7 +250,7 @@ def test_results_sheet_has_reduced_columns(ran):
                   "Pu", "Mu", "φ at Pu", "Mn at Pu", "Mr", "D/C flexure", "D/C limit flexure",
                   "Vu", "Vc", "Vs", "Vr (selected)", "D/C shear",
                   "dv method", "dv", "dv geometric", "dv moment", "dv resultants",
-                  "Tu", "Tr", "D/C torsion",
+                  "Tu", "Tr", "D/C torsion", "D/C longitudinal steel", "Check mode",
                   "Ps", "Ms", "Crack check applies", "fss calc.", "fss for s,max", "fss > 0.6·fy",
                   "s bars", "s,max (crack)", "D/C crack", "Crack status",
                   "Ieff (M-φ, at Ms)", "Ieff/Ig (M-φ, at Ms)",
@@ -489,6 +495,48 @@ def test_dc_summary_sheet(ran):
     assert bent1["Section ID"] == "C1" and bent1["Frames"] == "7" and bent1["Checks"] == 2
     link = next(c for c in ws[C.RESULTS_FIRST_DATA_ROW + 1] if c.hyperlink)
     assert link.hyperlink.location == f"Results!A{link.value}" or link.hyperlink.target == f"#Results!A{link.value}"
+
+
+def test_longitudinal_steel_governs_unless_report_only(tmp_path):
+    p = str(tmp_path / "longitudinal.xlsx")
+    xlsx_io.build_template(p)
+    section = dict(CIRC, circ_D=36, circ_bar1=9, circ_n1=12, shear_s=6)
+    _fill(p, [section], csi=[[7, 0, "S1", "Combination", None, 0, 250, 0, 0, 0, 3500]])
+    wb = load_workbook(p)
+    ext = [[7, 0, "EQ", "Combination", None, 0, 0, 0, 3700, 0, 5100]]
+    for i, line in enumerate(CSI_HEAD + ext, xlsx_io.FORCES_FIRST_ROW):
+        for j, v in enumerate(line, 1):
+            wb[xlsx_io.SHEET_FORCES_EXT].cell(i, j, v)
+    wb.save(p)
+    for strength, extreme in [(True, True), (False, True), (True, False), (False, False)]:
+        if not (strength and extreme):
+            wb = load_workbook(p)
+            settings = {r[0].value: r[1] for r in wb["Settings"].rows}
+            settings["Enforce longitudinal steel (Strength)"].value = strength
+            settings["Enforce longitudinal steel (Extreme)"].value = extreme
+            wb.save(p)
+        xlsx_io.run_workbook(p)
+        rows = list(_results(p).values())
+        ws = load_workbook(p)["DC Summary"]
+        enabled = {}
+        for result, enforce, eq in zip(rows, (strength, extreme), ("5.7.3.5-1", "5.7.3.6.3-1")):
+            dc = result["D/C longitudinal steel"]
+            assert dc > 1
+            assert result["Status"] == ("NG" if enforce else "OK")
+            assert result["Check mode"] == ("Enforced" if enforce else "Report only")
+            label = "Longitudinal steel - " + result["Limit state"]
+            col = next(c.column for c in ws[1] if str(c.value).startswith(label))
+            assert ws.cell(4, col).value == dc
+            assert ws.cell(4, col + 2).value == result["Load case"]
+            if enforce:
+                assert eq in result["Message"]
+                enabled[label] = dc
+        assert ws["F4"].value == ("NG" if enabled else "OK")
+        if enabled:
+            assert ws["H4"].value == max(enabled, key=enabled.get)
+            assert ws["G4"].value == max(enabled.values())
+        else:
+            assert ws["G4"].value < 1
 
 
 def test_governing_cases_reuse_full_and_apply_current_settings(tmp_path):
@@ -799,6 +847,7 @@ def test_strength_and_service_force_sheets(tmp_path):
     st, sv1, sv2 = (v for _, v in rows)
     assert [v["Limit state"] for v in (st, sv1, sv2)] == ["Strength", "Service", "Service"]
     strength_only = ("Pu", "Mu", "Mr", "D/C flexure", "Vu", "D/C shear", "Tu", "D/C torsion",
+                     "D/C longitudinal steel", "Check mode",
                      "Ieff (M-φ, at Mu)")
     service_only = ("Ps", "Ms", "fss calc.", "fss for s,max", "s bars", "s,max (crack)", "Crack status",
                     "Crack check applies", "Ieff (M-φ, at Ms)")

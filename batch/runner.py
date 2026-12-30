@@ -187,6 +187,16 @@ def _run_section(sec, units, run, limits=None, on_row=None):
         parts = []
         calc = _calc_fields(res, rr, mp, demand, run["shearCapacityMethod"], parts, limit)
         calc["limit_state"] = limit
+        if limit in _STRENGTH_LIKE:
+            if calc["long_dc"] is not None:
+                # Net compression requires no tensile steel.
+                calc["long_dc"] = max(0.0, calc["long_dc"])
+            if run[f"long_{limit.lower()}"]:
+                if calc["long_dc"] is None or calc["long_ok"] is None:
+                    parts.append("longitudinal steel unavailable for selected shear method")
+                elif not calc["long_ok"]:
+                    equation = "5.7.3.6.3-1" if rr["torsionConsider"] else "5.7.3.5-1"
+                    parts.append(f"longitudinal steel ({equation})")
         ieff_u = (mp_u.get("service") or {}).get("Ieff")
         if ieff_u is not None and ref.get("Ig"):
             calc["mphi_Ieff_Ig_Mu"] = ieff_u / ref["Ig"]
