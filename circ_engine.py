@@ -240,7 +240,7 @@ def derive_circular(I):
     if has_trans:
         tie_n = max(int(I.get("circ_tie_legs") or 0), 0)
         tie_bar = ce.BARS.get(int(I.get("circ_tie_bar") or I["shN"]), tr_bar)
-        Av = 2.0 * tr_bar["a"] + tie_n * tie_bar["a"]
+        Av = 2.0 * I["shBar_a"] + tie_n * tie_bar["a"]
         I["circ_tie_a"] = tie_bar["a"] if tie_n > 0 else 0.0
         I["circ_tie_legs"] = tie_n
     else:
@@ -248,12 +248,11 @@ def derive_circular(I):
         I["circ_tie_a"] = 0.0
         I["circ_tie_legs"] = 0
     I["Av"] = Av
-    I["shBar_a"] = tr_bar["a"]
     I["shBar_d"] = tr_bar["d"]
     # Effective leg count: do_torsion apportions shear demand to the 2 "external" legs (the hoop)
-    I["shear_legs"] = Av / tr_bar["a"] if (has_trans and tr_bar["a"] > 0) else 0
+    I["shear_legs"] = Av / I["shBar_a"] if has_trans else 0
     I["tN"] = int(I["shN"])
-    I["tBar_a"] = tr_bar["a"]
+    I["tBar_a"] = I["shBar_a"]
     I["tBar_d"] = tr_bar["d"]
     I["at_add_bar_a"] = 0
     I["at_add_bar_d"] = 0
@@ -987,7 +986,9 @@ def circ_transverse_summary(I):
     s = I["s_shear"]
     A_sp = I["shBar_a"] if I["Av"] > 0 else 0.0
     d_sp = I["circ_trans_d"]
+    width = d_sp * I["trans_bundle"]
     out = {
+        "trans_bundle": I["trans_bundle"],
         "type": ttype, "barN": int(I["shN"]) if I["Av"] > 0 else 0, "A_bar": A_sp, "d_bar": d_sp,
         "s": s, "tie_legs": I["circ_tie_legs"], "A_tie": I["circ_tie_a"], "Av": I["Av"],
         "Dh": I["circ_tors"]["Dh"], "closure": I["circ_hoop_closure"], "confined": I["circ_confined"],
@@ -1000,7 +1001,7 @@ def circ_transverse_summary(I):
         fyh = min(I["fy_trans"], 75.0)
         rho_min = 0.45 * (I["Ag"] / Ac - 1.0) * I["fc"] / fyh if (Ac > 0 and fyh > 0) else 0.0
         out.update({"Dc": Dc, "Ac": Ac, "rho_s": rho_s, "rho_s_min": rho_min, "fyh": fyh,
-                    "rho_s_ok": rho_s >= rho_min, "clear_pitch": s - d_sp})
+                    "rho_s_ok": rho_s >= rho_min, "clear_pitch": s - width})
     out["detailing"] = _circ_detailing(I, s, d_sp)
     return out
 
@@ -1027,8 +1028,9 @@ def _circ_detailing(I, s, d_sp):
         return chk
     db_long = min((rg["bar_d"] for rg in rings), default=0.0)
     clear_min = max(1.0, 1.33 * ag)
-    add("Clear spacing of transverse bars", f"{s - d_sp:.2f} in", f"≥ {clear_min:.2f} in",
-        s - d_sp >= clear_min - 1e-9, "5.10.4.2 / 5.10.4.3 / 5.10.4.4")
+    gap = s - d_sp * I["trans_bundle"]
+    add("Clear spacing of transverse bars", f"{gap:.2f} in", f"≥ {clear_min:.2f} in",
+        gap >= clear_min - 1e-9, "5.10.4.2 / 5.10.4.3 / 5.10.4.4")
     if I["circ_confined"]:
         ref = "5.10.4.2" if I["circ_spiral"] else "5.10.4.4"
         s_max = min(6.0 * db_long, 6.0)
@@ -1106,6 +1108,7 @@ def compute_row_capacities_circ(I, pm_sag, pm_hog, Pu, Mu, Vu, Tu, Vp, Ms, Ps, d
     long_ok_3 = sh["long_ok_3"]
     return {
         "Mr": -Mr if Mu < 0 else Mr, "Vr1": sh["Vr1"], "Vr2": sh["Vr2"], "Vr3": sh["Vr3"], "Tr": tor["Tr"],
+        "Tr1": tor["Tr1"], "Tr2": tor["Tr2"], "Tr3": tor["Tr3"],
         "Vnmax": sh["Vnmax"],
         "Vn1_uncapped": sh["Vn1_uncapped"], "Vn1_capped": sh["Vn1_capped"],
         "Vn2_uncapped": sh["Vn2_uncapped"], "Vn2_capped": sh["Vn2_capped"],
@@ -1187,7 +1190,7 @@ def calculate_all_circ(raw_inputs, demand_rows, active_row_idx):
             "isCirc": True, "D": I["D"], "secType": "CIRCULAR",
             "circ_trans_type": I["circ_trans_type"], "circ_spiral": I["circ_spiral"],
             "circ_hoop_closure": I["circ_hoop_closure"], "circ_confined": I["circ_confined"],
-            "Av": I["Av"], "circ_Ast": I["circ_Ast"],
+            "Av": I["Av"], "circ_Ast": I["circ_Ast"], "trans_bundle": I["trans_bundle"],
         },
         "demands": {"Pu": Pu, "Mu": Mu, "Vu": Vu, "Tu": Tu, "Vp": Vp, "Ms": Ms, "Ps": Ps},
         "flexure": flex,

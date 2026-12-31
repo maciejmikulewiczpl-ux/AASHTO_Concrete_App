@@ -121,6 +121,7 @@ def state_from_form(form: dict, demand_rows: list[dict], units: dict) -> dict:
         "nStrands": V("n_strands"), "strand_area": V("strand_area"), "dp_mode": raw("dp_mode"),
         "dp_input": V("dp_input"), "fpe_mode": raw("fpe_mode"), "fpe_input": V("fpe_input"),
         "duct_dia": V("duct_dia"),
+        "trans_bundle": int(raw("trans_bundle") or 1),
         "shN": js_parse_int(raw("shear_bar")), "shear_legs": V("shear_legs"), "shear_s": V("shear_s"),
         "at_add_bar_N": js_parse_int(raw("at_add_bar")), "at_add_s": V("at_add_s"),
         "circ_D": V("circ_D"), "circ_bar1": js_parse_int(raw("circ_bar1")), "circ_n1": V("circ_n1"),

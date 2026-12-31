@@ -265,6 +265,7 @@ def inputs_from_form(form: dict, units: dict) -> dict:
            "barN_top": barN_top, "nBars_top": nBars_top, "d_top": d_top,
            "barN_bot": barN_bot, "nBars_bot": nBars_bot, "d_bot": d_bot,
            "nStrands": nStrands, "strand_area": strand_area, "dp": dp, "fpe": fpe, "ductDia": duct_dia,
+           "trans_bundle": int(F.raw("trans_bundle") or 1),
            "shN": 4 if shN == 0 else shN, "shear_legs": shear_legs, "s_shear": s_shear, "tN": tN,
            "s_torsion": s_shear, "at_add_bar_N": at_add_bar_N, "s_at_add": s_at_add,
            "As_top_ovr": As_top_ovr, "As_bot_ovr": As_bot_ovr, "mr_rows_bot": None, "mr_rows_top": None,

@@ -20,6 +20,8 @@ KIP_IN = {"force": "kip", "length": "in"}
 # (case id, form overrides, units)
 CASES = [
     ("rect_defaults", {}, KIP_IN),
+    ("paired_stirrups", {"trans_bundle": "2", "shear_legs": "4"}, KIP_IN),
+    ("paired_hoops", {"sectionType": "CIRCULAR", "trans_bundle": "2", "circ_tie_legs": "2"}, KIP_IN),
     ("tsection_flanges", {"sectionType": "T-SECTION", "b_flange": "48", "b_web": "14", "h_total": "54",
                           "hf_top": "7", "hf_bot": "9", "bot_bar": "10", "n_bars_bot": "6"}, KIP_IN),
     ("circ_hoop_2rings", {"sectionType": "CIRCULAR", "circ_D": "60", "circ_bar1": "11", "circ_n1": "20",

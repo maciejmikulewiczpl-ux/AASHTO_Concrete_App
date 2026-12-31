@@ -351,7 +351,7 @@ class _Model:
         return ea, M
 
 
-def _materials(I, model, exp_c, exp_s, tension, linear, code=None):
+def _materials(I, model, exp_c, exp_s, tension, linear, code=None, *, longitudinal=None):
     fc, Es = I["fc"], I["Es"]
     fc_u = FCE_FACTOR * fc if exp_c else fc
     if code:
@@ -377,6 +377,7 @@ def _materials(I, model, exp_c, exp_s, tension, linear, code=None):
                 Acore = math.pi * (I["D"] - 2 * I["cover"] - I["circ_trans_d"]) ** 2 / 4.0
                 core_m = _NoTension(ConfinedConcrete(
                     fc=fce, D=I["D"], cover=I["cover"], spiral_bar_no=tr_bar, spacing=s, fyh=fyh,
+                    spiral_bundle=I.get("trans_bundle", 1),
                     rho_long=I["circ_Ast"] / Acore if Acore > 0 else 0.0,
                     hoops=I.get("circ_trans_type") != "spiral"))
             else:
@@ -418,7 +419,8 @@ def _materials(I, model, exp_c, exp_s, tension, linear, code=None):
                 rho_s = core_m.m.rho_s
             else:
                 rho_s, Acore = rho_x + rho_y, wc * hc
-            long_terms = [(As / Acore, steel(n)) for _y, As, n in _bars(I) if Acore > 0]
+            bars = _bars(I) if longitudinal is None else longitudinal
+            long_terms = [(As / Acore, steel(n)) for _y, As, n in bars if Acore > 0]
             eps_cu = mander_eps_cu(core_m.m, rho_s, hoop, long_terms, fce)
             # Judgement (user decision 2026-11-25, OPEN_VERIFICATION_ITEMS MP2): a lightly confined core is
             # never taken as worse than unconfined concrete, eps_sp = 0.005 (SGS 8.4.4, SDC Eq. 3.3.6-6).

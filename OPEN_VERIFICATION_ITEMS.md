@@ -1,7 +1,276 @@
 # Open Verification Items — REMIND THE USER AT THE START OF EVERY TASK
 
-Last updated: 2026-12-28. Single source of truth for everything that is implemented but
+Last updated: 2026-12-31. Single source of truth for everything that is implemented but
 **not yet verified against the printed AASHTO LRFD 10th Ed.** or **awaiting a user decision**.
+
+## Transverse bundles and Excel (2026-12-31)
+
+**Transverse bundle** defaults to 1 in the section editor and Excel. Choose 2
+for two touching discrete hoops or stirrups stacked along the member.
+Enter legs per stirrup and actual centre-to-centre station pitch, not half
+pitch. Both bars count toward shear, shared perimeter torsion steel and
+applicable confinement including confined moment-curvature. Cross-ties and
+additional torsion loops remain single. Cover and longitudinal bar centres
+use one diameter. Continuous spirals cannot be paired.
+
+Engineering assumption, not code approval: clear gap is pitch minus two
+diameters, screened against max(1 in, 1.33 times aggregate size). Verify
+applicable detailing, closure, anchorage and seismic provisions separately.
+This setting belongs to section inputs, not the separate Column on Shaft
+bent designer. It does not introduce biaxial shear or torsion.
+
+Excel template and Run Excel batch use the existing uniaxial row workflow.
+The desktop writes `.biaxial.json` companions, not legacy `.aashto.json`.
+Run Full on a copy of an older workbook to append the optional column on
+both input sheets. Rerun Full after changing hoop bundling. Older apps do
+not understand this field; do not use them to evaluate paired designs.
+
+## Biaxial branch: experimental RC and bonded section analysis
+
+For rectangular and I-section beams, use **Section Definition > Flexural
+Reinforcement**. Choose **Face bars** for top and bottom rows plus independent
+left and right sizes and counts. Side counts exclude corners. Bars are evenly
+spaced between the innermost top and bottom rows, along the web faces for
+I-sections. Alternatively, use **Edit bars by coordinates** and apply the
+layout. **Coordinates** replaces all generated bars rather than adding to them.
+Save a separate `.biaxial.json` project. Axes pass through the gross centroid:
+x right, y down. Positive Mx tensions the bottom, positive My the right edge;
+P is positive in tension. Existing stored M3 maps to Mx, M2 to My.
+Confirm local signs and axis transformations before importing loads.
+
+In **Demands & Results** use the shared Strength, Extreme and Service grid
+in the selected display units. Paste P, Mx, My, V, T from P (Service: P, Mx, My).
+Strength and Extreme show one **Mr**, **M D/C** and **Flexure Status**.
+All rectangular and I-section beam bending rows use the same directional
+solver, even Mx alone with only top and bottom reinforcement. Missing
+bonded tendon data leaves prestressed bending unrated. The solver finds
+the neutral axis at the specified P so resistance follows the signed demand
+direction (horizontal axis for Mx alone, vertical for My alone). M D/C divides
+the resultant moment demand by Mr. Without a moment direction, the 2D check
+is unrated. Populated Service rows use the 2D elastic screen.
+
+Select **Details** on a numbered row, then open **Flexure**. The active
+subtab sets the limit state. The selected row and station supply the loads;
+edit them in the grid, not in the diagram. Strength and Extreme show the
+resistance state at Pu, not elastic stresses at the applied moments. The
+P-M curve follows one signed moment direction. The blue vertical plane passes
+through the P axis and the applied moment vector. Its angle is measured from
++Mx toward +My, not from the neutral axis. The green curve on the loaded side
+is the same curve as in the 2D diagram. **Rotate view** changes only the
+camera; **Face the P-M plane** aligns the loaded side to the right. The blue
+ring shows the fixed-Pu slice. Select a key point to inspect
+its own solved neutral axis (clockwise from +x, modulo 180 degrees), Whitney
+block, projected strains, stresses and force contributions. The row D/C
+does not change. Points outside the compression cap are reference only.
+The all-steel tension endpoint can be eccentric and off the selected plane.
+The 3D wireframe is sampled. The green curve in both views uses equilibrium
+solutions at individual axial loads, with additional points near the tension
+limit. The connecting segments are visual approximations. Eccentric slices
+without a unique radial capacity are left blank. Use the selected row's
+equilibrium result, not graphical interpolation, for rating.
+
+Select a label on the P-M curve or a key-point table button to inspect that
+state. **Hand calculation** beside a solved point expands its substituted
+equations below the table, including projected depths, concrete and steel
+forces, moments, resistance factor and equilibrium check. Only Resistance
+at Pu shows demand utilization. The working follows the selected point.
+The red arrow shows the demand's tension-side direction (My, Mx) and
+the purple arrow points toward increasing strain. Both angles start downward
+and turn toward the right. The NA line angle starts at +x and turns clockwise.
+Select a bar number, steel stress line or table row to link the three views.
+Steel stress lines default to bar-centre depth normal to the NA. Choose
+**Vertical from section top** for physical bar elevations; only the steel
+diagram changes scale. Bars at the same elevation can overlap in this view.
+
+Previously saved independent cases appear as flexure-only
+rows on the corresponding subtab. These do not generate uniaxial loads.
+Use **Preview biaxial report** or **Print biaxial report** for applied coordinates,
+concurrent demands, resistance, service stresses and unrated rows. The collapsed
+uniaxial reference checks, standard report, shear, torsion and uniaxial optimizer still
+use the original reinforcement and ignore My. Excel batch does not evaluate
+side bars, coordinate layouts or My.
+
+Eight signed four-face checks at P = -200 kip (rectangle and I-section)
+agreed within 0.28% in Mr against independently balanced AdSec forces with
+matched material laws and the optional net concrete block. This comparison
+does not establish a tolerance for the default gross block or other sections.
+For the new diagrams, 36 net-block strain planes (two shapes, three directions,
+six states) gave a maximum nominal moment-vector difference of 0.225% and
+absolute axial difference of 1.125 kip against AdSec. These are force
+recoveries at prescribed deformations, not independent neutral-axis solves.
+
+**Project Summary** recalculates the applied 2D layouts even if no uniaxial
+loads exist. Separate columns show governing Strength, Extreme and PT concrete
+stress ratios, with links to their rows. NG counts use unrounded ratios.
+Spacing reviews and unrated cases are listed separately; the first of each
+can be opened from the count. An unrated case is not a pass. The section
+sketch, reinforcement description and Optimize action remain uniaxial.
+
+**Size biaxial bars** (Project Summary or concurrent cases) compares the
+applied 2D bars with uniform sizes from the Project Summary flexure range.
+Specify the required total passive As in square inches and the Strength and
+Extreme target (maximum 1.0). The default uniform search fixes all centres
+and counts. Ducts, tendons, ties and uniaxial inputs stay fixed in both modes.
+Uses a conservative all-pairs clear gap
+screen based on 5.10.3.1.1 and the selected minimum clear spacing, including
+for precast. Larger bars may not fit at existing cover. Edit centres manually
+if needed. The search checks the base layout and each requested station.
+It stops at the first eligible trial in increasing area order, retaining
+an eligible current cage if no trial saves steel. Unrated cases,
+PT concrete D/C above 1, or bar stress above 0.60fy when the service screen
+triggers prevent selection. Spacing reviews remain open. No automatic minimum
+steel, multilayer detailing, development, duct clearance beyond overlap,
+seismic detailing or member checks. Only Apply changes the 2D layout.
+
+**Independent top and bottom rows** uses the minimum and maximum exact
+bar depths. Each needs two or more bars. Review that these are the intended
+faces before use. Each row gets its own count range (inclusive) and uniform
+size from the shared range, evenly spaced between existing end centres.
+Interior bars count toward total As and spacing but are not resized.
+Review the proposed coordinates, especially for irregular cages. This is
+not a search over row depths, side layouts, or minimum steel per face.
+
+For six bars on the 24 by 36 in rectangle and bonded I-section benchmarks,
+net block, 12 fixed-P checks compared #8 and #9 using AdSec custom force
+recovery and external equilibrium. The same tendon preloads were used.
+Maximum relative D/C difference was 0.354%; both methods selected #9 over
+#8 for a 0.90 target. This is a numerical benchmark, not code certification.
+
+- Bonded precast and CIP: choose PP or CIP_PT, set strand count, steel area per
+  strand, Ep, fpy and (for CIP) duct diameter. Enter group counts, centroid x,
+  depth and effective stresses in the 2D editor. Groups represent lumped steel
+  at a single station. CIP assumes one grouted duct per group; precast clearance
+  uses equal-area circles, not actual strand spacing. No unbonded tendons.
+- Enter **external loads only**. Effective stress is the target after losses at
+  zero external loads. Do not use values referenced to a different dead-load
+  state without conversion. The elastic reference plane equilibrates the
+  effective forces with the remaining cracked transformed section. Zero-strain
+  stress = effective stress minus Ep times reference strain at the tendon. At
+  subsequent strains add Ep times local section strain and cap at strand yield
+  for resistance. Net tensile strain excludes the initial offset. This differs
+  from the legacy uniaxial simplified fpe/Ep offset. No staging, strand
+  development or tendon allowable stress checks.
+  SGS curves remain nonprestressed only.
+- **CIP station snapshot**: enter the common tendon profile and loss parameters
+  on the PT tab. In the 2D editor set one group per duct (equal counts, centred
+  resultant), enter a station in ft and recalculate. Review the angle and
+  reconfirm bond and reference before Apply. Depth and effective stress are
+  interpolated on the PT engine grid. Station calculations use actual polygon
+  properties and strand area, not cached uniaxial results. The legacy uniform
+  shortening and approximate time-dependent losses are estimates. Use only
+  when Msw = 0 represents the actual reference and the longitudinal strand
+  approximation is appropriate; no slope correction, shear or torsion.
+  Blank-station rows use this snapshot. Changes to the source require a refresh or
+  explicit conversion to manual inputs. Editing tendon groups makes them manual.
+  This post-tensioning loss model is not used for pretensioned PP.
+  Independent friction and shortening equations matched 12 zero-set stations
+  within 0.00005 ksi. AdSec gross elastic stress recovery matched 24 station
+  cases within 1e-12 ksi using the imported effective forces. AdSec did not
+  validate anchor seating, the loss method or the slope approximation.
+- **Multiple CIP stations:** shared rows use x in display length units for
+  the common profile, not uniaxial overrides. For flexure-only rows paste
+  station (ft), P, Mx, My into Station, or
+  paste three loads into P to retain existing station values. Zero is a real
+  station; blank uses the applied 2D layout. Explicit stations use the current
+  PT tab, not the snapshot, subject to the same modelling limits above. They
+  override only depth and effective stress. Use one section per constant
+  geometry, material, bar and transverse duct layout. Check station slopes
+  before relying on the longitudinal approximation. Local cover and overlap
+  are checked at requested stations only. A failed row is unrated, never
+  substituted with the applied section. Run the cases before opening station
+  plots. These plots cannot overwrite the applied layout. The report includes
+  local values and loss parameters. Two mixed rectangular and I-section runs
+  (32 gross stress checks, including blank, zero, repeated and interpolated
+  stations) agreed with independent zero-set forces and AdSec elastic planes
+  within 0.0000002 ksi. This is not an independent flexural capacity rating.
+- **AASHTO 5.9.2.3 gross concrete checks** are separate concurrent case modes,
+  not the cracked Service plot. Select Federal AASHTO, not California Amendments.
+  Use nonsegmental sections and external loads
+  excluding prestress. Check the applicable load combinations, exposure,
+  concrete class and web reduction separately. PT I permanent and PT I total
+  check compression only; PT III checks longitudinal tension only. The latter
+  two require explicit biaxial phi_w and exposure, respectively. These settings
+  and transfer strength are saved per section, independent of uniaxial limits.
+  PP transfer requires pretensioning and each group's actual local stress after
+  immediate shortening, not jacking or final effective stress. Checks general
+  compression and other-area tension only; no credit for peak compression or
+  supplementary reinforcement. No CIP transfer, joint or web principal stress
+  checks. Expand the stress D/C for signed governing fibres and limit magnitudes.
+  AdSec 2.0.4.234 independently solved 40 uncracked elastic gross-section load
+  cases on a rectangle and symmetric I, applying eccentric group resultants
+  externally. All 50 checked extrema matched within 2e-14 ksi. This verifies
+  stress recovery, not load selection or code limits.
+- Strength and Extreme default to the legacy gross Whitney block plus full steel
+  forces. Optional **Net of bars** removes the actual overlap and first moments
+  of equal-area circular bars with the block, including partial intersections.
+  The section choice applies to both detailed and concurrent results. Both bases
+  use the same net-area tied axial limit. No mandatory deduction was established
+  from Articles 5.6.2.2 and 5.6.4.5. The surface and directional cut are illustrative;
+  radial D/C solves axial equilibrium and moment direction separately. No radial
+  rating is given for an off-origin slice excluding zero or for pure axial load.
+- Service uses linear compression-only concrete and elastic steel with displaced
+  concrete removed. Projected secant stiffness excludes curvature from P alone.
+  Axial-only loads report stresses but no directional stiffness. For 5.6.7,
+  the maximum signed gross stress at section vertices is compared with 0.8fr.
+  Peak actual bar tension is shown against 0.60fy, without capping. This is a
+  screening result only: it does not establish bar spacing or cover compliance.
+  This is not a cracking transition, confined response or post-yield model.
+- **Nonlinear M-kappa** holds P and the signed M2:M3 direction, not moment
+  magnitude. It controls projected curvature relative to P alone and solves the
+  axial and transverse equilibrium equations. Nominal unconfined Hognestad concrete
+  has no tensile stress. Elastic-perfectly plastic steel replaces concrete at bar
+  locations. The red marker is first bar yield in either sign, not the earlier
+  concrete strain criterion used in some uniaxial plots. The curve ends at 0.003
+  concrete compression at the actual face (not the outer strip centre used by
+  the uniaxial discretization) or 0.05 absolute steel strain. The sampled maximum is not
+  a design resistance. For bonded PP and CIP_PT the nonlinear solver recalibrates
+  the zero-strain preload with Hognestad concrete at zero external load so that
+  each group starts at its specified effective stress. This preload generally
+  differs from the elastic calibration used for service and Whitney resistance.
+  Projected curvature excludes the initial curvature under prestress and P.
+  Strand area replaces compressed concrete at each group centroid. Bonded
+  increments use Ep; the trace also stops at the first strand reaching fpy
+  or zero tension. It does not extrapolate strand hardening or rupture.
+  Optional `tests/adsec_bonded_curves.py` takes a CSV output path. Use the
+  licensed AdSec 2.0.4.234 x64 runtime directory as working directory, include
+  it on PATH and put the preview root on PYTHONPATH. The check uses the preview
+  strain planes and nonlinear offsets, not an independent curvature solve.
+  AdSec integrates separate passive and prestressed sections minus plain
+  concrete with a 64-segment ascending parabola. Across 12 rectangle/I paths,
+  maximum moment vector differences were 0.00772% at first passive yield and
+  0.00490% at the end. Maximum absolute axial difference including initial
+  states was 0.149 kip. These are material checks, not code capacity ratings.
+- **SGS confined M-kappa** requires confirmation of one rectangular two-leg
+  closed tie, same ASTM Grade 60 (A615 or A706) as the cage. This uses the
+  existing SGS expected materials, Mander rectangular core (effectiveness 0.75,
+  mean lateral pressure), spalling cover, and the individual bars for the
+  energy balance. Integration follows constant-strain chords; stop at core
+  boundary strain or a bar's reduced strain limit. The idealization balances
+  area after first bar yield along projected curvature. No detailing, bar
+  buckling, cyclic degradation or I-section confinement verification. The
+  directional extension is experimental, not a seismic design approval.
+- AdSec API 2.0.4.234 (AASHTO 2017 US, custom materials): for a 24 x 36 in
+  rectangle and I-section with six #8 bars, preview radial strengths exceeded
+  interpolated AdSec contours by 0.14 to 2.10 percent across 30 cases. These
+  are not code-equivalence tests. Accounting for displaced concrete reduced the
+  maximum same-plane Whitney moment discrepancy from 1.96 to 0.38 percent in a
+  separate diagnostic. Re-solving the same 30 fixed-P rays with exact circular
+  overlap reduced mean absolute difference from 0.91 to 0.62 percent, with a
+  remaining maximum of 1.73 percent. The gross default remains unchanged.
+- Bonded benchmark (same API): six #8 bars, two 3-strand groups at (x,depth)
+  (-2,20) and (2,24) in, 0.217 in²/strand, effective 155 and 150 ksi. For the
+  mixed custom definitions, reordering groups changed the response to match
+  the first reinforcement law. Those trial results were excluded. Instead, at
+  each plane combine AdSec passive RC + bonded PT - plain concrete resultants.
+  The custom Whitney material was integrated through the deformation API;
+  factor calculation and fixed-P iteration were external. Across 24 Strength
+  and Extreme cases, maximum capacity differences were 1.23% gross and 0.39%
+  net. Twelve separate service load solves used matching 28500 ksi elastic
+  moduli, with passive stresses below yield. Peak corner strain difference
+  was 0.056 microstrain. These checks are not native AdSec code ratings.
+- Independent review is still needed for stress-block assumptions, highly
+  eccentric cages, near-limit slices and external reference comparisons.
+  No biaxial shear, torsion, stability, detailing or full member rating is implied.
 
 - Every new task on this project starts by reminding the user of this list (count + critical items).
 - When an item is resolved, move it to "Resolved" with the date and the evidence

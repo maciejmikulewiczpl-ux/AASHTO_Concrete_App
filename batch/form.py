@@ -26,7 +26,7 @@ FORM_DEFAULTS: dict[str, str | bool] = {
     "bot_bar": "7", "bar_mode_bot": "count", "n_bars_bot": "5",
     "d_top_ovr": False, "d_top_override": "", "d_bot_ovr": False, "d_bot_override": "",
     # Transverse
-    "shear_bar": "4", "shear_legs": "2", "shear_s": "4", "at_add_bar": "0", "at_add_s": "12",
+    "shear_bar": "4", "trans_bundle": "1", "shear_legs": "2", "shear_s": "4", "at_add_bar": "0", "at_add_s": "12",
     # Circular
     "circ_D": "36", "circ_bar1": "9", "circ_n1": "12", "circ_bundle1": "1", "circ_orient1": "tangential",
     "circ_ring2": False, "circ_bar2": "8", "circ_n2": "8", "circ_bundle2": "1", "circ_Dr2": "20",

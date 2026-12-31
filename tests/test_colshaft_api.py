@@ -66,7 +66,7 @@ def test_api_error_is_json():
 
 def test_project_without_colshaft_roundtrips(tmp_path):
     proj = {"version": 1, "sections": [{"name": "S1", "inputs": {"b": 12}}]}
-    path = str(tmp_path / "p.aashto.json")
+    path = str(tmp_path / "p.biaxial.json")
     with open(path, "w", encoding="utf-8") as f:
         f.write("{}")
     api = Api()

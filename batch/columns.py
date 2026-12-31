@@ -93,6 +93,8 @@ INPUT_COLUMNS: list[Col] = [
     _c("Cross-tie legs", "circ_tie_legs", "dimensionless", CI, False, default="0", group="Circular"),
     _c("Cross-tie bar", "circ_tie_bar", "choice", CI, False, ("3", "4", "5", "6", "7", "8"), "4", group="Circular"),
     _c("Stirrup / hoop bar", "shear_bar", "choice", ALL, True, BAR_TR, group="Transverse", note="0 = none"),
+    _c("Transverse bundle", "trans_bundle", "choice", ALL, False, ("1", "2"), "1", group="Transverse",
+       note="2 = touching pair at each station. Spacing s is centre-to-centre. Not for spirals. Check detailing separately."),
     _c("Stirrup legs", "shear_legs", "dimensionless", RI, False, default="2", group="Transverse"),
     _c("Spacing s", "shear_s", "length", ALL, True, group="Transverse"),
     _c("Add. torsion bar", "at_add_bar", "choice", RI, False, BAR_TR, "0", group="Transverse", note="0 = none"),
@@ -197,7 +199,7 @@ SETTINGS_ROWS += [
             "columns blank on rows with service demands). About 80% of the time of a service row. Crack control "
             "(fss, s,max, status) is unaffected - its fss comes from its own strain-compatibility solve."),
     _c("Project file", "project_path", "text", ALL, False, default="", group="Run",
-       note="Blank = <workbook name>.aashto.json next to the workbook"),
+       note="Blank = workbook name beside workbook (.biaxial.json in biaxial desktop, .aashto.json in legacy runner)"),
     _c("Overwrite project file", "overwrite_project", "bool", ALL, False, default=True, group="Run"),
     _c("Analysis Type", "analysis_type", "choice", ALL, False, ("Full", "Governing Cases Only"), "Full", group="Run",
        note="Excel: Full establishes the governing CSI cases. Governing Cases Only rechecks those cases "

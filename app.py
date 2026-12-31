@@ -38,7 +38,7 @@ if __name__ == '__main__':
     html_content = get_html()
     api = Api()
     window = webview.create_window(
-        'AASHTO LRFD - Concrete Section Design',
+        'Concrete App - Biaxial Preview | RC and bonded prestress',
         html=html_content,
         width=1400,
         height=900,

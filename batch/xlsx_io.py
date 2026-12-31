@@ -143,7 +143,9 @@ INSTRUCTIONS = [
     "   D/C relative to its limit, the limit, case and Results link. Red bars exceed the dashed limits.",
     "   Governing check identifies the largest D/C divided by its applicable limit (1.00 = fully utilized),",
     "   also shown in the overall chart. The app saves",
-    "   <workbook name>.aashto.json next to it and opens those sections in the app.",
+    "   <workbook name>.biaxial.json in the biaxial desktop app (.aashto.json in the legacy runner).",
+    "   Transverse bundle: blank or 1 = single; 2 = two touching hoops or stirrups, not spirals.",
+    "   Enter legs per stirrup and spacing between pair centres. Verify detailing separately.",
     "",
     "Notes",
     "- Flexure: Mr = φ·Mn at the row's axial load Pu (from the P-M interaction curve, as the app's demand",
@@ -502,6 +504,15 @@ def _upgrade_layout(wb) -> None:
             continue
         ws = wb[sheet]
         by_header = {c.header: c for c in sheet_columns(sheet)}
+        bundle = next(c for c in by_header.values() if c.key == "trans_bundle")
+        if not any(_text(cell.value).strip().lower() == bundle.header.lower() for cell in ws[C.INPUT_HEADER_ROW]):
+            # Append rather than shifting existing formulas, ranges and user columns.
+            n = ws.max_column + 1
+            header = ws.cell(C.INPUT_HEADER_ROW, n, bundle.header)
+            _header_cell(header)
+            header.comment = Comment(bundle.note + " Blank = 1.", "AASHTO app")
+            ws.cell(C.INPUT_HEADER_ROW - 1, n, bundle.group)
+            ws.column_dimensions[get_column_letter(n)].width = _col_width(bundle.header)
         for n in range(1, ws.max_column + 1):
             col = by_header.get(ws.cell(C.INPUT_HEADER_ROW, n).value)
             if col is not None and (col.kind in UNIT_KINDS or col.kind.startswith("fixed:")):
@@ -1129,13 +1140,19 @@ def _read(path: str) -> _Job:
         if csi[SHEET_FORCES_EXT] and fmap:
             notes.append(_extreme_note(settings_form))
 
-        # Changing shear method can also move the governing torsion and longitudinal cases.
+        bundle_index = full.index("Transverse bundle")
+        pairs = sorted(sid for sid, (_, values) in defs.items() if values[bundle_index].strip() not in ("", "1"))
+        if pairs:
+            digest.update(json.dumps(pairs).encode())
+        if pairs or any(row[bundle_index].strip() == "2" for row in rows[1:]):
+            notes.append("Paired transverse bars: centre-to-centre station pitch; both bars credited for "
+                         "shear, torsion and confinement. Verify detailing and applicability separately.")
         fingerprint = run["shearCapacityMethod"] + ":" + digest.hexdigest()
         reduced = run["analysis_type"] == "Governing Cases Only"
         selected = None
         if reduced:
             if BASELINE not in wb or wb[BASELINE]["A1"].value != fingerprint:
-                raise ValueError("No matching CSI baseline. Run Full first and after changing forces, Frame Map or shear method.")
+                raise ValueError("No matching CSI baseline. Run Full first and after changing forces, Frame Map, shear method or transverse bundles.")
             selected = {row for row, in wb[BASELINE].iter_rows(min_row=2, max_col=1, values_only=True)}
             if not selected or not all(isinstance(i, int) and i >= 0 for i in selected):
                 raise ValueError("No valid governing CSI cases. Run Full first.")
@@ -1582,7 +1599,7 @@ def _check_writable(path: str) -> None:
         raise WorkbookLocked(f"{os.path.basename(path)} is open in Excel - save and close it, then run again") from None
 
 
-def run_workbook(path: str, progress=None) -> dict:
+def run_workbook(path: str, progress=None, *, biaxial=False) -> dict:
     """Run every 'Rect & I' row and every circular check (Circular + Frame Map + the strength and service
     CSI Forces sheets), write the
     Results sheet into the workbook and the project file. Returns the runner summary (sections, rows,
@@ -1596,11 +1613,15 @@ def run_workbook(path: str, progress=None) -> dict:
     job = _read(path)
     rows, settings, labels = job.rows, job.settings, job.labels
     folder = os.path.dirname(path)
+    suffix = ".biaxial.json" if biaxial else ".aashto.json"
     for s in settings[1:]:
         if len(s) > 1 and s[0].strip().lower() == "project file" and s[1].strip():
+            if biaxial and not s[1].strip().lower().endswith(suffix):
+                name = s[1].strip()
+                s[1] = (name[:-len(".aashto.json")] if name.lower().endswith(".aashto.json") else name) + suffix
             if not os.path.isabs(s[1].strip()):
                 s[1] = os.path.join(folder, s[1].strip())
-    lines, summary = run_rows(rows, settings, None, os.path.splitext(path)[0] + ".aashto.json",
+    lines, summary = run_rows(rows, settings, None, os.path.splitext(path)[0] + suffix,
                               {C.INPUT_FIRST_DATA_ROW + i: m["bent"] for i, m in enumerate(job.meta) if m.get("bent")},
                               {C.INPUT_FIRST_DATA_ROW + i: m["limit_state"] for i, m in enumerate(job.meta)
                                if m.get("limit_state") in (runner.STRENGTH, runner.EXTREME, runner.SERVICE)},

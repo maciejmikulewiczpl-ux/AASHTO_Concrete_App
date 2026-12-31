@@ -459,13 +459,26 @@ def derive_constants(I):
             I["As_top"] = I["As_top_ovr"]
 
     sh_bar = BARS.get(I["shN"], BARS[4])
+    bundle = I.setdefault("trans_bundle", 1)
+    if isinstance(bundle, bool) or bundle not in (1, 2):
+        raise ValueError("Transverse bundle must be 1 or 2.")
+    if bundle == 2:
+        if I.get("secType") == "CIRCULAR" and I.get("circ_trans_type") == "spiral":
+            raise ValueError("Continuous spirals cannot be bundled.")
+        if not I["shN"] or I["shear_legs"] <= 0 or I["s_shear"] <= 0:
+            raise ValueError("Paired reinforcement requires a transverse bar, legs and positive spacing.")
+        gap = I["s_shear"] - 2 * sh_bar["d"]
+        minimum = max(1.0, 1.33 * I["ag"])
+        if gap < minimum - 1e-9:
+            raise ValueError(f"Transverse pair clear gap {gap:.3f} in below {minimum:.3f} in spacing screen.")
+    # Touching bars stack along the member, not through the cross-section cover.
     I["shBar_d"] = sh_bar["d"]
-    I["shBar_a"] = sh_bar["a"]
-    I["Av"] = sh_bar["a"] * I["shear_legs"]
+    I["shBar_a"] = sh_bar["a"] * bundle
+    I["Av"] = I["shBar_a"] * I["shear_legs"]
 
     t_bar = BARS.get(I["tN"], BARS[4])
     I["tBar_d"] = t_bar["d"]
-    I["tBar_a"] = t_bar["a"]
+    I["tBar_a"] = t_bar["a"] * bundle
 
     # Torsion uses same stirrup as shear (same bar, same spacing) per C5.7.3.6.2
     I["s_torsion"] = I["s_shear"]
@@ -3205,6 +3218,36 @@ def do_shear(I, flex, Pu, Mu, Vu, Tu, Vp, tors_info=None):
 
 # ─── Torsion ────────────────────────────────────────────────────────
 
+def _torsion_capacities(I, Vu, Vp, dv, Ao, fy_trans, lambda_duct, methods, selected):
+    """Reserve shear steel separately for each (theta, Vc) pair (C5.7.3.6.2)."""
+    if lambda_duct <= 0:
+        raise ValueError("The duct reduction factor must be positive.")
+    phi_v, spacing, legs = I["phi_v"], I["s_shear"], I.get("shear_legs", 0)
+    external = 2 * I["shBar_a"] / spacing if spacing > 0 and legs >= 2 else 0
+    additional = I.get("at_add_bar_a", 0) / I["s_at_add"] if I.get("s_at_add", 0) > 0 else 0
+    capacities = {}
+    allocation = None
+    for k, (theta, Vc) in enumerate(methods, 1):
+        if theta is None:
+            capacities[f"Tr{k}"] = None
+            continue
+        cot = 1 / math.tan(math.radians(theta)) if theta > 0 else 0
+        steel = max(abs(Vu) / phi_v - Vc - Vp, 0) if phi_v > 0 else 0
+        demand = steel / (fy_trans * dv * cot * lambda_duct) if fy_trans * dv * cot > 0 else 0
+        share = demand * (2 / max(legs, 1))
+        available = max(external - share, 0) / 2
+        if I.get("isCirc") and I.get("circ_spiral"):
+            available = 0
+        design = available + additional
+        Tn = 2 * Ao * design * fy_trans * cot * lambda_duct if design > 0 else 0
+        capacities[f"Tr{k}"] = phi_v * Tn
+        if k == selected:
+            allocation = (cot, demand, external, share, available, additional, design, Tn)
+    if allocation is None:
+        raise ValueError("Selected shear method has no valid torsion calculation.")
+    return capacities, allocation
+
+
 def do_torsion(I, flex, shear, Pu, Mu, Vu, Tu, Vp):
     """Compute torsion capacity and combined checks. Returns dict.
 
@@ -3248,12 +3291,11 @@ def do_torsion(I, flex, shear, Pu, Mu, Vu, Tu, Vp):
     Aps, Av, s_shear = I["Aps"], I["Av"], I["s_shear"]
     s_torsion = I["s_torsion"]
     tBar_a = I["tBar_a"]
-    At = tBar_a  # Area of single stirrup bar leg (same as shear bar)
+    At = tBar_a  # Steel on one perimeter leg per station
     shBar_d = I["shBar_d"]
     dv, bv = flex["dv"], flex["bv"]
     k = shear["selected_method"]
     theta = shear[f"th{k}"]
-    Vc = shear[f"Vc{k}"]
     fps_calc, phi_f = flex["fps_calc"], flex["phi_f"]
 
     if is_rect:
@@ -3290,36 +3332,12 @@ def do_torsion(I, flex, shear, Pu, Mu, Vu, Tu, Vp):
     thresh = 0.25 * phi_v * Tcr
     consider = abs(Tu) > thresh
 
-    thr = math.radians(theta)
-    cott = 1 / math.tan(thr) if thr > 0 else 0
-
     lambda_duct = shear["lambda_duct"]
-    if lambda_duct <= 0:
-        raise ValueError("The duct reduction factor must be positive.")
-
-    # Available stirrup capacity for torsion (C5.7.3.6.2)
-    # Only 2 external legs of stirrups form closed loop for torsion; interior legs resist shear only
-    V_steel = max(abs(Vu) / phi_v - Vc - Vp, 0) if phi_v > 0 else 0
-    Av_s_shear = V_steel / (fy_trans * dv * cott * lambda_duct) if (fy_trans * dv * cott) > 0 else 0
-
-    # Only 2 external legs available for torsion (St. Venant shear flows on outer perimeter)
-    shBar_a = I["shBar_a"]
-    shear_legs_val = max(I.get("shear_legs", 1), 1)
-    Av_ext_s = 2 * shBar_a / s_shear if s_shear > 0 else 0  # 2 external legs capacity
-    if I.get("shear_legs", 0) < 2:
-        Av_ext_s = 0
-    Av_s_shear_ext = Av_s_shear * (2 / shear_legs_val)  # shear demand from external legs
-    At_s_avail = max(Av_ext_s - Av_s_shear_ext, 0) / 2  # available per leg after shear demand
-    if I.get("isCirc") and I.get("circ_spiral"):
-        At_s_avail = 0  # spiral not counted as closed torsion reinforcement (see circ_engine)
-
-    # Additional torsional stirrups (closed loops, 2 external legs, outer perimeter only)
-    At_s_additional = I.get("at_add_bar_a", 0) / I.get("s_at_add", 1) if I.get("s_at_add", 0) > 0 else 0
-
-    # Tn based on torsion stirrup capacity (5.7.3.6.2-1): total of external stirrups + additional torsional stirrups
-    At_s_design = At_s_avail + At_s_additional
-    Tn = 2 * Ao * At_s_design * fy_trans * cott * lambda_duct if At_s_design > 0 else 0
-    Tr = phi_v * Tn
+    methods = [(shear["th1"], shear["Vc1"]), (shear["th2"], shear["Vc2"]),
+               (shear["th3"] if shear["b5_valid"] else None, shear["Vc3"])]
+    capacities, allocation = _torsion_capacities(I, Vu, Vp, dv, Ao, fy_trans, lambda_duct, methods, k)
+    cott, Av_s_shear, Av_ext_s, Av_s_shear_ext, At_s_avail, At_s_additional, At_s_design, Tn = allocation
+    Tr = capacities[f"Tr{k}"]
 
     # ─── Torsion Breakdown Instrumentation ────
 
@@ -3370,7 +3388,6 @@ def do_torsion(I, flex, shear, Pu, Mu, Vu, Tu, Vp):
     comb_lim = 0.25 * fc
     comb_ok = comb_stress <= comb_lim
 
-    V_steel_dup = V_steel  # already computed above
     At_s_tors = abs(Tu) / (phi_v * 2 * Ao * fy_trans * cott * lambda_duct) if consider and (phi_v * 2 * Ao * fy_trans * cott) > 0 else 0
     Av_s_comb = Av_s_shear + 2 * At_s_tors
     # Dedicated loops cannot cover a shear deficit; interior legs cannot carry torsion.
@@ -3397,7 +3414,7 @@ def do_torsion(I, flex, shear, Pu, Mu, Vu, Tu, Vp):
     return {
         "pc": pc, "Acp": Acp, "be": be, "Ao": Ao, "ph": ph,
         "Tcr": Tcr, "thresh": thresh, "consider": consider,
-        "theta": theta, "At": At, "Tn": Tn, "Tr": Tr,
+        "theta": theta, "At": At, "Tn": Tn, "Tr": Tr, **capacities,
         "At_s_avail": At_s_avail, "At_s_additional": At_s_additional, "At_s_design": At_s_design,
         "tors_shear": tors_shear, "Veff": Veff,
         "comb_stress": comb_stress, "comb_lim": comb_lim, "comb_ok": comb_ok,
@@ -3587,51 +3604,11 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
         Vn3_capped = Vn3_uncapped > Vnmax
         Vr3 = phi_v * min(Vn3_uncapped, Vnmax)
 
-    # Torsion geometry (matches compute_torsion_threshold / do_torsion).
-    # Tcr uses full Acp/pc; Ao for I-section uses WEB-ONLY sub-section
-    # (audit 2026-05-14, decision D17).
-    if is_rect:
-        pc = 2 * b + 2 * h
-        Acp = b * h
-        be_t = Acp / pc if pc > 0 else 0
-        Ao = (b - be_t) * (h - be_t)
-        ph = (b - 2 * cover - shBar_d) * 2 + (h - 2 * cover - shBar_d) * 2
-    else:
-        hw = h - hf_top - hf_bot
-        Acp = b * hf_top + bw * hw + b * hf_bot
-        pc = (b + hf_top + (b - bw) / 2 + hw + (b - bw) / 2 + hf_bot
-              + b + hf_bot + (b - bw) / 2 + hw + (b - bw) / 2 + hf_top)
-        # I-section: treat the web (bw × h) as its own rectangular sub-section for Ao
-        Acp_web = bw * h
-        pc_web = 2 * (bw + h)
-        be_t = Acp_web / pc_web if pc_web > 0 else 0
-        Ao = (bw - be_t) * (h - be_t)
-        ph = (bw - 2 * cover - shBar_d) * 2 + (h - 2 * cover - shBar_d) * 2
     k = _selected_method(I, b5_valid)
-    theta = (45, th2, th3)[k - 1]
     Vc = (Vc1, Vc2, Vc3)[k - 1]
     Vr = (Vr1, Vr2, Vr3)[k - 1]
-    cott = 1 / math.tan(math.radians(theta)) if theta > 0 else 0
-
-    # Available stirrup capacity for torsion (C5.7.3.6.2)
-    # Only 2 external legs of stirrups form closed loop for torsion
-    V_steel_row = max(abs(Vu) / phi_v - Vc - Vp, 0) if phi_v > 0 else 0
-    Av_s_shear_row = V_steel_row / (fy_trans * dv * cott * lambda_duct) if (fy_trans * dv * cott) > 0 else 0
-
-    # Only 2 external legs available for torsion
-    shBar_a = I["shBar_a"]
-    shear_legs_val = max(I.get("shear_legs", 1), 1)
-    Av_ext_s_row = 2 * shBar_a / s_shear if s_shear > 0 else 0
-    if I.get("shear_legs", 0) < 2:
-        Av_ext_s_row = 0
-    Av_s_shear_ext_row = Av_s_shear_row * (2 / shear_legs_val)
-    At_s_avail_row = max(Av_ext_s_row - Av_s_shear_ext_row, 0) / 2
-
-    # Additional torsional stirrups (2 external legs, outer perimeter only)
-    At_s_additional = I.get("at_add_bar_a", 0) / I.get("s_at_add", 1) if I.get("s_at_add", 0) > 0 else 0
-
-    Tn = 2 * Ao * (At_s_avail_row + At_s_additional) * fy_trans * cott * lambda_duct if (At_s_avail_row + At_s_additional) > 0 else 0
-    Tr = phi_v * Tn
+    methods = [(45, Vc1), (th2, Vc2), (th3 if b5_valid else None, Vc3)]
+    capacities, _ = _torsion_capacities(I, Vu, Vp, dv, tors_Ao, fy_trans, lambda_duct, methods, k)
 
     # Crack status — Ms side throughout (F5b/D-C1, 2026-12-04): layer closest to the service tension face,
     # 5.6.7 applicability (gross tension > 0.8 fr), spacing s vs Eq. 5.6.7-1 with the selected fss mode.
@@ -3844,7 +3821,7 @@ def compute_row_capacities(I, pm_curve_sag, pm_curve_hog, Pu, Mu, Vu, Tu, Vp, Ms
     long_dc_3_r = (long_dem_3_r / long_cap_row if long_cap_row > 0 else None) if long_ok_3_r is not None else None
 
     return {
-        "Mr": Mr_signed, "Vr1": Vr1, "Vr2": Vr2, "Vr3": Vr3, "Tr": Tr,
+        "Mr": Mr_signed, "Vr1": Vr1, "Vr2": Vr2, "Vr3": Vr3, "Tr": capacities[f"Tr{k}"], **capacities,
         "Vnmax": Vnmax,
         "Vn1_uncapped": Vn1_uncapped, "Vn1_capped": Vn1_capped,
         "Vn2_uncapped": Vn2_uncapped, "Vn2_capped": Vn2_capped,
@@ -3970,6 +3947,7 @@ def calculate_all(raw_inputs, demand_rows, active_row_idx):
 
     return {
         "inputs": {
+            "Av": I["Av"], "trans_bundle": I["trans_bundle"],
             "Ec": Ec, "Es": I["Es"], "fpy": fpy,
             "wc": I.get("wc", 0.145), "K1": I.get("K1", 1.0),
             "h": I["h"], "b": I["b"], "cover": I["cover"],

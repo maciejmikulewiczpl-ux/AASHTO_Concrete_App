@@ -182,6 +182,15 @@ def test_csibridge_benchmark2_mander_energy_balance():
     assert max(r["curve"]["M"]) == pytest.approx(177290.6, rel=0.04)
 
 
+def test_paired_hoops_increase_confined_strength_and_energy_at_fixed_pitch():
+    raw = circ_inputs(shN=5, s=6, circ_hoop_closure="hooked")
+    def info(n):
+        return me.moment_curvature_section(dict(raw, trans_bundle=n), Ms=1000, Ps=-500, model="confined")["info"]
+    single, pair = info(1), info(2)
+    assert pair["fcc"] > single["fcc"]
+    assert pair["eps_cu"] > single["eps_cu"]
+
+
 def test_eps_cu_grows_with_hoops_and_floors_at_spalling_strain():
     def eps_cu(s, D=78):
         inp = circ_inputs(D=D, cover=2.0, bar1=14, n1=28, trans="hoop", shN=8, s=s, fc=4.0, fy=60)

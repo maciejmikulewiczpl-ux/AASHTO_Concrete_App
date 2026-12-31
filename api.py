@@ -7,6 +7,7 @@ import os
 import time
 import webview
 import calc_engine
+import biaxial
 import mphi_engine
 import pt_engine
 import csi_import
@@ -78,19 +79,107 @@ class Api:
         except Exception as e:
             return json.dumps({"error": str(e)})
 
+    def biaxial_station(self, payload):
+        try:
+            data = json.loads(payload)
+            at_station = biaxial.prepare_profile(data["inputs"], data["bars"], data["losses"])
+            result = at_station(data["station"])
+            return json.dumps(result, allow_nan=False)
+        except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+            return json.dumps({"error": str(exc)})
+
+    def preview_geometry(self, payload):
+        try:
+            data = json.loads(payload)
+            return json.dumps(biaxial.section_geometry(data["inputs"], data.get("bars")), allow_nan=False)
+        except (KeyError, TypeError, ValueError) as exc:
+            return json.dumps({"error": str(exc)})
+
+    def biaxial_interaction(self, payload):
+        try:
+            data = json.loads(payload)
+            section = biaxial.FlexuralSection(data["inputs"], data["bars"])
+            mode = data["mode"]
+            solvers = {"strength": section.interaction, "extreme": section.interaction,
+                       "service": section.service, "nonlinear": section.nonlinear, "sgs": section.seismic}
+            if mode not in solvers:
+                raise ValueError("Select Strength, Extreme, Service, nonlinear or SGS curvature.")
+            solve = solvers[mode]
+            result = solve(data["pu"], data["m2"], data["m3"])
+            return json.dumps(result, allow_nan=False)
+        except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+            return json.dumps({"error": str(exc)})
+
+    def biaxial_rows(self, payload):
+        """Evaluate concurrent loads without building a display surface per row."""
+        try:
+            data = json.loads(payload)
+            sections = {}
+            gross = {}
+            layouts = {}
+            at_station = None
+            rows = []
+            for row in data["rows"]:
+                try:
+                    mode = row["mode"]
+                    station = row.get("station")
+                    local = None
+                    if station is not None:
+                        if type(station) not in (int, float):
+                            raise ValueError("Enter a numeric PT station in ft or leave it blank.")
+                        if at_station is None:
+                            at_station = biaxial.prepare_profile(data["strength"], data["bars"], data.get("losses"))
+                        if station not in layouts:
+                            layouts[station] = at_station(station)
+                        local = layouts[station]
+                    key = "extreme" if mode == "extreme" else "strength"
+                    inputs = data[key]
+                    if local:
+                        inputs = dict(inputs, biaxialTendons=local["groups"])
+                    if mode in biaxial.PT_STAGES:
+                        if station not in gross:
+                            gross[station] = biaxial.section_geometry(inputs, data["bars"])
+                        check = biaxial.pt_fibre_check(inputs, gross[station], mode, row["p"], row["m2"], row["m3"])
+                        rows.append(dict(check, profile=local))
+                        continue
+                    if mode not in ("strength", "extreme", "service"):
+                        raise ValueError("Select a supported biaxial limit state.")
+                    if (key, station) not in sections:
+                        sections[key, station] = biaxial.FlexuralSection(inputs, data["bars"])
+                    section = sections[key, station]
+                    if mode == "service":
+                        response = section.service(row["p"], row["m2"], row["m3"])
+                        response["profile"] = local
+                        rows.append({k: v for k, v in response.items() if k not in ("curve", "compressed", "strains")})
+                        continue
+                    result = section.interaction(row["p"], row["m2"], row["m3"], diagrams=False)
+                    point = result["point"]
+                    if point is None:
+                        rows.append({"error": result["message"]})
+                    else:
+                        rows.append(dict(dc=result["dc"], m2=point["m2"], m3=point["m3"], phi=point["phi"],
+                                         et=point["et"], c=point["c"], fy=result["fy"], beta=result["beta"],
+                                         stress=result["stress"], displaced=point["displaced"],
+                                         fps=point["fps"], initial=point["initial"], profile=local))
+                except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+                    rows.append({"error": str(exc)})
+            return json.dumps({"rows": rows}, allow_nan=False)
+        except (KeyError, TypeError, ValueError) as exc:
+            return json.dumps({"error": str(exc)})
+
     def save_project(self, project_json):
-        """Save project data to a user-chosen .aashto.json file (Save As dialog)."""
+        """Preview projects cannot overwrite production project files."""
         try:
             result = self._window.create_file_dialog(
                 dialog_type=webview.SAVE_DIALOG,
-                save_filename='project.aashto.json',
-                file_types=('AASHTO Project (*.aashto.json)',)
+                save_filename='project.biaxial.json',
+                file_types=('Biaxial Preview (*.biaxial.json)',)
             )
             if not result:
                 return json.dumps({"cancelled": True})
             filepath = result if isinstance(result, str) else result[0]
-            if not filepath.endswith('.aashto.json'):
-                filepath += '.aashto.json'
+            if not filepath.lower().endswith('.biaxial.json'):
+                filepath += '.biaxial.json'
             json.loads(project_json)
             with open(filepath, 'w', encoding='utf-8') as f:
                 f.write(project_json)
@@ -103,6 +192,8 @@ class Api:
         try:
             if not filepath or not os.path.isfile(filepath):
                 return json.dumps({"error": "File not found: " + str(filepath)})
+            if not filepath.lower().endswith('.biaxial.json'):
+                return json.dumps({"error": "Save a separate .biaxial.json preview project first."})
             json.loads(project_json)
             with open(filepath, 'w', encoding='utf-8') as f:
                 f.write(project_json)
@@ -115,7 +206,7 @@ class Api:
         try:
             result = self._window.create_file_dialog(
                 dialog_type=webview.OPEN_DIALOG,
-                file_types=('AASHTO Project (*.aashto.json)',)
+                file_types=('Biaxial Preview (*.biaxial.json)', 'Import AASHTO Project (*.aashto.json)')
             )
             if not result:
                 return json.dumps({"cancelled": True})
@@ -125,7 +216,7 @@ class Api:
             data = json.loads(content)
             if 'version' not in data or 'sections' not in data:
                 return json.dumps({"error": "Invalid project file: missing 'version' or 'sections'"})
-            data['_filepath'] = filepath
+            data['_filepath'] = filepath if filepath.lower().endswith('.biaxial.json') else None
             return json.dumps(data)
         except json.JSONDecodeError:
             return json.dumps({"error": "File is not valid JSON"})
@@ -181,7 +272,7 @@ class Api:
             if not result:
                 return json.dumps({"cancelled": True})
             filepath = result if isinstance(result, str) else result[0]
-            summary = xlsx_io.run_workbook(filepath, self._batch_progress_reporter())
+            summary = xlsx_io.run_workbook(filepath, self._batch_progress_reporter(), biaxial=True)
             project = None
             if summary.get("project"):
                 with open(summary["project"], 'r', encoding='utf-8') as f:

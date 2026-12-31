@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>AASHTO LRFD Reinforced Concrete Section Design</title>
+<title>Concrete App - Biaxial Flexure Preview</title>
 <style>
 :root {
   --primary: #1a5276;
@@ -46,7 +46,10 @@ body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background
 .calc-btn:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(39,174,96,0.4); }
 
 /* Section manager in header */
-.section-mgr { display: flex; align-items: center; gap: 6px; margin-left: 24px; }
+.header { flex-wrap:wrap; gap:10px 16px; }
+.header-controls,.section-mgr { flex-wrap:wrap; }
+.section-mgr { display:flex; align-items:center; gap:6px; }
+@media(max-width:1480px){.section-mgr{order:3;flex-basis:100%}}
 .section-mgr-label { font-size: 0.82rem; color: rgba(255,255,255,0.8); font-weight: 500; white-space: nowrap; }
 .section-select { padding: 4px 8px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.3); background: rgba(255,255,255,0.12); color: white; font-size: 0.82rem; min-width: 140px; max-width: 220px; cursor: pointer; }
 .section-select option { color: #2c3e50; background: white; }
@@ -204,6 +207,17 @@ canvas { width: 100% !important; height: 100% !important; }
 .proj-summary-table tbody tr:first-child { border-top: none; }
 .proj-summary-table td.ps-actions { text-align:center; padding:6px 8px; white-space:nowrap; }
 .proj-summary-table td.ps-actions .ps-opt-btn { padding:6px 14px; font-size:0.78rem; }
+#bxCases .section-btn,.proj-summary-table .section-btn { color:var(--primary); border-color:var(--border); }
+  #demandTable [hidden],#bxCases[hidden],#bxCaseBody[hidden],#bxCoordinatesEntry[hidden]{display:none!important}
+  #demandTable .bx-rating{min-width:110px;white-space:normal;background:#eff8fa}
+  #demandTable .bx-rating button,#bxCaseBody button,#demandTable .cap-cell button{padding:3px 6px;font-size:.73rem}
+  #bxCaseBody td{background:#f3faf9}
+  #bxCaseBody .bx-extra{text-align:left;white-space:normal;font-size:.76rem}
+#bxOpt { width:min(940px,95vw); padding:20px; border:0; border-radius:8px; color:var(--text); }
+#bxOpt::backdrop { background:#102a43aa; }
+#bxOpt input { width:75px; }
+#bxOptStatus { margin:12px 0; font-weight:600; }
+#bxOpt button:disabled { opacity:.5; cursor:not-allowed; }
 .ps-opt-status { font-size:0.7rem; font-style:italic; color:var(--text-light); margin-top:4px; min-height:0.9rem; }
 .ps-opt-status.ps-opt-ok { color:#1e8449; font-weight:600; font-style:normal; }
 .ps-opt-status.ps-opt-fail { color:#c0392b; font-weight:600; font-style:normal; }
@@ -273,6 +287,9 @@ canvas { width: 100% !important; height: 100% !important; }
 .demand-table thead th.grp-demand { background:#c0392b; }
 .demand-table thead th.grp-service { background:#b7950b; }
 .demand-table thead th.grp-capacity { background:#1e8449; }
+.demand-table thead th.grp-capacity.active-method { background:#10553c; box-shadow:inset 0 -3px #85e1bf; }
+.demand-table td.active-method { background:#e1f5ed; }
+#shearCapSelect { font-size:0.72rem; padding:1px; margin:0 4px; }
 .demand-table thead th.grp-dc { background:#2471a3; }
 .demand-table thead th.grp-status { background:#6c3483; }
 .demand-table tbody tr:hover td:not(:first-child) { background:#f0f7ff; }
@@ -332,6 +349,9 @@ canvas { width: 100% !important; height: 100% !important; }
   .report-preview { position:absolute; left:0; top:0; width:100%; padding:20px 40px; border:none; box-shadow:none; max-width:none; }
   .report-preview h2 { page-break-after:avoid; }
   .report-preview .rpt-eq { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  body.bx-print > :not(#bxPrintPage) { display:none !important; }
+  #bxPrintPage table { font-size:9pt; width:100%; }
+  #bxPrintPage tr { break-inside:avoid; }
 }
 /* Multi-row rebar modal */
 .mr-overlay { position:fixed; inset:0; background:rgba(0,0,0,0.45); z-index:1000; display:none; align-items:center; justify-content:center; }
@@ -366,7 +386,7 @@ canvas { width: 100% !important; height: 100% !important; }
 
 <div class="header">
   <div style="display:flex;flex-direction:column;gap:3px;min-width:0;">
-    <h1>AASHTO LRFD &mdash; Reinforced Concrete Section Design</h1>
+    <h1>Concrete App &mdash; Biaxial Preview</h1>
     <span id="fileNameDisplay" class="file-name-display" title="">New Project</span>
   </div>
   <div class="section-mgr">
@@ -380,9 +400,9 @@ canvas { width: 100% !important; height: 100% !important; }
     <button class="section-btn" id="quickSaveBtn" onclick="saveProjectQuick()" title="Save (Ctrl+S)">&#128190;</button>
     <button class="section-btn" onclick="saveProject()" title="Save As — choose file location">&#128190; Save As</button>
     <button class="section-btn" onclick="loadProject()" title="Open project file">&#128194; Open</button>
+    <button class="section-btn" onclick="excelBatchTemplate()" title="Create a uniaxial section workbook">Excel template</button>
+    <button class="section-btn" onclick="runExcelBatch()" title="Update Results in the selected workbook and open its uniaxial sections">Run Excel batch</button>
     <span class="section-sep"></span>
-    <button class="section-btn" onclick="excelBatchTemplate()" title="Create a blank Excel batch workbook (one row per section / load case)">&#128196; Excel template</button>
-    <button class="section-btn" onclick="runExcelBatch()" title="Run every row of a closed Excel batch workbook, write its Results sheet and open the sections here">&#9654; Run Excel batch</button>
     <span id="dirtyIndicator" class="dirty-dot" style="display:none" title="Unsaved changes">&#9679;</span>
   </div>
   <div class="header-controls">
@@ -613,6 +633,7 @@ Addresses: the depth of the equivalent rectangle, so that its resultant sits whe
         <div class="form-row"><label><input type="checkbox" id="chk_method1" checked> Method 1 &mdash; Simplified (5.7.3.4.1)</label></div>
         <div class="form-row"><label><input type="checkbox" id="chk_method2" checked> Method 2 &mdash; General Procedure (5.7.3.4.2)</label></div>
         <div class="form-row"><label><input type="checkbox" id="chk_method3" checked> Method 3 &mdash; Appendix B5 Iterative</label></div>
+        <small>Compare V<sub>r</sub> and T<sub>r</sub> in Demands &amp; Results. The highlighted method controls shear, torsion and longitudinal D/C for both Strength and Extreme.</small>
         <div class="form-row"><label><input type="checkbox" id="chk_long_reinf" checked> Longitudinal Reinforcement Check (5.7.3.5)</label></div>
         <div class="form-row" data-tip="Vp — component of the effective prestress force in the direction of the shear (AASHTO 5.7.3.3: positive if resisting the applied shear).
 Considered: each row's Vp is used as entered / pushed from the PT profile (always |P·sinθ|, i.e. resisting).
@@ -671,6 +692,14 @@ Not an AASHTO BDS strength provision — per project criteria (OPEN_VERIFICATION
     <div class="card">
       <div class="card-header blue">Flexural Reinforcement</div>
       <div class="card-body">
+        <div id="bxCoordinatesEntry" style="margin-bottom:12px">
+          <label>Flexure layout <select id="bxLayoutSource">
+            <option value="faces">Face bars</option><option value="coordinates">Coordinates</option>
+          </select></label>
+          <button class="demand-btn" onclick="openBarLayout()">Edit bars by coordinates</button>
+          <span id="bxLayoutState"></span>
+          <div class="note">Choose one layout for moment resistance. Coordinates replace all four faces. Shear and torsion still use the original top and bottom rows.</div>
+        </div>
         <div class="circ-block">
           <div class="form-row"><label><b>Outer ring</b> &mdash; bar size</label>
             <select id="circ_bar1"><option value="5">#5</option><option value="6">#6</option><option value="7">#7</option><option value="8">#8</option><option value="9" selected>#9</option><option value="10">#10</option><option value="11">#11</option><option value="14">#14</option><option value="18">#18</option></select>
@@ -719,6 +748,13 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
         <div class="form-row"><label><select id="bar_mode_bot" class="bar-mode-sel" onchange="onBarModeChange('bot')"><option value="count" selected>Number of bottom bars</option><option value="spacing">Bottom bar spacing</option></select></label><input type="number" id="n_bars_bot" value="5" min="0" step="any" oninput="updateDerivedBars('bot')"><span class="unit" id="n_bars_bot_unit">bars</span><span class="note" id="n_bars_bot_derived" style="display:none;margin-left:6px"></span></div>
         <div class="form-row"><label>d<sub>bot</sub> <small>(from top face)</small></label><input type="number" id="d_bot_override" value="" step="any" readonly class="auto-calc"><span class="unit">in</span><label class="ovr-label"><input type="checkbox" id="d_bot_ovr" class="ovr-cb"></label><span class="note" id="dBotNote">= h &minus; cover &minus; d<sub>b</sub>/2</span></div>
         <div class="form-row"><button class="demand-btn" style="padding:3px 10px;font-size:0.75rem" onclick="openMultiRow('bot')">Multiple Rows...</button><span id="mr_badge_bot"></span></div>
+        <div id="bxSideBars">
+          <div class="form-row"><label for="left_bar"><b>Left bars</b> &mdash; bar size</label><select id="left_bar"></select></div>
+          <div class="form-row"><label for="n_bars_left">Number of left bars</label><input id="n_bars_left" type="number" min="0" max="500" step="1" value="0"><span class="unit">bars</span></div>
+          <div class="form-row"><label for="right_bar"><b>Right bars</b> &mdash; bar size</label><select id="right_bar"></select></div>
+          <div class="form-row"><label for="n_bars_right">Number of right bars</label><input id="n_bars_right" type="number" min="0" max="500" step="1" value="0"><span class="unit">bars</span></div>
+          <div class="note">Additional bars only, excluding corners. Equally spaced between the innermost top and bottom rows, along the web faces for I-sections.</div>
+        </div>
         </div>
       </div>
     </div>
@@ -783,6 +819,10 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
         </div>
         <div class="form-row"><span class="note" style="font-style:italic;">Note: per AASHTO 5.10.8.2.6b shear reinforcement bars should be limited to #8</span></div>
         <div class="form-row noncirc-field"><label>Legs per stirrup (shear)</label><input type="number" id="shear_legs" value="2" min="1"></div>
+        <div class="form-row"><label for="trans_bundle">Transverse bundle</label>
+          <select id="trans_bundle"><option value="1">Single</option><option value="2">2 touching</option></select>
+        </div>
+        <div class="note" id="transBundleNote" hidden>Spacing is centre-to-centre between pairs. Both bars count for shear, torsion and confinement. Separate cross-ties and dedicated torsion loops stay single. Verify detailing and code acceptance separately.</div>
         <div class="form-row"><label id="lbl_shear_s">Stirrup spacing, s</label><input type="number" id="shear_s" value="4" step="any"><span class="unit">in</span></div>
         <div class="form-row circ-field"><label>Interior cross-tie legs (crossing shear plane)</label><input type="number" id="circ_tie_legs" value="0" min="0" step="1"></div>
         <div class="form-row circ-field"><label>Cross-tie bar size</label>
@@ -807,7 +847,7 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
           <input type="number" id="at_add_s" value="12" step="any"><span class="unit">in</span>
         </div>
         <div class="rpt-note noncirc-field" style="font-size:0.78rem;color:var(--text-light);margin-top:2px;">Stirrups resist both shear (all legs) and torsion (2 external legs only). Additional torsion bars provide extra capacity.</div>
-        <div class="circ-block circ-info" id="circ_trans_info">A hoop or spiral crosses the shear plane twice: A<sub>v</sub> = 2&middot;A<sub>hoop</sub> + n<sub>ties</sub>&middot;A<sub>tie</sub>. Only the closed hoop counts as torsion reinforcement (AASHTO 5.7.2.3 lists closed stirrups, closed WWR cages, ties or hoops &mdash; not spirals); cross-ties never are. (Remaining unverified circular items are listed in the report.)</div>
+        <div class="circ-block circ-info" id="circ_trans_info">Each hoop or spiral crosses the shear plane twice: A<sub>v</sub> = 2&middot;n<sub>hoops</sub>&middot;A<sub>bar</sub> + n<sub>ties</sub>&middot;A<sub>tie</sub>. Only closed hoops count for torsion, not spirals or cross-ties. Review the circular assumptions in the report.</div>
       </div>
     </div>
 
@@ -815,6 +855,8 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
       <div class="card-header green">Cross-Section Diagram</div>
       <div class="card-body" style="text-align:center; padding:10px;">
         <canvas id="xsecCanvas" width="560" height="520" style="max-width:100%; border:1px solid var(--border); border-radius:4px; background:#fff;"></canvas>
+        <div id="bxActiveSketch" hidden><b>Moment resistance layout</b><svg id="bxFaceSketch" role="img" aria-label="Active flexural bars" style="display:block;width:100%;height:340px"></svg><span id="bxFaceSummary" role="status"></span></div>
+        <div class="note" id="bxAxisNote">Gross centroid axes: +x right, +y down. +Mx tensions the bottom; +My tensions the right.</div>
       </div>
     </div>
 
@@ -928,8 +970,31 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
 
 <!-- ==================== FORCE DEMANDS TAB ==================== -->
 <div class="tab-panel" id="tab-demands" data-title="Demands &amp; Results">
+  <div id="bxCases" class="card">
+    <div class="card-body">
+      <div class="sign-note"><b>+Mx</b> about horizontal x tensions the bottom. <b>+My</b> about vertical y tensions the right. P is positive in tension.
+        Mr is the resistance in the signed moment direction at the row's axial load. Select Details, then Flexure for diagrams. A blank moment component is zero. Shear and torsion remain uniaxial.
+        Paste <b>P, Mx, My, V, T</b> into P for Strength or Extreme, or <b>P, Mx, My</b> for Service.</div>
+      <button class="section-btn" id="bxAddCase">+ Flexure-only row</button>
+      <button class="section-btn" id="bxCheckCases">Recalculate</button>
+      <button class="section-btn" id="bxOptimize">Size biaxial bars</button>
+      <button class="section-btn" id="bxPrint" disabled>Print biaxial report</button>
+      <label>Whitney block <select id="bxCaseBlock"><option value="gross">Gross (legacy)</option><option value="net">Net of bars (sensitivity)</option></select></label>
+      <span id="bxCaseStatus" role="status"></span>
+      <div class="sign-note" id="bxAppliedStation" hidden></div>
+      <details id="bxPTLimits"><summary>Coordinate layout &middot; PT limits and stations</summary>
+        Biaxial PT only (select Federal AASHTO):
+        <label>PP f′ci (ksi) <input type="number" id="bxFci" min="0" step="any" style="width:70px"></label>
+        <label>φw <input type="number" id="bxPhiW" min="0" max="1" step="any" style="width:65px"></label>
+        <label>Service III exposure <select id="bxExposure"><option value="">Select</option><option value="moderate">Moderate</option><option value="severe">Severe</option></select></label>
+      <div class="sign-note">For bonded CIP, station x uses the current PT profile, not uniaxial overrides. Use equal centred ducts and Msw = 0. Blank station uses the applied layout. Flexure-only rows accept station (ft), P, Mx, My pasted into Station. Strand slope is ignored.</div>
+      <div class="sign-note">Service: cracked elastic stresses and 5.6.7 screen only; no spacing check. PT rows: nonsegmental gross concrete stresses at all outline vertices. Enter external combinations only, excluding prestress. Use the biaxial PT inputs above, independent of uniaxial limits. Transfer: pretensioned PP only, general compression and other-area tension limits. No increased limits or strand development checks.</div>
+      </details>
+      <details id="bxReportPanel" hidden><summary>Preview biaxial report</summary><div id="bxReport"></div></details>
+    </div>
+  </div>
   <div class="sign-note">
-    <strong>Sign Convention:</strong> P<sub>u</sub>, P<sub>s</sub> &mdash; positive = tension. M<sub>u</sub>, M<sub>s</sub> &mdash; positive = sagging.
+    <strong>Sign Convention:</strong> Axial tension and sagging moments are positive.
     Each row is an independent load case. Capacities and D/C ratios update when you press <b>Calculate</b>.
     <br><strong>Tip:</strong> click and drag to select a range of input cells, then use <b>Ctrl+C</b> / <b>Ctrl+V</b> to copy &amp; paste from Excel. Press <b>Delete</b> to clear the selected range.
   </div>
@@ -944,6 +1009,7 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
       <table class="demand-table" id="demandTable">
         <thead id="demandThead"></thead>
         <tbody id="demandBody"></tbody>
+        <tbody id="bxCaseBody"></tbody>
       </table>
       <div class="demand-btn-bar">
         <button class="demand-btn" onclick="addDemandRow()">&#43; Add Row</button>
@@ -956,6 +1022,16 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
 
 <!-- ==================== FLEXURE TAB ==================== -->
 <div class="tab-panel" id="tab-flexure" data-title="Flexure">
+  <div class="card" id="bxFlexCard" hidden>
+    <div class="card-header blue">Flexure &mdash; selected demand</div>
+    <div id="bxDetailStatus" class="card-body" role="status"></div>
+  </div>
+  <details id="bxLegacyChecks" hidden>
+    <summary>Original reinforcement checks and cracked properties · uniaxial reference only</summary>
+    <div class="sign-note">Based on the numbered row's original top and bottom reinforcement and service inputs. Does not use My, side bars, coordinate layouts or flexure-only cases. Not a directional check.</div>
+    <div class="grid grid-2" id="bxLegacyCards"></div>
+  </details>
+  <div id="legacyFlexure">
   <div class="grid grid-2">
     <div class="card"><div class="card-header blue">Flexural Capacity &mdash; Strength</div><div class="card-body" id="flexResults"></div></div>
     <div class="card"><div class="card-header green">Reinforcement Checks</div><div class="card-body" id="rebarChecks"></div></div>
@@ -965,6 +1041,7 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
   <div style="margin-top:18px"><div class="card"><div class="card-header blue">Strain &amp; Stress at P<sub>u</sub></div><div class="card-body"><canvas id="pmStrainStressCanvas" width="700" height="340" style="width:100%;border-radius:4px;background:#fff;"></canvas></div></div></div>
   <div style="margin-top:18px"><div class="card"><div class="card-header blue">Key P-M Points</div><div class="card-body" style="overflow-x:auto"><div id="pmKeyPointsContainer"></div></div></div></div>
   <div style="margin-top:18px"><div class="card"><div class="card-header blue">P-M Diagram Data</div><div class="card-body" style="overflow-x:auto"><table class="data-table" id="pmTable"></table></div></div></div>
+  </div>
 </div>
 
 <!-- ==================== SHEAR TAB ==================== -->
@@ -1164,7 +1241,7 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
 <!-- ==================== PROJECT SUMMARY TAB ==================== -->
 <div class="tab-panel" id="tab-summary" data-title="Project Summary">
   <div class="sign-note" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
-    <span><strong>Project Summary:</strong> One row per section, showing cross-section diagram, reinforcement quantities, and worst D/C ratios across all demand rows (moment, shear, torsion).</span>
+    <span><strong>Project Summary:</strong> Diagram, reinforcement and Optimize use the uniaxial layout. Biaxial columns and Size biaxial bars use the applied 2D layout and concurrent cases only. Select a governing result to review its row. Unrated rows are not passes.</span>
     <button class="calc-btn" onclick="refreshProjectSummary()" style="flex-shrink:0;">&#x21bb; Refresh</button>
   </div>
 
@@ -1226,6 +1303,10 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
             <th>Worst D/C<br><small>M<sup>&minus;</sup> (hogging)</small></th>
             <th>Worst D/C<br><small>Shear</small></th>
             <th>Worst D/C<br><small>Torsion</small></th>
+            <th>Biaxial D/C<br><small>Strength</small></th>
+            <th>Biaxial D/C<br><small>Extreme</small></th>
+            <th>Biaxial D/C<br><small>PT concrete</small></th>
+            <th>Biaxial cases<br><small>Review / unrated</small></th>
             <th>Actions</th>
           </tr>
         </thead>
@@ -1346,7 +1427,7 @@ function getDefaultSectionState(){
       fy_ovr:false, fy_trans_ovr:false, fy_val:'', fy_trans_val:'', ext_exp_s:true,
       Ec_val:'', fpy_val:'', ecl_val:'', etl_val:'', d_top_val:'', d_bot_val:'',
       nStrands:10, strand_area:0.217, dp_mode:'layout', dp_input:15.5, fpe_mode:'layout', fpe_input:0, duct_dia:6,
-      shN:4, shear_legs:2, shear_s:4, at_add_bar_N:0, at_add_s:12,
+      shN:4, trans_bundle:1, shear_legs:2, shear_s:4, at_add_bar_N:0, at_add_s:12,
       circ_hoop_closure:'hooked', circ_orient1:'tangential', circ_orient2:'tangential'
     },
     demandRows: [
@@ -1373,6 +1454,15 @@ function getDefaultSectionState(){
 function saveCurrentSectionState(){
   if(!activeSection) return;
   const state = {};
+  if(sections[activeSection]?.barLayout) state.barLayout=sections[activeSection].barLayout;
+  state.sideBars=bxSideInputs();
+  state.layoutSource=document.getElementById('bxLayoutSource').value;
+  if(sections[activeSection]?.biaxialTendons) state.biaxialTendons=sections[activeSection].biaxialTendons;
+  if(sections[activeSection]?.biaxialStation) state.biaxialStation=sections[activeSection].biaxialStation;
+  if(sections[activeSection]?.biaxialLoads) state.biaxialLoads=sections[activeSection].biaxialLoads;
+  state.biaxialCases=window.bxCaseTable?.cases()??sections[activeSection]?.biaxialCases??[];
+  if(sections[activeSection]?.biaxialLimits) state.biaxialLimits=sections[activeSection].biaxialLimits;
+  if(sections[activeSection]?.biaxialBlock) state.biaxialBlock=sections[activeSection].biaxialBlock;
   // Field values are stored in display units; record which ones so loadSectionState can convert.
   state.units = {...displayUnits};
 
@@ -1438,6 +1528,7 @@ function saveCurrentSectionState(){
     duct_dia: V('duct_dia'),
     // Shear
     shN: parseInt(document.getElementById('shear_bar').value),
+    trans_bundle: V('trans_bundle'),
     shear_legs: V('shear_legs'),
     shear_s: V('shear_s'),
     at_add_bar_N: parseInt(document.getElementById('at_add_bar').value),
@@ -1513,6 +1604,11 @@ function loadSectionState(name){
   displayUnits = {...stateUnits};
 
   const inp = state.inputs;
+  for(const side of ['left','right']){
+    document.getElementById(side+'_bar').value=state.sideBars?.[side]?.size??5;
+    document.getElementById('n_bars_'+side).value=state.sideBars?.[side]?.n??0;
+  }
+  document.getElementById('bxLayoutSource').value=state.layoutSource??(state.barLayout?.length?'coordinates':'faces');
 
   // Simple numeric inputs
   const setV=(id,val)=>{const el=document.getElementById(id);if(el&&val!=null)el.value=val;};
@@ -1600,6 +1696,7 @@ function loadSectionState(name){
 
   // Shear
   document.getElementById('shear_bar').value = inp.shN!=null?inp.shN:4;
+  document.getElementById('trans_bundle').value = inp.trans_bundle??1;
   setV('shear_legs',inp.shear_legs); setV('shear_s',inp.shear_s);
   document.getElementById('at_add_bar').value = inp.at_add_bar_N != null ? inp.at_add_bar_N : 0;
   setV('at_add_s', inp.at_add_s != null ? inp.at_add_s : 12);
@@ -1662,6 +1759,7 @@ function loadSectionState(name){
   }
 
   // --- PT Design: clear parabolas, rebuild ---
+  window.bxCaseTable?.load(state.biaxialCases,state.biaxialBlock,state.biaxialLimits,state.biaxialStation);
   document.getElementById('ptSpanBody').innerHTML='';
   ptSpanCount=0;
   if(state.ptDesign && state.ptDesign.parabolas && state.ptDesign.parabolas.length>0){
@@ -1755,6 +1853,7 @@ function renameSection(){
   sections[trimmed]=sections[activeSection];
   delete sections[activeSection];
   activeSection=trimmed;
+  invalidateProjectSummary();
   updateSectionDropdown();
   markDirty();
 }
@@ -1836,7 +1935,7 @@ function saveProject(){
     const blob=new Blob([json],{type:'application/json'});
     const a=document.createElement('a');
     a.href=URL.createObjectURL(blob);
-    a.download='project.aashto.json';
+    a.download='project.biaxial.json';
     a.click();
     URL.revokeObjectURL(a.href);
     clearDirty();
@@ -1857,7 +1956,7 @@ function loadProject(){
   } else {
     // Fallback: file input in browser
     const inp=document.createElement('input');
-    inp.type='file';inp.accept='.aashto.json,.json';
+    inp.type='file';inp.accept='.biaxial.json,.aashto.json,.json';
     inp.onchange=()=>{
       const file=inp.files[0];
       if(!file) return;
@@ -1988,10 +2087,13 @@ function applyProjectData(data){
     try{ localStorage.setItem('displayUnits', JSON.stringify(displayUnits)); }catch(e){}
   }
   applyRunOptions(data.runOptions);
+  const selected=capacityMethods.find(m=>m.id===shearCapacityMethod);
+  document.getElementById('chk_method'+selected.k).checked=true;
+  rebuildDemandThead();
   loadSectionState(activeSection);
   if(window.ColShaft) window.ColShaft.setState(data.columnShaft||null);
   updateSectionDropdown();
-  updateFileDisplay(data._filepath||null);
+  updateFileDisplay(data._filepath?.toLowerCase().endsWith('.biaxial.json')?data._filepath:null);
   clearDirty();
 }
 
@@ -2069,7 +2171,24 @@ function setupAutoCalculate(){
 }
 
 /* ====== CROSS-SECTION DIAGRAM (JS-only, no Python) ====== */
+function drawSectionAxes(ctx,cx,cy,w,h){
+  ctx.save();
+  ctx.font='bold 14px Segoe UI';
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  for(const [vertical,len,color,text] of [[false,w/2+15,'#0757a5','+x'],[true,h/2+12,'#923f13','+y']]){
+    ctx.save();ctx.translate(cx,cy);
+    if(vertical) ctx.rotate(Math.PI/2);
+    ctx.strokeStyle=ctx.fillStyle=color;ctx.lineWidth=1.6;
+    ctx.setLineDash([5,3]);ctx.beginPath();ctx.moveTo(-len+6,0);ctx.lineTo(len,0);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(len,0);ctx.lineTo(len-8,-4);ctx.lineTo(len-8,4);ctx.fill();
+    ctx.translate(len-6,-12);if(vertical) ctx.rotate(-Math.PI/2);
+    ctx.strokeStyle='white';ctx.lineWidth=4;ctx.strokeText(text,0,0);ctx.fillText(text,0,0);
+    ctx.restore();
+  }
+  ctx.restore();
+}
 function drawCrossSection(){
+  window.drawFlexureLayout?.();
   const cv=document.getElementById('xsecCanvas');
   if(!cv) return;
   if(isCircUI()){ drawCircCrossSection(cv); return; }
@@ -2405,6 +2524,9 @@ function drawCrossSection(){
   const barR_cov=mrBot?Math.max(mrBot[0].bar.d/2*sc,3):Math.max(bar_bot_cs.d/2*sc,4);
   ctx.font='11px "Segoe UI", sans-serif'; ctx.fillStyle='#888'; ctx.textAlign='left';
   ctx.fillText('cover = '+cover.toFixed(1)+'"',sx(b/2)+barR_cov+6,sy(h)-cover*sc/2);
+  const extra=b-bw;
+  const cg=(bw*h*h/2+extra*(hf_top*hf_top/2+hf_bot*(h-hf_bot/2)))/(bw*h+extra*(hf_top+hf_bot));
+  drawSectionAxes(ctx,sx(b/2),sy(cg),secW,secH);
   /* ---- legend ---- */
   const legX=ox, legY=oy+secH+22;
   ctx.font='11px "Segoe UI", sans-serif'; ctx.textAlign='left'; ctx.textBaseline='middle';
@@ -2948,103 +3070,107 @@ function getDemandShearFlags(){
     longReinf: document.getElementById('chk_long_reinf').checked
   };
 }
+function supportsCoordinates(){
+  return !isCircUI() && document.getElementById('memberType').value==='BEAM';
+}
+function bxSideInputs(){
+  const read=side=>({size:V(side+'_bar'),n:document.getElementById('n_bars_'+side).valueAsNumber});
+  return {left:read('left'),right:read('right')};
+}
+function bxFullLayout(){
+  if(document.getElementById('bxLayoutSource').value==='coordinates') return true;
+  const sides=bxSideInputs();
+  return sides.left.n!==0 || sides.right.n!==0;
+}
+function bxDirectional(tr,mode){
+  if(!tr || !supportsCoordinates()) return false;
+  const my=tr.querySelector('.dr-My-'+mode);
+  if(my.validity.badInput || +my.value!==0) return true;
+  const mx=tr.querySelector(mode==='extreme'?'.dr-MuE':'.dr-Mu');
+  if(!bxFullLayout() && !mx.validity.badInput && +mx.value===0) return false;
+  return mode!=='extreme' || my.value!=='' || EXT_KEYS.some(k=>tr.querySelector('.dr-'+k).value!=='');
+}
 function switchDemandSubtab(tab){
   demandSubtab=tab;
   document.querySelectorAll('.subtab-btn').forEach(b=>b.classList.toggle('active',b.dataset.subtab===tab));
   rebuildDemandThead();
   applyDemandColVisibility();
 }
+const capacityMethods=[
+  {id:'simp',k:1,label:'Simplified'},
+  {id:'gp',k:2,label:'GP'},
+  {id:'b5',k:3,label:'B5'}
+];
+function capacityCells(n,prefix){
+  return capacityMethods.map(({id,k})=>
+    ['Vr','Tr'].map(q=>`<td class="cap-cell" data-method="${id}" data-limit="${prefix?'extreme':'strength'}" id="cap_${prefix}${q}${k}_${n}">&mdash;</td>`).join('')
+  ).join('');
+}
 function rebuildDemandThead(){
   const thead=document.getElementById('demandThead');
   const flags=getDemandShearFlags();
-  // Auto-select shear D/C method if only one method is checked
-  const checkedMethods=[];
-  if(flags.m1) checkedMethods.push('simp');
-  if(flags.m2) checkedMethods.push('gp');
-  if(flags.m3) checkedMethods.push('b5');
-  if(checkedMethods.length===1) shearCapacityMethod=checkedMethods[0];
-  let r1='',r2='',r3='';
+  const shown=capacityMethods.filter(m=>flags['m'+m.k]);
+  if(shown.length && !shown.some(m=>m.id===shearCapacityMethod)) shearCapacityMethod=shown[0].id;
+  const active=capacityMethods.find(m=>m.id===shearCapacityMethod);
+  const selector=shown.length>1
+    ? `<select id="shearCapSelect" aria-label="Method for shear, torsion and longitudinal D/C" onchange="onShearCapacityChange()">${shown.map(m=>`<option value="${m.id}"${m===active?' selected':''}>${m.label}</option>`).join('')}</select>`
+    : active.label;
+  let capacityGroups='', capacityLabels='';
+  for(const method of shown){
+    const cls=method===active?'grp-capacity active-method':'grp-capacity';
+    capacityGroups+=`<th colspan="2" class="${cls}">${method.label}</th>`;
+    capacityLabels+=`<th class="${cls}">V<sub>r</sub><br><small data-unit-kind="force">${unitLabel('force')}</small></th>`
+      +`<th class="${cls}">T<sub>r</sub><br><small data-unit-kind="moment">${unitLabel('moment')}</small></th>`;
+  }
+  const dcLabels=`<th class="grp-dc">M</th><th class="grp-dc">V</th>`
+    +(flags.longReinf?`<th class="grp-dc" style="background:#6c3483">Long.</th>`:'')
+    +`<th class="grp-dc">T</th>`;
+  let r1='',r2='';
+  const xy=supportsCoordinates();
+  const momentUnit=`<small data-unit-kind="moment">${unitLabel('moment')}</small>`;
+  const moments=(cls,sub)=>xy
+    ? `<th class="${cls}">Mx<br>${momentUnit}</th><th class="${cls}">My<br>${momentUnit}</th>`
+    : `<th class="${cls}">M<sub>${sub}</sub><br>${momentUnit}</th>`;
   if(demandSubtab==='strength'){
-    // With longReinf we need 3 header rows so V/Long. D/C sub-cols can sit under
-    // a proper "D/C [Sort]" group header. Without longReinf, 2 rows suffice.
-    // IMPORTANT: when nRows=3, every row-2 sub-header cell that must NOT appear in
-    // row 3 gets rowspan="2", ensuring all column positions are covered in row 3.
-    const nRows = flags.longReinf ? 3 : 2;
-    const rs2 = flags.longReinf ? ' rowspan="2"' : ''; // applied to all non-D/C row-2 cells
-
     // ── Row 1: group-level headers ──────────────────────────────────────────
-    r1+=`<th rowspan="${nRows}">#</th>`;
+    r1+=`<th rowspan="2">#</th>`;
     r1+=`<th colspan="4" class="grp-demand" style="background:#1a5276">Location &amp; PT Profile</th>`;
-    r1+=`<th colspan="4" class="grp-demand">Strength Demands</th>`;
+    r1+=`<th colspan="${xy?5:4}" class="grp-demand">Strength Demands</th>`;
     r1+=`<th colspan="1" class="grp-status">Torsion</th>`;
     r1+=`<th colspan="1" class="grp-capacity">Flexure</th>`;
-    let shearCapCols=0;
-    if(flags.m1) shearCapCols++;
-    if(flags.m2) shearCapCols++;
-    if(flags.m3) shearCapCols++;
-    if(shearCapCols>0) r1+=`<th colspan="${shearCapCols}" class="grp-capacity">Shear Capacity</th>`;
-    r1+=`<th colspan="1" class="grp-capacity">Torsion</th>`;
+    r1+=capacityGroups;
     // D/C group header spanning all D/C sub-columns, with Sort button
     const dcCols = flags.longReinf ? 4 : 3;
-    r1+=`<th colspan="${dcCols}" class="grp-dc" style="padding:2px 6px;"><span style="font-size:0.7rem;opacity:0.8;margin-right:4px;">D/C</span><button id="dcSortBtn" onclick="sortDemandByDC()" title="Sort rows by max D/C ratio" style="padding:1px 5px;font-size:0.68rem;border:1px solid rgba(255,255,255,0.5);border-radius:3px;background:rgba(255,255,255,0.15);color:white;cursor:pointer;">&#x25BC; Sort</button></th>`;
+    r1+=`<th colspan="${dcCols}" class="grp-dc" style="padding:2px 6px;">D/C ${selector} <button id="dcSortBtn" onclick="sortDemandByDC()" title="Sort rows by max D/C ratio" style="padding:1px 5px;font-size:0.68rem;border:1px solid rgba(255,255,255,0.5);border-radius:3px;background:rgba(255,255,255,0.15);color:white;cursor:pointer;">&#x25BC; Sort</button></th>`;
     r1+=`<th colspan="2" class="grp-status">Status</th>`;
-    r1+=`<th rowspan="${nRows}"></th>`;
+    r1+=`<th rowspan="2"></th>`;
 
     // ── Row 2: column sub-headers ────────────────────────────────────────────
-    // rs2 adds rowspan="2" to every non-D/C cell when nRows=3, so those columns
-    // are fully covered in row 3 (which otherwise only contains V and Long.).
     // Demand-table units render via unitLabel() so they auto-track displayUnits.
     // Note: column header for x is the location-along-span (always shown in user
     // length units); k-in shorthand is rendered as 'kip-in'/'kip-ft' etc.
-    r2+=`<th${rs2} class="grp-demand" style="background:#2471a3">x<br><small data-unit-kind="length">${unitLabel('length')}</small></th>`;
-    r2+=`<th${rs2} class="grp-demand" style="background:#2471a3">y<sub>p</sub><br><small data-unit-kind="length">${unitLabel('length')}</small></th>`;
-    r2+=`<th${rs2} class="grp-demand" style="background:#2471a3">f<sub>pe</sub><br><small data-unit-kind="stress">${unitLabel('stress')}</small></th>`;
-    r2+=`<th${rs2} class="grp-demand" style="background:#2471a3">V<sub>p</sub><br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
-    r2+=`<th${rs2} class="grp-demand">P<sub>u</sub><br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
-    r2+=`<th${rs2} class="grp-demand">M<sub>u</sub><br><small data-unit-kind="moment">${unitLabel('moment')}</small></th>`;
-    r2+=`<th${rs2} class="grp-demand">V<sub>u</sub><br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
-    r2+=`<th${rs2} class="grp-demand">T<sub>u</sub><br><small data-unit-kind="moment">${unitLabel('moment')}</small></th>`;
-    r2+=`<th${rs2} class="grp-status">Considered?</th>`;
-    r2+=`<th${rs2} class="grp-capacity">M<sub>r</sub><br><small data-unit-kind="moment">${unitLabel('moment')}</small></th>`;
-    if(flags.m1) r2+=`<th${rs2} class="grp-capacity">Simp.<br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
-    if(flags.m2) r2+=`<th${rs2} class="grp-capacity">GP<br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
-    if(flags.m3) r2+=`<th${rs2} class="grp-capacity">B5<br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
-    r2+=`<th${rs2} class="grp-capacity">T<sub>r</sub><br><small data-unit-kind="moment">${unitLabel('moment')}</small></th>`;
-    // D/C sub-headers in row 2
-    if(flags.longReinf){
-      // M and T span rows 2+3; Shear spans 2 cols, with V and Long. filling row 3
-      r2+=`<th rowspan="2" class="grp-dc">M</th>`;
-      let shearLabel='Shear';
-      if(checkedMethods.length>1){
-        shearLabel=`<div style="display:flex;gap:6px;align-items:center;justify-content:center;"><span>Shear</span><select id="shearCapSelect" style="width:55px;font-size:0.68rem;padding:1px;" onchange="onShearCapacityChange()"><option value="gp"${shearCapacityMethod==='gp'?' selected':''}>GP</option><option value="simp"${shearCapacityMethod==='simp'?' selected':''}>Simp.</option><option value="b5"${shearCapacityMethod==='b5'?' selected':''}>B5</option></select></div>`;
-      }
-      r2+=`<th colspan="2" class="grp-dc">${shearLabel}</th>`;
-      r2+=`<th rowspan="2" class="grp-dc">T</th>`;
-      // Row 3: only the two Shear D/C sub-columns (all other cols covered by rowspan)
-      r3+=`<th class="grp-dc">V</th>`;
-      r3+=`<th class="grp-dc" style="background:#6c3483">Long.</th>`;
-    } else {
-      // No long reinf — M, V, T are flat single-row labels in row 2
-      r2+=`<th class="grp-dc">M</th>`;
-      if(checkedMethods.length>1){
-        r2+=`<th class="grp-dc"><div style="display:flex;gap:6px;align-items:center;justify-content:center;"><span>V</span><select id="shearCapSelect" style="width:55px;font-size:0.68rem;padding:1px;" onchange="onShearCapacityChange()"><option value="gp"${shearCapacityMethod==='gp'?' selected':''}>GP</option><option value="simp"${shearCapacityMethod==='simp'?' selected':''}>Simp.</option><option value="b5"${shearCapacityMethod==='b5'?' selected':''}>B5</option></select></div></th>`;
-      } else {
-        r2+=`<th class="grp-dc">V</th>`;
-      }
-      r2+=`<th class="grp-dc">T</th>`;
-    }
-    r2+=`<th${rs2} class="grp-status">Flex.</th>`;
-    r2+=`<th${rs2} class="grp-status">Shear</th>`;
+    r2+=`<th class="grp-demand" style="background:#2471a3">x<br><small data-unit-kind="length">${unitLabel('length')}</small></th>`;
+    r2+=`<th class="grp-demand" style="background:#2471a3">y<sub>p</sub><br><small data-unit-kind="length">${unitLabel('length')}</small></th>`;
+    r2+=`<th class="grp-demand" style="background:#2471a3">f<sub>pe</sub><br><small data-unit-kind="stress">${unitLabel('stress')}</small></th>`;
+    r2+=`<th class="grp-demand" style="background:#2471a3">V<sub>p</sub><br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
+    r2+=`<th class="grp-demand">P<sub>u</sub><br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
+    r2+=moments('grp-demand','u');
+    r2+=`<th class="grp-demand">V<sub>u</sub><br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
+    r2+=`<th class="grp-demand">T<sub>u</sub><br><small data-unit-kind="moment">${unitLabel('moment')}</small></th>`;
+    r2+=`<th class="grp-status">Considered?</th>`;
+    r2+=`<th class="grp-capacity">M<sub>r</sub><br><small data-unit-kind="moment">${unitLabel('moment')}</small></th>`;
+    r2+=capacityLabels+dcLabels;
+    r2+=`<th class="grp-status">Flex.</th>`;
+    r2+=`<th class="grp-status">Shear</th>`;
   } else if(demandSubtab==='extreme'){
     // Extreme subtab: same checks as Strength with the Extreme setup (Inputs tab, Extreme Event card)
     const ex=(()=>{ try{ return gatherInputs().extreme; }catch(e){ return null; } })();
     const exNote=ex?`&phi;<sub>f</sub> ${F(ex.phi_f,2)}, &phi;<sub>c</sub> ${F(ex.phi_c,2)}, &phi;<sub>v</sub> ${F(ex.phi_v,2)}${ex.exp_s?`, f<sub>ye</sub> ${F(fromEngine(ex.fye,'stress'),1)} ${unitLabel('stress')}`:', nominal f<sub>y</sub>'}`:'';
-    const vLbl={simp:'Simp.',gp:'GP',b5:'B5'}[shearCapacityMethod]||'GP';
     r1+=`<th rowspan="2">#</th>`;
     r1+=`<th colspan="4" class="grp-demand" style="background:#1a5276">Location &amp; PT Profile</th>`;
-    r1+=`<th colspan="4" class="grp-demand" style="background:#922b21" title="Blank row = not checked">Extreme Event Demands</th>`;
-    r1+=`<th colspan="3" class="grp-capacity" title="Extreme setup: Inputs tab, Extreme Event card">Capacity <small style="font-weight:normal">(${exNote})</small></th>`;
-    r1+=`<th colspan="${flags.longReinf?4:3}" class="grp-dc">D/C</th>`;
+    r1+=`<th colspan="${xy?5:4}" class="grp-demand" style="background:#922b21" title="Blank row = not checked">Extreme Event Demands</th>`;
+    r1+=`<th class="grp-capacity" title="Extreme setup: Inputs tab, Extreme Event card">Flexure</th>`+capacityGroups;
+    r1+=`<th colspan="${flags.longReinf?4:3}" class="grp-dc">D/C ${selector}<br><small style="font-weight:normal">${exNote}</small></th>`;
     r1+=`<th colspan="2" class="grp-status">Status</th>`;
     r1+=`<th rowspan="2"></th>`;
     r2+=`<th class="grp-demand" style="background:#2471a3">x<br><small data-unit-kind="length">${unitLabel('length')}</small></th>`;
@@ -3052,15 +3178,11 @@ function rebuildDemandThead(){
     r2+=`<th class="grp-demand" style="background:#2471a3">f<sub>pe</sub><br><small data-unit-kind="stress">${unitLabel('stress')}</small></th>`;
     r2+=`<th class="grp-demand" style="background:#2471a3">V<sub>p</sub><br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
     r2+=`<th class="grp-demand" style="background:#a93226">P<sub>u</sub><br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
-    r2+=`<th class="grp-demand" style="background:#a93226">M<sub>u</sub><br><small data-unit-kind="moment">${unitLabel('moment')}</small></th>`;
+    r2+=moments('grp-demand','u');
     r2+=`<th class="grp-demand" style="background:#a93226">V<sub>u</sub><br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
     r2+=`<th class="grp-demand" style="background:#a93226">T<sub>u</sub><br><small data-unit-kind="moment">${unitLabel('moment')}</small></th>`;
     r2+=`<th class="grp-capacity">M<sub>r</sub><br><small data-unit-kind="moment">${unitLabel('moment')}</small></th>`;
-    r2+=`<th class="grp-capacity">V<sub>r</sub> ${vLbl}<br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
-    r2+=`<th class="grp-capacity">T<sub>r</sub><br><small data-unit-kind="moment">${unitLabel('moment')}</small></th>`;
-    r2+=`<th class="grp-dc">M</th><th class="grp-dc">V</th>`;
-    if(flags.longReinf) r2+=`<th class="grp-dc" style="background:#6c3483">Long.</th>`;
-    r2+=`<th class="grp-dc">T</th>`;
+    r2+=capacityLabels+dcLabels;
     r2+=`<th class="grp-status">Flex.</th><th class="grp-status">Shear</th>`;
   } else {
     // Service subtab
@@ -3068,7 +3190,8 @@ function rebuildDemandThead(){
     const _isPT=(_sc==='PP'||_sc==='CIP_PT');
     r1+=`<th rowspan="2">#</th>`;
     r1+=`<th colspan="4" class="grp-demand" style="background:#1a5276">Location &amp; PT Profile</th>`;
-    r1+=`<th colspan="${_isPT?3:2}" class="grp-service">Service Demands</th>`;
+    r1+=`<th colspan="${(_isPT?3:2)+(xy?1:0)}" class="grp-service">Service Demands</th>`;
+    if(xy) r1+='<th class="grp-capacity">Flexure</th>';
     if(_isPT){
       r1+=`<th colspan="3" class="grp-pt-stress" style="background:#7f8c8d">Compression (AASHTO &sect;5.9.2.3)</th>`;
       r1+=`<th colspan="3" class="grp-pt-stress" style="background:#7f8c8d">Tension (AASHTO &sect;5.9.2.3)</th>`;
@@ -3085,8 +3208,9 @@ function rebuildDemandThead(){
     r2+=`<th class="grp-demand" style="background:#2471a3">f<sub>pe</sub><br><small data-unit-kind="stress">${unitLabel('stress')}</small></th>`;
     r2+=`<th class="grp-demand" style="background:#2471a3">V<sub>p</sub><br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
     r2+=`<th class="grp-service">P<sub>s</sub><br><small data-unit-kind="force">${unitLabel('force')}</small></th>`;
-    r2+=`<th class="grp-service">M<sub>s</sub><br><small data-unit-kind="moment">${unitLabel('moment')}</small></th>`;
+    r2+=moments('grp-service','s');
     if(_isPT) r2+=`<th class="grp-service" title="AASHTO LRFD 10th Ed. §5.9.2.3 load case">Load Case</th>`;
+    if(xy) r2+='<th class="grp-capacity">Service screen</th>';
     if(_isPT){
       r2+=`<th class="grp-pt-stress" style="background:#95a5a6">&sigma;<sub>c</sub><br><small>ksi</small></th>`;
       r2+=`<th class="grp-pt-stress" style="background:#95a5a6">&sigma;<sub>c,lim</sub><br><small>ksi</small></th>`;
@@ -3103,7 +3227,9 @@ function rebuildDemandThead(){
     }
     r2+=`<th class="grp-status">${_isPT?'PT Stress':'Crack'}</th>`;
   }
-  thead.innerHTML=`<tr>${r1}</tr><tr>${r2}</tr>${r3?`<tr>${r3}</tr>`:''}`;
+  thead.innerHTML=`<tr>${r1}</tr><tr>${r2}</tr>`;
+  window.bxCaseTable?.refresh();
+  requestAnimationFrame(fixDemandStickyHeader);
 
 }
 function applyDemandColVisibility(){
@@ -3123,10 +3249,12 @@ function applyDemandColVisibility(){
     tr.querySelectorAll('.col-tors-consider').forEach(td=>td.style.display=demandSubtab==='strength'?'':'none');
     // Capacities
     tr.querySelectorAll('.col-cap-mr').forEach(td=>td.style.display=demandSubtab==='strength'?'':'none');
-    tr.querySelectorAll('.col-cap-vr1').forEach(td=>td.style.display=(demandSubtab==='strength'&&flags.m1)?'':'none');
-    tr.querySelectorAll('.col-cap-vr2').forEach(td=>td.style.display=(demandSubtab==='strength'&&flags.m2)?'':'none');
-    tr.querySelectorAll('.col-cap-vr3').forEach(td=>td.style.display=(demandSubtab==='strength'&&flags.m3)?'':'none');
-    tr.querySelectorAll('.col-cap-tr').forEach(td=>td.style.display=demandSubtab==='strength'?'':'none');
+    for(const {id,k} of capacityMethods){
+      tr.querySelectorAll(`[data-method="${id}"]`).forEach(td=>{
+        td.style.display=td.dataset.limit===demandSubtab && flags['m'+k]?'':'none';
+        td.classList.toggle('active-method',id===shearCapacityMethod);
+      });
+    }
     // D/C
     tr.querySelectorAll('.col-dc').forEach(td=>td.style.display=demandSubtab==='strength'?'':'none');
     // Status
@@ -3139,6 +3267,7 @@ function applyDemandColVisibility(){
     // Extreme subtab (demands, capacities, D/C, status)
     tr.querySelectorAll('.col-ext').forEach(td=>td.style.display=demandSubtab==='extreme'?'':'none');
     tr.querySelectorAll('.col-ext-long').forEach(td=>td.style.display=(demandSubtab==='extreme'&&flags.longReinf)?'':'none');
+    tr.querySelectorAll('[data-bx-mode]').forEach(td=>td.hidden=!supportsCoordinates()||td.dataset.bxMode!==demandSubtab);
   });
 }
 
@@ -3173,8 +3302,7 @@ function addDemandRow(pu,mu,vu,tu,vp,ms,ps,x,dp,fpe,loadCase,ext){
     +`<td class="col-ext"><input type="number" class="dr-VuE" value="${ex('VuE')}" step="any" placeholder="\u2014"></td>`
     +`<td class="col-ext"><input type="number" class="dr-TuE" value="${ex('TuE')}" step="any" placeholder="\u2014"></td>`
     +`<td class="col-ext cap-cell" id="cap_xMr_${n}">&mdash;</td>`
-    +`<td class="col-ext cap-cell" id="cap_xVr_${n}">&mdash;</td>`
-    +`<td class="col-ext cap-cell" id="cap_xTr_${n}">&mdash;</td>`
+    +capacityCells(n,'x')
     +`<td class="col-ext col-dc-x" id="dc_xM_${n}">&mdash;</td>`
     +`<td class="col-ext col-dc-x" id="dc_xV_${n}">&mdash;</td>`
     +`<td class="col-ext-long" id="dc_xlong_${n}">&mdash;</td>`
@@ -3186,10 +3314,7 @@ function addDemandRow(pu,mu,vu,tu,vp,ms,ps,x,dp,fpe,loadCase,ext){
     +`<td class="col-svc-demand col-load-case"><select class="dr-load-case" style="font-size:0.75rem;padding:1px;max-width:140px">${_lcOpts}</select></td>`
     +`<td class="col-tors-consider" id="st_tors_${n}">&mdash;</td>`
     +`<td class="col-cap-mr cap-cell" id="cap_Mr_${n}">&mdash;</td>`
-    +`<td class="col-cap-vr1 cap-cell" id="cap_Vr1_${n}">&mdash;</td>`
-    +`<td class="col-cap-vr2 cap-cell" id="cap_Vr2_${n}">&mdash;</td>`
-    +`<td class="col-cap-vr3 cap-cell" id="cap_Vr3_${n}">&mdash;</td>`
-    +`<td class="col-cap-tr cap-cell" id="cap_Tr_${n}">&mdash;</td>`
+    +capacityCells(n,'')
     +`<td class="col-dc" id="dc_M_${n}">&mdash;</td>`
     +`<td class="col-dc" id="dc_V_${n}">&mdash;</td>`
     +`<td class="col-long" id="dc_long_${n}">&mdash;</td>`
@@ -3207,7 +3332,13 @@ function addDemandRow(pu,mu,vu,tu,vp,ms,ps,x,dp,fpe,loadCase,ext){
     +`<td class="col-st-crack" id="st_crack_${n}">&mdash;</td>`
     +`<td class="col-st-flex" id="st_flex_${n}">&mdash;</td>`
     +`<td class="col-st-shear" id="st_shear_${n}">&mdash;</td>`
-    +`<td><button class="demand-btn" style="padding:2px 8px;font-size:0.75rem" onclick="selectDemandRow(${n})">Detail</button></td>`;
+    +`<td><button class="demand-btn" style="padding:2px 8px;font-size:0.75rem" onclick="selectDemandRow(${n})" title="Populate the calculation tabs for this row">Details</button></td>`;
+  for(const [mode,key] of [['strength','Mu'],['extreme','MuE'],['service','Ms']]){
+    const mx=tr.querySelector('.dr-'+key);
+    mx.setAttribute('aria-label',mode+' Mx');
+    mx.parentElement.insertAdjacentHTML('afterend',`<td data-bx-mode="${mode}"><input class="dr-My-${mode}" aria-label="${mode} My" type="number" step="any" placeholder="—"></td>`);
+  }
+  tr.querySelector('.col-load-case').insertAdjacentHTML('afterend','<td data-bx-mode="service" class="bx-rating"><span></span></td>');
   tb.appendChild(tr);
   // Wire mode toggle for PT profile override
   const modeSelect=tr.querySelector('.dr-pt-mode');
@@ -3233,13 +3364,16 @@ function removeLastDemandRow(){
   if(demandRowCount<=1) return;
   document.getElementById('dr_'+demandRowCount).remove();
   demandRowCount--;
+  window.bxCaseTable?.invalidate();
   if(activeRow>demandRowCount) selectDemandRow(demandRowCount);
 }
 function clearAllDemandRows(){
   // Remove all demand rows, leaving one empty row (matches min-1 convention
   // of removeLastDemandRow). Confirm prompt only when >1 row exists.
-  if(demandRowCount>1){
-    if(!confirm(`Remove all ${demandRowCount} demand rows? One empty row will remain.`)) return;
+  const extra=document.getElementById('bxCaseBody');
+  if(demandRowCount>1 || extra.rows.length){
+    if(!confirm(`Remove all ${demandRowCount+extra.rows.length} demand rows including flexure-only cases? One empty row will remain.`)) return;
+    extra.replaceChildren();
     while(demandRowCount>1){
       document.getElementById('dr_'+demandRowCount).remove();
       demandRowCount--;
@@ -3249,7 +3383,7 @@ function clearAllDemandRows(){
   const row=document.getElementById('dr_1');
   if(row){
     row.querySelectorAll('input').forEach(inp=>{
-      if(inp.classList.contains('dr-x')||inp.classList.contains('dr-dp')||inp.classList.contains('dr-fpe')||EXT_KEYS.some(k=>inp.classList.contains('dr-'+k))){
+      if(inp.closest('[data-bx-mode]')||inp.classList.contains('dr-x')||inp.classList.contains('dr-dp')||inp.classList.contains('dr-fpe')||EXT_KEYS.some(k=>inp.classList.contains('dr-'+k))){
         inp.value='';
       } else {
         inp.value='0';
@@ -3258,9 +3392,12 @@ function clearAllDemandRows(){
     const modeSelect=row.querySelector('.dr-pt-mode');
     if(modeSelect) modeSelect.value='layout';
   }
+  window.bxCaseTable?.invalidate();
   selectDemandRow(1);
 }
+let flexDetailMode='strength';
 function selectDemandRow(n){
+  flexDetailMode=demandSubtab;
   activeRow=n;
   document.querySelectorAll('#demandBody tr').forEach(tr=>tr.classList.remove('active-row'));
   const row=document.getElementById('dr_'+n);
@@ -3304,7 +3441,18 @@ function setDC(n,type,demand,capacity){
 }
 function onShearCapacityChange(){
   const select=document.getElementById('shearCapSelect');
-  shearCapacityMethod=select?select.value:'gp';
+  shearCapacityMethod=select.value;
+  rebuildDemandThead();
+  applyDemandColVisibility();
+  refreshMethodResults();
+}
+function refreshMethodResults(){
+  markDirty();
+  for(const cell of document.querySelectorAll('#demandBody .col-dc, #demandBody .col-dc-x, #demandBody .col-long, #demandBody .col-ext-long, #demandBody .col-st-shear, #demandBody [id^="st_xshear_"]')){
+    cell.textContent='\u2014';
+    cell.title='';
+    cell.classList.remove('dc-pass','dc-ok','dc-fail','dc-warn');
+  }
   debouncedCalculate();
 }
 let _dcSortAsc=false;
@@ -3350,26 +3498,44 @@ function setDCShear(n,demand,Vr1,Vr2,Vr3){
 /* ====== EXTREME EVENT RUN (second engine call, Extreme overlay inputs) ====== */
 let _lastExtreme=null; // {res, rows (engine Extreme demand rows), checked: per row}
 let pmChartExt=null;   // {sag, hog, pts:[{P,M}]} drawn over the P-M chart
+function renderCapacityPairs(n,prefix,cap){
+  for(const {k} of capacityMethods){
+    const v=document.getElementById(`cap_${prefix}Vr${k}_${n}`);
+    const t=document.getElementById(`cap_${prefix}Tr${k}_${n}`);
+    const valid=cap && cap['Tr'+k]!=null;
+    const capped=!!(valid && cap[`Vn${k}_capped`]);
+    const unavailable=cap?'N/A':'\u2014';
+    v.textContent=valid?F(fromEngine(cap['Vr'+k],'force'),0)+(capped?' †':''):unavailable;
+    t.textContent=valid?F(fromEngine(cap['Tr'+k],'moment'),0):unavailable;
+    v.classList.toggle('cap-cell-vnmax',capped);
+    v.title=t.title=cap&&!valid?'Method outside its valid range':'';
+    if(capped) v.title=`V_n,max governs: V_c+V_s+V_p = ${F(fromEngine(cap[`Vn${k}_uncapped`],'force'),1)} ${unitLabel('force')} > V_n,max = ${F(fromEngine(cap.Vnmax,'force'),1)} ${unitLabel('force')} → V_r capped at φ·V_n,max (AASHTO 5.7.3.3-2)`;
+  }
+}
 function renderExtremeRow(n, cap, d){
+  const directional=bxDirectional(document.getElementById('dr_'+n),'extreme');
   const set=(id,txt,cls,title)=>{const el=document.getElementById(id);if(!el)return;el.textContent=txt;
     el.classList.remove('dc-ok','dc-fail','dc-na','dc-warn','dc-pass');if(cls)el.classList.add(cls);el.title=title||'';};
+  renderCapacityPairs(n,'x',cap);
   if(!cap){
-    ['cap_xMr_','cap_xVr_','cap_xTr_'].forEach(p=>set(p+n,'\u2014',''));
-    ['dc_xM_','dc_xV_','dc_xlong_','dc_xT_','st_xflex_','st_xshear_'].forEach(p=>set(p+n,'\u2014','dc-na','No Extreme demands in this row'));
+    if(!directional) set('cap_xMr_'+n,'\u2014','');
+    const empty=['dc_xV_','dc_xlong_','dc_xT_','st_xshear_'];
+    if(!directional) empty.push('dc_xM_','st_xflex_');
+    empty.forEach(p=>set(p+n,'\u2014','dc-na','No Extreme demands in this row'));
     return;
   }
   const k=shearCapacityMethod==='simp'?1:(shearCapacityMethod==='b5'?3:2);
   const Vr=cap['Vr'+k];
-  set('cap_xMr_'+n,F(fromEngine(Math.abs(cap.Mr),'moment'),0));
-  set('cap_xVr_'+n,F(fromEngine(Vr,'force'),0)+(cap['Vn'+k+'_capped']?' \u2020':''),'',cap['Vn'+k+'_capped']?'V_n,max governs (AASHTO 5.7.3.3-2)':'');
-  set('cap_xTr_'+n,F(fromEngine(cap.Tr,'moment'),0));
-  setDC(n,'xM',d.Mu,cap.Mr);
-  if(cap.pmOutside) set('dc_xM_'+n,'\u221E','dc-fail','(Pu, Mu) lies beyond the opposite side of the P-M diagram');
+  if(!directional){
+    set('cap_xMr_'+n,F(fromEngine(Math.abs(cap.Mr),'moment'),0));
+    setDC(n,'xM',d.Mu,cap.Mr);
+    if(cap.pmOutside) set('dc_xM_'+n,'\u221E','dc-fail','(Pu, Mu) lies beyond the opposite side of the P-M diagram');
+    set('st_xflex_'+n,cap.flexStatus,cap.flexStatus==='OK'?'dc-ok':'dc-fail',cap.pmOutside?'NG: (Pu, Mu) beyond the opposite side of the P-M diagram':'');
+  }
   setDC(n,'xV',d.Vu,Vr);
   setTorsionDC(n,'xT',d.Tu,cap);
   const ld=cap['long_dc_'+k];
   set('dc_xlong_'+n,ld!=null?ld.toFixed(2):'\u2014',ld==null?'dc-na':(ld<=1?'dc-ok':'dc-fail'));
-  set('st_xflex_'+n,cap.flexStatus,cap.flexStatus==='OK'?'dc-ok':'dc-fail',cap.pmOutside?'NG: (Pu, Mu) beyond the opposite side of the P-M diagram':'');
   set('st_xshear_'+n,cap.shearStatus==='NR'?'N/R':cap.shearStatus,(cap.shearStatus==='OK'||cap.shearStatus==='NR')?'dc-ok':'dc-fail');
 }
 function runExtreme(inputs, demandRows){
@@ -3382,8 +3548,10 @@ function runExtreme(inputs, demandRows){
     return;
   }
   const rows=extremeDemandRows(demandRows);
+  const method=shearCapacityMethod;
   const payload=calculationPayload(extremeInputs(inputs),rows,Math.max(0,activeRow-1));
   window.pywebview.api.calculate(payload).then(json=>{
+    if(method!==shearCapacityMethod) return;
     const res=JSON.parse(json);
     if(res.error){
       document.getElementById('errorText').textContent='Python (Extreme rows): '+res.error;
@@ -3562,6 +3730,7 @@ function buildInputsFromState(state){
     ag,lam,phi_v,gamma_e,codeEdition,sectionClass,secType,memberType,
     b,h,bw_input,hf_top,hf_bot,cover,barN_top,nBars_top,d_top,barN_bot,nBars_bot,d_bot,
     nStrands,strand_area,dp,fpe,ductDia,
+    trans_bundle:Number(inp.trans_bundle??1),
     shN:shN_eff===0?4:shN_eff,shear_legs,s_shear,tN,s_torsion,As_top_ovr,As_bot_ovr,mr_rows_bot,mr_rows_top},
     _buildInputsExtras(inp), secType==='CIRCULAR'?circPayload(circParamsFromState(inp)):{});
 }
@@ -3715,7 +3884,7 @@ function summarizeReinf(state){
     const p=circParamsFromState(inp);
     const L=circLayoutJS(p);
     L.rings.forEach(rg=>parts.push('<div class="ps-reinf-line"><b>Ring '+rg.ring+':</b> '+rg.n+'-'+(rg.nb>1?rg.nb+'&times;':'')+'#'+rg.barN+' (A<sub>s</sub> = '+rg.As.toFixed(2)+' in&sup2;)</div>'));
-    if(p.shN>0) parts.push('<div class="ps-reinf-line"><b>'+(p.trans==='spiral'?'Spiral':'Hoops')+':</b> #'+p.shN+' @ '+p.s.toFixed(1)+'"'+(p.tie_legs>0?' + '+p.tie_legs+' tie leg(s) #'+p.tie_bar:'')+'</div>');
+    if(p.shN>0) parts.push('<div class="ps-reinf-line"><b>Transverse:</b> '+describeCircShear(state).summary+'</div>');
     else parts.push('<div class="ps-reinf-line"><b>Transverse:</b> <em>none</em></div>');
     const nS=parseInt(inp.nStrands)||0;
     if(nS>0) parts.push('<div class="ps-reinf-line"><b>PT:</b> '+nS+' strands (A<sub>ps</sub> = '+(nS*(parseFloat(inp.strand_area)||0.217)).toFixed(3)+' in&sup2;)</div>');
@@ -3764,11 +3933,7 @@ function summarizeReinf(state){
   // Stirrups
   const shN=parseInt(inp.shN);
   if(!isNaN(shN)&&shN>0){
-    const shBar=BARS[shN]||BARS[4];
-    const legs=parseInt(inp.shear_legs)||2;
-    const s=parseFloat(inp.shear_s)||0;
-    const Av=legs*shBar.a;
-    parts.push('<div class="ps-reinf-line"><b>Stirrups:</b> #'+shN+' &times; '+legs+' legs @ '+s.toFixed(1)+'" (A<sub>v</sub> = '+Av.toFixed(2)+' in&sup2;)</div>');
+    parts.push('<div class="ps-reinf-line"><b>Stirrups:</b> '+describeShearConfig(state).summary+'</div>');
   } else {
     parts.push('<div class="ps-reinf-line"><b>Stirrups:</b> <em>none</em></div>');
   }
@@ -3810,22 +3975,112 @@ function formatDCCell(dc, rowIdx){
   return '<td class="ps-dc '+cls+'">'+dc.toFixed(2)+sub+'</td>';
 }
 
-let _summaryInFlight=false;
+let summaryRevision=0;
+function invalidateProjectSummary(){
+  summaryRevision++;
+  const tbody=document.getElementById('summaryTableBody');
+  if(!tbody.rows.length) return;
+  tbody.replaceChildren();
+  const message=document.getElementById('summaryEmpty');
+  message.textContent='Section data changed. Refresh to recalculate.';
+  message.style.display='';
+}
+
+function bxSummary(rows,results){
+  if(results.length!==rows.length) throw new Error('Incomplete biaxial results.');
+  const maxima={}, unrated=[], reviews=[];
+  let failures=0;
+  results.forEach((r,i)=>{
+    const row=rows[i];
+    if(r.error){unrated.push(i);return;}
+    if(row.mode==='service'){
+      if(r.crack_applies) reviews.push(i);
+      return;
+    }
+    const kind=r.fibres?'pt':row.mode;
+    const dc=r.fibres?r.ratio:r.dc;
+    if(!Number.isFinite(dc)) throw new Error(`Missing D/C for row ${i+1}.`);
+    if(dc>1) failures++;
+    if(!maxima[kind] || dc>maxima[kind].dc) maxima[kind]={dc,i};
+  });
+  return {maxima,unrated,reviews,failures};
+}
+
+async function fillBiaxialSummary(tr,name,state){
+  const rows=state.biaxialCases;
+  if(!rows?.length) return;
+  const status=tr.querySelector('.ps-bx-status');
+  status.textContent='Checking…';
+  if(state.barLayout?.length && rows.some(r=>r.mode==='strength'||r.mode==='extreme')){
+    const action=tr.querySelector('.ps-actions');
+    const size=document.createElement('button');
+    size.className='demand-btn';
+    size.textContent='Size biaxial bars';
+    size.onclick=()=>{
+      switchSection(name);
+      if(!showAll) document.querySelector('[data-tab="demands"]').click();
+      document.getElementById('bxOptimize').click();
+    };
+    action.append(size);
+  }
+  function link(cell,i,label){
+    const button=document.createElement('button');
+    button.className='section-btn';
+    button.textContent=label;
+    button.onclick=()=>{
+      switchSection(name);
+      if(!showAll) document.querySelector('[data-tab="demands"]').click();
+      const row=window.bxCaseTable.focusRow(i);
+      row.scrollIntoView({block:'center'});
+      (row.querySelector('.dr-My-'+demandSubtab)||row.querySelector('input')).focus({preventScroll:true});
+      document.getElementById('bxCheckCases').click();
+    };
+    cell.append(button);
+  }
+  try{
+    const {payload}=bxCasePayload(state,rows,name===activeSection);
+    const results=await bxEvaluate(payload);
+    if(!tr.isConnected) return;
+    const {maxima,unrated,reviews,failures}=bxSummary(rows,results);
+    for(const [kind,{dc,i}] of Object.entries(maxima)){
+      const cell=tr.querySelector('.ps-bx-'+kind);
+      cell.className=`ps-dc ps-bx-${kind}`+(dc>1?' ps-fail':unrated.length?'':' ps-pass');
+      cell.textContent=dc.toFixed(4)+(dc>1?' NG':'');
+      cell.append(document.createElement('br'));
+      const row=rows[i];
+      link(cell,i,`#${i+1} ${row.name??''}${row.station!=null?` · ${row.station} ft`:''}`);
+    }
+    status.textContent=`${rows.length} cases · ${failures} NG`;
+    if(failures || unrated.length) status.classList.add('ps-fail');
+    for(const [indices,label] of [[unrated,'unrated'],[reviews,'spacing review']]){
+      if(!indices.length) continue;
+      status.append(document.createElement('br'));
+      link(status,indices[0],`${indices.length} ${label}`);
+    }
+    if(!unrated.length && !reviews.length){
+      status.append(document.createElement('br'));
+      link(status,0,'View cases');
+    }
+  }catch(e){
+    status.classList.add('ps-fail');
+    status.textContent=`${rows.length} unrated: ${e.message}`;
+  }
+}
+
 async function refreshProjectSummary(){
-  if(_summaryInFlight) return;
-  _summaryInFlight=true;
+  const token=++summaryRevision;
+  const tbody=document.getElementById('summaryTableBody');
+  const emptyMsg=document.getElementById('summaryEmpty');
+  tbody.replaceChildren();
   try{
     // Save current section so any unsaved edits are reflected,
     // but don't flip the project-dirty flag if there were no real changes.
     const wasDirty=_projectDirty;
-    try{ saveCurrentSectionState(); }catch(e){}
+    saveCurrentSectionState();
     if(!wasDirty) clearDirty();
-    const tbody=document.getElementById('summaryTableBody');
-    const emptyMsg=document.getElementById('summaryEmpty');
-    if(!tbody) return;
     const names=Object.keys(sections||{});
-    tbody.innerHTML='';
     if(names.length===0){
+      emptyMsg.textContent='No sections to display. Add a section first.';
       if(emptyMsg) emptyMsg.style.display='';
       return;
     }
@@ -3843,19 +4098,22 @@ async function refreshProjectSummary(){
         +'<td class="ps-dc ps-na" id="ps-dcMhog-'+idx+'">&hellip;</td>'
         +'<td class="ps-dc ps-na" id="ps-dcV-'+idx+'">&hellip;</td>'
         +'<td class="ps-dc ps-na" id="ps-dcT-'+idx+'">&hellip;</td>'
+        +'<td class="ps-dc ps-na ps-bx-strength">—</td><td class="ps-dc ps-na ps-bx-extreme">—</td>'
+        +'<td class="ps-dc ps-na ps-bx-pt">—</td><td class="ps-dc ps-bx-status">'+(sections[name].biaxialCases?.length?'Pending':'—')+'</td>'
         +'<td class="ps-actions"><button class="calc-btn ps-opt-btn" id="ps-opt-btn-'+idx+'" onclick="optimizeSection('+idx+')">Optimize</button><div class="ps-opt-status" id="ps-opt-status-'+idx+'"></div></td>';
       tbody.appendChild(tr);
       // Draw mini cross-section
       try{ drawMiniCrossSection(document.getElementById('ps-cv-'+idx), sections[name]); }catch(e){ console.error('mini xsec error:',e); }
     });
     if(!(window.pywebview&&window.pywebview.api)){
-      // No backend G�� leave placeholders
-      return;
+      throw new Error('Use the preview desktop launcher to calculate section results.');
     }
     // Compute D/C sequentially for each section
     for(let idx=0; idx<names.length; idx++){
       const name=names[idx];
       const state=sections[name];
+      await fillBiaxialSummary(tbody.rows[idx],name,state);
+      if(token!==summaryRevision) return;
       const demandRows=_stateDemandRowsToEngine(state);
       if(demandRows.length===0){
         document.getElementById('ps-dcMsag-'+idx).innerHTML='&mdash;';
@@ -3873,8 +4131,10 @@ async function refreshProjectSummary(){
       let res;
       try{
         const json=await window.pywebview.api.calculate(payload);
+        if(token!==summaryRevision) return;
         res=JSON.parse(json);
       }catch(e){
+        if(token!==summaryRevision) return;
         console.error('Summary calc failed for '+name+':',e);
         continue;
       }
@@ -3886,6 +4146,7 @@ async function refreshProjectSummary(){
       const nStr=demandRows.length;
       try{ for(const [d,c] of await extremePairs(inputs, demandRows)){ demandRows.push(d); rowResults.push(c); } }
       catch(e){ console.error('Summary Extreme calc failed for '+name+':',e); }
+      if(token!==summaryRevision) return;
       const rowLbl=i=>i>nStr?(demandRows[i-1]._row+' (Extreme)'):i;
       let worstMsag=-1, worstMhog=-1, worstV=-1, worstT=-1, shearNG=null;
       let idxMsag=null, idxMhog=null, idxV=null, idxT=null;
@@ -3894,7 +4155,8 @@ async function refreshProjectSummary(){
         if(!c) continue;
         // c.Mr is signed: positive for sagging rows, negative for hogging rows (from calc_engine)
         const MrAbs=Math.abs(c.Mr);
-        if(MrAbs>0 && Math.abs(d.Mu)>1e-9){
+        const directional=state.biaxialCases?.some(row=>row.sourceRow===(d._ext?d._row:i+1) && row.mode===(d._ext?'extreme':'strength'));
+        if(!directional && MrAbs>0 && Math.abs(d.Mu)>1e-9){
           const dc=Math.abs(d.Mu)/MrAbs;
           if(d.Mu>=0){ if(dc>worstMsag){worstMsag=dc;idxMsag=i+1;} }
           else       { if(dc>worstMhog){worstMhog=dc;idxMhog=i+1;} }
@@ -3919,8 +4181,11 @@ async function refreshProjectSummary(){
       } else setCell(shearCell,worstV,idxV);
       setCell(document.getElementById('ps-dcT-'+idx),worstT,idxT);
     }
-  } finally {
-    _summaryInFlight=false;
+  } catch(e){
+    if(token!==summaryRevision) return;
+    tbody.replaceChildren();
+    emptyMsg.textContent='Summary unavailable: '+e.message;
+    emptyMsg.style.display='';
   }
 }
 
@@ -4093,6 +4358,11 @@ async function optimizeFlexure(state, face, targetDC, params){
 }
 
 /* Coarse-to-fine shear sweep: smallest bar +� fewest legs +� largest spacing first. */
+function minStationSpacing(state,shN,minimum){
+  if(state.inputs.trans_bundle!=2) return minimum;
+  const ag=_stateInputsToEngine(state).ag??0.75;
+  return Math.max(minimum,2*BARS[shN].d+Math.max(1,1.33*ag));
+}
 async function optimizeShear(state, tgtV, tgtT, params){
   const trial = JSON.parse(JSON.stringify(state));
   const legsStart = Math.max(2, parseInt(trial.inputs.shear_legs)||2);
@@ -4101,7 +4371,7 @@ async function optimizeShear(state, tgtV, tgtT, params){
     if(!BARS[shN]) continue;
     for(let legs = legsStart; legs <= params.stir.maxLegs; legs++){
       let s = params.stir.sMax;
-      const sMin = params.stir.sMin;
+      const sMin = minStationSpacing(state,shN,params.stir.sMin);
       const step = Math.max(0.25, params.stir.sStep);
       while(s >= sMin - 1e-6){
         trial.inputs.shN = shN;
@@ -4158,8 +4428,8 @@ function describeShearConfig(state){
   const bar = BARS[shN] || BARS[4];
   const legs = parseInt(inp.shear_legs)||2;
   const s = parseFloat(inp.shear_s)||0;
-  const Av = legs*bar.a;
-  return { summary:'#'+shN+' &times; '+legs+' legs @ '+s.toFixed(1)+'&quot; (A<sub>v</sub>='+Av.toFixed(2)+' in&sup2;)', Av };
+  const Av = legs*bar.a*(inp.trans_bundle??1);
+  return { summary:(inp.trans_bundle==2?'2 &times; ':'')+'#'+shN+' &times; '+legs+' legs @ '+s.toFixed(1)+'&quot; (A<sub>v</sub>='+Av.toFixed(2)+' in&sup2;)', Av };
 }
 
 function applyFlexureToState(state, face, result){
@@ -4283,7 +4553,8 @@ async function optimizeShearCirc(state, tgtV, tgtT, params){
     if(!BARS[shN]) continue;
     for(let ties = 0; ties <= maxTies; ties++){
       const step = Math.max(0.25, params.stir.sStep);
-      for(let s = params.stir.sMax; s >= params.stir.sMin - 1e-6; s -= step){
+      const sMin=minStationSpacing(state,shN,params.stir.sMin);
+      for(let s = params.stir.sMax; s >= sMin - 1e-6; s -= step){
         Object.assign(trial.inputs, {shN, shear_s:+s.toFixed(2), circ_tie_legs:ties, circ_tie_bar:shN});
         const dcs = await computeDCsCirc(trial);
         await yieldFrame();
@@ -4306,8 +4577,8 @@ function describeCircShear(state){
   const p=circParamsFromState(state.inputs||{});
   if(!p.shN) return { summary:'<em>none</em>', Av:0 };
   const tb=BARS[p.tie_bar]||BARS[4];
-  const Av=2*(BARS[p.shN]||BARS[4]).a+p.tie_legs*tb.a;
-  return { summary:(p.trans==='spiral'?'Spiral':'Hoops')+' #'+p.shN+' @ '+p.s.toFixed(1)+'&quot;'+(p.tie_legs>0?' + '+p.tie_legs+' tie leg(s) #'+p.tie_bar:'')+' (A<sub>v</sub>='+Av.toFixed(2)+' in&sup2;)', Av };
+  const Av=2*p.trans_bundle*(BARS[p.shN]||BARS[4]).a+p.tie_legs*tb.a;
+  return { summary:(p.trans==='spiral'?'Spiral':p.trans_bundle===2?'Paired hoops':'Hoops')+' #'+p.shN+' @ '+p.s.toFixed(1)+'&quot;'+(p.tie_legs>0?' + '+p.tie_legs+' tie leg(s) #'+p.tie_bar:'')+' (A<sub>v</sub>='+Av.toFixed(2)+' in&sup2;)', Av };
 }
 
 /* Orchestrator: run flexure (bot/top as needed) and shear/torsion, then preview. */
@@ -4668,10 +4939,10 @@ const R=(l,v,u='')=>`<div class="result-row"><span class="result-label">${l}</sp
  * get post-converted). Persisted to localStorage. */
 let displayUnits = { force: 'kip', length: 'in' };
 
-function unitFactor(kind) {
+function unitFactor(kind, units=displayUnits) {
   // Engine value × factor = display value
-  const f = displayUnits.force === 'lbf' ? 1000 : 1;
-  const l = displayUnits.length === 'ft' ? 1/12 : 1;
+  const f = units.force === 'lbf' ? 1000 : 1;
+  const l = units.length === 'ft' ? 1/12 : 1;
   switch (kind) {
     case 'force':            return f;
     case 'length':           return l;
@@ -4748,6 +5019,7 @@ const INPUT_FIELD_KINDS = {
 const DEMAND_ROW_KINDS = {
   'dr-Pu':'force','dr-Vu':'force','dr-Vp':'force','dr-Ps':'force',
   'dr-Mu':'moment','dr-Tu':'moment','dr-Ms':'moment',
+  'dr-My-strength':'moment','dr-My-extreme':'moment','dr-My-service':'moment',
   'dr-x':'length','dr-dp':'length','dr-fpe':'stress',
   'dr-PuE':'force','dr-MuE':'moment','dr-VuE':'force','dr-TuE':'moment',
 };
@@ -4836,6 +5108,7 @@ function applyUnits(prevUnits) {
     });
   }
   // 2. Update all input unit-span labels.
+  if(prevUnits) window.bxCaseTable?.convertUnits(prevUnits);
   document.querySelectorAll('[data-unit-kind]').forEach(el => {
     el.innerHTML = unitLabel(el.dataset.unitKind);
   });
@@ -4900,7 +5173,9 @@ document.querySelectorAll('.tab-btn').forEach(b=>b.addEventListener('click',()=>
   document.querySelectorAll('.tab-panel').forEach(x=>x.classList.remove('active'));
   b.classList.add('active');
   document.getElementById('tab-'+b.dataset.tab).classList.add('active');
-  if(b.dataset.tab==='flexure' && pmChartData){
+  if(b.dataset.tab==='summary') refreshProjectSummary();
+  if(b.dataset.tab==='flexure' && supportsCoordinates()) window.bxOpenDetail?.();
+  else if(b.dataset.tab==='flexure' && pmChartData){
     requestAnimationFrame(()=>{
       drawPMChart(pmChartData,pmChartDataHog,pmChartPu,pmChartMu);
       if(window._lastFlex&&window._lastRes) drawPMStrainStress(window._lastFlex,window._lastRes.inputs,pmChartPu,pmChartMu);
@@ -4920,7 +5195,8 @@ function toggleShowAll(){
   document.querySelectorAll('.tab-panel').forEach(p=>{p.classList.toggle('show-all',showAll);if(showAll)p.classList.remove('active');});
   document.getElementById('tabBar').style.display=showAll?'none':'flex';
   if(!showAll){document.querySelectorAll('.tab-panel').forEach(p=>p.classList.remove('show-all'));document.querySelector('.tab-btn').click();}
-  if(showAll && pmChartData){ requestAnimationFrame(()=>{
+  if(showAll && supportsCoordinates()) window.bxOpenDetail?.();
+  else if(showAll && pmChartData){ requestAnimationFrame(()=>{
     drawPMChart(pmChartData,pmChartDataHog,pmChartPu,pmChartMu);
     if(window._lastFlex&&window._lastRes) drawPMStrainStress(window._lastFlex,window._lastRes.inputs,pmChartPu,pmChartMu);
   }); }
@@ -5107,6 +5383,7 @@ function gatherInputs(){
     extreme: extremeSettings(fy, id=>document.getElementById(id), v=>toEngine(v,'stress')),
     astm_spec,factor_overrides,
     b,h,bw_input,hf_top,hf_bot,cover,barN_top,nBars_top,d_top,barN_bot,nBars_bot,d_bot,nStrands,strand_area,dp,fpe,ductDia:ductDia,
+    trans_bundle:V('trans_bundle'),
     shN:(shN===0)?4:shN,shear_legs,s_shear,tN,s_torsion,at_add_bar_N,s_at_add,As_top_ovr,As_bot_ovr,mr_rows_bot,mr_rows_top,
     crack_mode, pt_flags, pt_profile, pt_loss_summary, vp_mode:pickSel('vp_mode','beneficial'),
     ri_dv_method:pickSel('ri_dv_method','moment'),
@@ -5292,6 +5569,7 @@ function drawMstiffChart(r){
 }
 
 function runAllCalculations(){
+  window.bxCaseTable?.calculate();
   document.getElementById('recalcBanner').style.display='none';
   document.getElementById('errorBanner').style.display='none';
   try{ drawCrossSection(); }catch(e){ console.error('drawCrossSection error:',e); }
@@ -5309,10 +5587,12 @@ function runAllCalculations(){
     if(d) demandRows.push(d); else demandRows.push({Pu:0,Mu:0,Vu:0,Tu:0,Vp:0,Ms:0,Ps:0,x:null,dp:null,fpe:null,load_case:'service_I_full'});
   }
   const activeIdx=Math.max(0,activeRow-1);
+  const method=shearCapacityMethod;
   const payload=calculationPayload(inputs,demandRows,activeIdx);
   // Call Python bridge
   if(window.pywebview && window.pywebview.api){
     window.pywebview.api.calculate(payload).then(json=>{
+      if(method!==shearCapacityMethod) return;
       try{
         const res=JSON.parse(json);
         if(res.error){ 
@@ -5338,22 +5618,15 @@ function runAllCalculations(){
         // Demand rows — convert engine values to display units (Mr=moment, Vr=force, Tr=moment)
         res.row_results.forEach((cap,i)=>{
           const n=i+1;
-          document.getElementById('cap_Mr_'+n).textContent=F(fromEngine(cap.Mr,'moment'),0);
-          // Vr cells with capped marker (†) and tooltip when Vnmax governs
-          const setCapVr=(id,val,capped,uncapped)=>{
-            const el=document.getElementById(id);
-            el.textContent=F(fromEngine(val,'force'),0)+(capped?' †':'');
-            el.title=capped
-              ? `V_n,max governs: V_c+V_s+V_p = ${F(fromEngine(uncapped,'force'),1)} ${unitLabel('force')} > V_n,max = ${F(fromEngine(cap.Vnmax,'force'),1)} ${unitLabel('force')} → V_r capped at φ·V_n,max (AASHTO 5.7.3.3-2)`
-              : '';
-            el.classList.toggle('cap-cell-vnmax',capped);
-          };
-          setCapVr('cap_Vr1_'+n,cap.Vr1,cap.Vn1_capped,cap.Vn1_uncapped);
-          setCapVr('cap_Vr2_'+n,cap.Vr2,cap.Vn2_capped,cap.Vn2_uncapped);
-          setCapVr('cap_Vr3_'+n,cap.Vr3,cap.Vn3_capped,cap.Vn3_uncapped);
-          document.getElementById('cap_Tr_'+n).textContent=F(fromEngine(cap.Tr,'moment'),0);
-          setDC(n,'M',demandRows[i].Mu,cap.Mr);
-          { const dcM=document.getElementById('dc_M_'+n); if(dcM){ dcM.title=cap.pmOutside?'(Pu, Mu) lies beyond the opposite side of the P-M diagram (e.g. axial tension with unequal top / bottom steel): not resisted even with a smaller moment.':''; if(cap.pmOutside){ dcM.textContent='\u221E'; dcM.classList.remove('dc-pass','dc-ok','dc-na','dc-warn'); dcM.classList.add('dc-fail'); } } }
+          renderCapacityPairs(n,'',cap);
+          const directional=bxDirectional(document.getElementById('dr_'+n),'strength');
+          if(!directional){
+            document.getElementById('cap_Mr_'+n).textContent=F(fromEngine(supportsCoordinates()?Math.abs(cap.Mr):cap.Mr,'moment'),0);
+            setDC(n,'M',demandRows[i].Mu,cap.Mr);
+            const dcM=document.getElementById('dc_M_'+n);
+            dcM.title=cap.pmOutside?'(Pu, Mu) lies beyond the opposite side of the P-M diagram':'';
+            if(cap.pmOutside){ dcM.textContent='\u221E'; dcM.classList.remove('dc-pass','dc-ok','dc-na','dc-warn'); dcM.classList.add('dc-fail'); }
+          }
           setDCShear(n,demandRows[i].Vu,cap.Vr1,cap.Vr2,cap.Vr3);
           setTorsionDC(n,'T',demandRows[i].Tu,cap);
           const stCrack=document.getElementById('st_crack_'+n);
@@ -5450,8 +5723,10 @@ function runAllCalculations(){
               if(el){ el.textContent='—'; el.classList.remove('dc-ok','dc-fail','dc-na','dc-warn'); }
             });
           }
-          stFlex.textContent=cap.flexStatus; stFlex.classList.remove('dc-ok','dc-fail','dc-na','dc-warn');stFlex.classList.add(cap.flexStatus==='OK'?'dc-ok':'dc-fail');
-          stFlex.title=cap.pmOutside?'NG: (Pu, Mu) beyond the opposite side of the P-M diagram':'';
+          if(!directional){
+            stFlex.textContent=cap.flexStatus; stFlex.classList.remove('dc-ok','dc-fail','dc-na','dc-warn');stFlex.classList.add(cap.flexStatus==='OK'?'dc-ok':'dc-fail');
+            stFlex.title=cap.pmOutside?'NG: (Pu, Mu) beyond the opposite side of the P-M diagram':'';
+          }
           stShear.textContent=cap.shearStatus==='NR'?'N/R':cap.shearStatus;
           stShear.classList.remove('dc-ok','dc-fail','dc-na','dc-warn');stShear.classList.add(cap.shearStatus==='OK'||cap.shearStatus==='NR'?'dc-ok':'dc-fail');
           // Over-reinforced indicator for the SELECTED shear method
@@ -6175,13 +6450,13 @@ function renderShear(sh,inp,dem,fl){
   const Pu=dem.Pu,Mu=dem.Mu,Vu=dem.Vu,Vp=dem.Vp;
   const Aps=inp.Aps,hasPT=inp.hasPT;
   const Aps_t=sh.Aps_tens!==undefined?sh.Aps_tens:Aps;
-  const shearBarIdx=parseInt(document.getElementById('shear_bar').value);
-  const Av=inp.isCirc?inp.Av:((shearBarIdx===0)?0:parseFloat(document.getElementById('shear_legs').value)*(BARS[shearBarIdx]||BARS[4]).a);
+  const Av=inp.Av;
   const s_shear=parseFloat(document.getElementById('shear_s').value);
   const ductDia=parseFloat(document.getElementById('duct_dia').value);
   const fpo=sh.fpo, dv=sh.dv, bv=sh.bv;
 
   let o=SH('Method 1 &mdash; Simplified (5.7.3.4.1)');
+  if(inp.trans_bundle===2) o+=R('Touching pair: total A<sub>v</sub> per station',F(Av,3),'in&sup2;');
   if(sh.m1_applicable===false) o+=`<div class="vnmax-cap-warn">&#9888; Method 1 is outside the scope of AASHTO 5.7.3.4.1 for this section (${sh.m1_na_reason}). Use Method 2 or 3.</div>`;
   o+=R('&theta;','45','&deg;');
   o+=R('&beta;','2.0');
@@ -6417,7 +6692,7 @@ function renderShear(sh,inp,dem,fl){
     if(fl2.dv_method==='geometric')
     o+=R('<b>d<sub>v</sub> = max of above</b>',F(dv,4),'in');
     o+=R('b<sub>v</sub> = D',F(bv,2),'in');
-    o+=R('A<sub>v</sub> = 2A<sub>'+(inp.circ_spiral?'sp':'hoop')+'</sub> + n<sub>ties</sub>A<sub>tie</sub>',F(Av,3),'in&sup2;');
+    o+=R('A<sub>v</sub> = '+(2*inp.trans_bundle)+'A<sub>bar</sub> + n<sub>ties</sub>A<sub>tie</sub>',F(Av,3),'in&sup2;');
     o+=R('A<sub>s</sub> in &epsilon;<sub>s</sub> (tension half of bars)',F(fl2.As||0,3),'in&sup2;');
   } else if(fl2.dv_method==='resultants'){
     o+=riDvRows(fl2,R);
@@ -6537,7 +6812,7 @@ function renderTorsion(tor,inp,dem){
   o+=R('Min transverse (A<sub>v</sub>+2A<sub>t</sub>) req\'d',F(tor.min_trans,4),'in&sup2;');
   // D16 (audit 2026-05-14): provided side must include 2·At from additional
   // torsion stirrups, normalized to s_shear so it's comparable to min_trans.
-  const Av_t=inp.isCirc?inp.Av:parseFloat(document.getElementById('shear_legs').value)*(BARS[parseInt(document.getElementById('shear_bar').value)]||BARS[4]).a;
+  const Av_t=inp.Av;
   const at_add_N_lr=inp.isCirc?0:(parseInt(document.getElementById('at_add_bar').value)||0);
   const at_add_s_lr=parseFloat(document.getElementById('at_add_s').value)||0;
   const s_shear_lr=parseFloat(document.getElementById('shear_s').value)||0;
@@ -7143,6 +7418,7 @@ function addPtParabola(xL,yL,xM,yM,xR,yR){
   // When the previous last parabola gets a new successor, lock its yR
   if(n>1) updateTangentLocks();
   validatePtYBounds();
+  window.bxCaseTable?.invalidate();
 }
 /*
  * Tangent continuity: for each junction between parabola i and i+1 (except the last yR),
@@ -7192,6 +7468,7 @@ function removePtParabola(){
   document.getElementById('ptsp_'+ptSpanCount).remove();
   ptSpanCount--;
   updateTangentLocks();
+  window.bxCaseTable?.invalidate();
 }
 function removePtParabolaN(n){
   if(ptSpanCount<=1)return;
@@ -7212,6 +7489,7 @@ function removePtParabolaN(n){
   });
   updateTangentLocks();
   computeTangentJunctions();
+  window.bxCaseTable?.invalidate();
 }
 /* Highlight parabola y inputs that exceed section bounds */
 function validatePtYBounds(){
@@ -7260,11 +7538,7 @@ function getPtSpans(){
   return parabolas;
 }
 
-function runPtCalc(){
-  if(_ptCalcRunning) return; // prevent re-entrant calls
-  _ptCalcRunning=true;
-  const spans=getPtSpans();
-  if(spans.length===0){document.getElementById('ptLossSummary').innerHTML='<span style="color:red">Add at least one parabola</span>';_ptCalcRunning=false;return;}
+function ptProfileInputs(spans){
   // Gather section properties from PT tab inputs
   const Aps=V('pt_Aps')||0;
   // pt_engine works in kip / in / ksi (x in ft): convert unit-switched fields with VE()
@@ -7284,7 +7558,7 @@ function runPtCalc(){
   const _wc_pt = (parseFloat(_wcEl && _wcEl.value) ? VE('wc') : 0) || computeWc(VE('fc'));
   const Eci = computeEcAASHTO(fci, _K1_pt, _wc_pt);
 
-  const ptInputs={
+  return {
     spans: spans,
     fpj: VE('pt_fpj'),
     jack_end: document.getElementById('pt_jack_end').value,
@@ -7303,7 +7577,14 @@ function runPtCalc(){
     H: V('pt_H'),
     fci: fci,
   };
+}
 
+function runPtCalc(){
+  if(_ptCalcRunning) return; // prevent re-entrant calls
+  _ptCalcRunning=true;
+  const spans=getPtSpans();
+  if(spans.length===0){document.getElementById('ptLossSummary').innerHTML='<span style="color:red">Add at least one parabola</span>';_ptCalcRunning=false;return;}
+  const ptInputs=ptProfileInputs(spans);
   if(window.pywebview && window.pywebview.api && window.pywebview.api.calculate_pt){
     window.pywebview.api.calculate_pt(JSON.stringify(ptInputs)).then(json=>{
       try{
@@ -7710,11 +7991,11 @@ function circReportInputs(fl,inp,Av,s_sh,cover){
   h+=RR('&rho;<sub>g</sub> = A<sub>st</sub>/A<sub>g</sub>',F(100*(ci.rho_g||0),3),'%');
   h+=`<div class="rpt-note">Bars are equally spaced around each ring starting at the top; bundles are modelled as one bar at the bundle centroid. Tension/compression is determined by strain compatibility for every bar group.</div>`;
   h+=`<h3>1.4 Transverse Reinforcement</h3>`;
-  const typ=tr.type==='spiral'?'Continuous spiral':'Circular hoops';
+  const typ=tr.type==='spiral'?'Continuous spiral':tr.trans_bundle===2?'Paired circular hoops':'Circular hoops';
   h+=RR('Type',typ);
   h+=RR(tr.type==='spiral'?'Spiral bar / pitch':'Hoop bar / spacing',(tr.barN?'#'+tr.barN:'none')+' @ '+F(s_sh,2)+' in');
   if(tr.tie_legs>0) h+=RR('Interior cross-tie legs',tr.tie_legs+' legs, A<sub>tie</sub> = '+F(tr.A_tie,2)+' in&sup2;');
-  h+=RR('A<sub>v</sub> = 2A<sub>bar</sub> + n<sub>ties</sub>A<sub>tie</sub>',F(Av,3),'in&sup2;');
+  h+=RR('A<sub>v</sub> = 2A<sub>perimeter leg per station</sub> + n<sub>ties</sub>A<sub>tie</sub>',F(Av,3),'in&sup2;');
   h+=`<div class="rpt-note" style="border-left:3px solid #c0392b;padding-left:8px;"><b>Circular-section items not fully verified</b> (interpretations where AASHTO LRFD 10th Ed. Chapter 5 has no circular-specific rule, or pending decisions):<ul style="margin:4px 0 0 18px;padding:0;">${(ci.unverified||[]).map(u=>'<li>'+u+'</li>').join('')}</ul></div>`;
   return h;
 }
@@ -7771,6 +8052,9 @@ function circReportFlexure(fl,inp,dem,hasPT,showDetails,fy,fpu,fpy){
 function _phiFlexOverridden(){return ['phi_c_f','phi_f_f'].some(k=>{const cb=document.querySelector('.factor-ovr-cb[data-factor="'+k+'"]');return !!(cb&&cb.checked);});}
 function generateReport(){
   if(!_lastRes){alert('Please run Calculate first.');return;}
+  if(_lastRes.inputs.trans_bundle!==V('trans_bundle')){
+    alert('Transverse reinforcement changed. Recalculate before generating the report.');return;
+  }
   const res=_lastRes;
   const fl=res.flexure, sh=res.shear, tor=res.torsion, inp=res.inputs, dem=res.demands;
   const ck=id=>document.getElementById(id).checked;
@@ -7799,7 +8083,7 @@ function generateReport(){
   const shBarN=parseInt(document.getElementById('shear_bar').value);
   const shBar=(shBarN===0)?null:(BARS[shBarN]||BARS[4]);
   const shLegs=V('shear_legs');
-  const Av=isCirc?inp.Av:((shBarN===0)?0:shLegs*shBar.a);
+  const Av=inp.Av;
   const s_sh=VE('shear_s');
   const tBarN=shBarN;
   const s_tor=s_sh;
@@ -7880,9 +8164,13 @@ function generateReport(){
       h2+=RR('Duct diameter',F(ductDia,2),'in');
     }
     h2+=`<h3>1.4 Shear &amp; Torsion Reinforcement</h3>`;
-    h2+=RR('Shear stirrups','#'+shBarN+' &times; '+F(shLegs,0)+' legs = A<sub>v</sub> = '+F(Av,3),'in&sup2;');
+    h2+=RR('Shear stirrups',(inp.trans_bundle===2?'2 &times; ':'')+'#'+shBarN+' &times; '+F(shLegs,0)+' legs = A<sub>v</sub> = '+F(Av,3),'in&sup2;');
     h2+=RR('Stirrup spacing, s',F(s_sh,2),'in');
     h2+=`<div class="rpt-note">Stirrups are assumed to resist both shear and torsion per C5.7.3.6.2.</div>`;
+    }
+    if(inp.trans_bundle===2){
+      h2+=RR('Clear gap between touching pairs',F(s_sh-2*shBar.d,3),'in');
+      h2+=`<div class="rpt-note">Spacing is measured between pair centres. Perimeter leg area includes both bars. Separate cross-ties and dedicated loops are not doubled. Check bundle detailing and applicability separately.</div>`;
     }
     if(isCirc&&hasPT){
       h2+=RR('PT strands',F(nStrands,0)+' &times; '+F(strandA,3)+' in&sup2; = A<sub>ps</sub> = '+F(Aps,3),'in&sup2;');
@@ -8384,7 +8672,7 @@ function generateReport(){
     h2+=`<h3>10.1 Minimum Transverse Reinforcement ${RREF('5.7.2.5')}</h3>`;
     h2+=REQ("A<sub>v,min</sub> = 0.0316&radic;f'<sub>c</sub>&middot;b<sub>v</sub>&middot;s/f<sub>y</sub> = "+F(sh.Av_min,4)+" in&sup2; &nbsp; "+RREF('5.7.2.5-1'));
     h2+=RR('A<sub>v</sub> provided',F(Av,3),'in&sup2;');
-    if(isCirc) h2+=`<div class="rpt-note">A<sub>v</sub> = 2&middot;A<sub>${inp.circ_spiral?'spiral':'hoop'}</sub> + n<sub>ties</sub>&middot;A<sub>tie</sub> = 2&times;${F((circ.trans||{}).A_bar,2)} + ${(circ.trans||{}).tie_legs||0}&times;${F((circ.trans||{}).A_tie,2)} = ${F(Av,3)} in&sup2; (hoop/spiral crosses the shear plane twice; interpretation &mdash; AASHTO 5.7.3.3 defines A<sub>v</sub> only as the transverse reinforcement within s).</div>`;
+    if(isCirc) h2+=`<div class="rpt-note">A<sub>v</sub> = 2 &times; perimeter leg area per station + cross-tie area = 2&times;${F(circ.trans.A_bar,2)} + ${circ.trans.tie_legs}&times;${F(circ.trans.A_tie,2)} = ${F(Av,3)} in&sup2; (each hoop or spiral crosses the shear plane twice).</div>`;
     h2+=RR('A<sub>v</sub> &ge; A<sub>v,min</sub>',RCHK(sh.has_min_av));
     h2+=`<h3>10.2 Maximum Spacing ${RREF('5.7.2.6')}</h3>`;
     h2+=RR('v<sub>u</sub> = |V<sub>u</sub>&minus;&phi;V<sub>p</sub>|/(&phi;b<sub>v</sub>d<sub>v</sub>)',F(sh.vu,4),'ksi');
@@ -8535,7 +8823,7 @@ function generateReport(){
     h2+=RR('Adequate?',RCHK(tor.comb_reinf_ok));
     h2+=RR('Min transverse = 0.0316&middot;&lambda;&middot;&radic;f\'<sub>c</sub>&middot;b<sub>v</sub>&middot;s/f<sub>y</sub>',F(tor.min_trans,4),'in&sup2;');
     // D16 (audit 2026-05-14): provided (A_v + 2A_t) at s_shear spacing
-    const Av_t_pdf=isCirc?inp.Av:parseFloat(document.getElementById('shear_legs').value)*(BARS[parseInt(document.getElementById('shear_bar').value)]||BARS[4]).a;
+    const Av_t_pdf=inp.Av;
     const at_add_N_pdf=isCirc?0:(parseInt(document.getElementById('at_add_bar').value)||0);
     const at_add_s_pdf=parseFloat(document.getElementById('at_add_s').value)||0;
     const s_shear_pdf=parseFloat(document.getElementById('shear_s').value)||0;
@@ -8870,6 +9158,9 @@ function updateSectionFields(){
   });
   const isCirc=isCircUI();
   document.body.classList.toggle('circ-mode',isCirc);
+  updateTransBundle();
+  rebuildDemandThead();
+  applyDemandColVisibility();
   const lb=document.getElementById('lbl_shear_bar'), ls=document.getElementById('lbl_shear_s');
   if(isCirc){
     const sp=document.getElementById('circ_trans_type').value==='spiral';
@@ -8884,6 +9175,16 @@ function updateSectionFields(){
 }
 
 /* ====== CIRCULAR SECTION — UI helpers (engine: circ_engine.py) ====== */
+function updateTransBundle(){
+  const bundle=document.getElementById('trans_bundle');
+  bundle.disabled=document.getElementById('shear_bar').value==='0' ||
+    (isCircUI() && document.getElementById('circ_trans_type').value==='spiral');
+  if(bundle.disabled) bundle.value='1';
+  document.getElementById('transBundleNote').hidden=bundle.value!=='2';
+}
+for(const id of ['trans_bundle','shear_bar','circ_trans_type','sectionType']){
+  document.getElementById(id).addEventListener('change',updateTransBundle,true);
+}
 function isCircUI(){ const el=document.getElementById('sectionType'); return !!el&&el.value==='CIRCULAR'; }
 function _secDepthUI(){ return isCircUI()?VE('circ_D'):VE('h_total'); }  // engine in (PT y is in in)
 // I_eff note (BDS-10 Art. 5.6.3.5.2a / C5.6.3.5.2a); basis from the engine (fl.Ieff_basis, IE2).
@@ -8958,6 +9259,7 @@ function circParamsFromDOM(){
     ring2:document.getElementById('circ_ring2').checked,
     bar2:parseInt(document.getElementById('circ_bar2').value)||8,n2:V('circ_n2'),
     bundle2:parseInt(document.getElementById('circ_bundle2').value)||1,Dr2:VE('circ_Dr2'),
+    trans_bundle:V('trans_bundle'),
     trans:document.getElementById('circ_trans_type').value,closure:document.getElementById('circ_hoop_closure').value,shN:shN,s:VE('shear_s'),
     dv_method:document.getElementById('circ_dv_method').value,
     tie_legs:Math.max(0,Math.round(V('circ_tie_legs')||0)),
@@ -8972,6 +9274,7 @@ function circParamsFromState(inp){
     orient1:inp.circ_orient1||'tangential',orient2:inp.circ_orient2||'tangential',
     ring2:!!inp.circ_ring2,bar2:parseInt(inp.circ_bar2)||8,n2:num(inp.circ_n2,0),
     bundle2:parseInt(inp.circ_bundle2)||1,Dr2:num(inp.circ_Dr2,0),
+    trans_bundle:num(inp.trans_bundle,1),
     trans:inp.circ_trans_type||'hoop',closure:inp.circ_hoop_closure||'lap',shN:shN_eff,s:num(inp.shear_s,4),
     dv_method:inp.circ_dv_method||'geometric',
     tie_legs:Math.max(0,Math.round(num(inp.circ_tie_legs,0))),tie_bar:parseInt(inp.circ_tie_bar)||4};
@@ -9059,12 +9362,13 @@ function drawCircCrossSection(cv){
   }
   // Dimension D
   ctx.strokeStyle='#666'; ctx.fillStyle='#444'; ctx.lineWidth=1;
+  drawSectionAxes(ctx,cx,cy,2*R*sc,2*R*sc);
   const yd=cy+R*sc+22;
   ctx.beginPath(); ctx.moveTo(cx-R*sc,yd); ctx.lineTo(cx+R*sc,yd); ctx.stroke();
   ctx.font='12px "Segoe UI",sans-serif'; ctx.textAlign='center';
   ctx.fillText('D = '+fromEngine(p.D,'length').toFixed(2)+' '+unitLabel('length'),cx,yd+16);
   const lines=L.rings.map(rg=>`Ring ${rg.ring}: ${rg.n} × ${rg.nb>1?rg.nb+'-':''}#${rg.barN}${rg.radial?' radial':''}  (Dr = ${rg.Dr.toFixed(2)} in)`);
-  lines.push((p.trans==='spiral'?'Spiral':'Hoops')+(p.d_tr>0?` #${p.shN} @ ${p.s.toFixed(2)} in`:' — none')+(p.tie_legs>0?`, ${p.tie_legs} cross-tie leg(s) #${p.tie_bar}`:''));
+  lines.push((p.trans==='spiral'?'Spiral':p.trans_bundle===2?'Paired hoops':'Hoops')+(p.d_tr>0?` #${p.shN} @ ${p.s.toFixed(2)} in`:' — none')+(p.tie_legs>0?`, ${p.tie_legs} cross-tie leg(s) #${p.tie_bar}`:''));
   ctx.textAlign='left'; ctx.font='11px "Segoe UI",sans-serif';
   lines.forEach((t,i)=>ctx.fillText(t,12,cssH-8-(lines.length-1-i)*15));
 }
@@ -9537,7 +9841,7 @@ window.addEventListener('load',()=>{
       const previous=shearCapacityMethod;
       rebuildDemandThead();
       applyDemandColVisibility();
-      if(previous!==shearCapacityMethod) debouncedCalculate();
+      if(previous!==shearCapacityMethod) refreshMethodResults();
     });
   });
   // Wire Service-tab inputs (crack_mode + PT case selectors + f'ci + phi_w + bonded) to trigger recalc banner
@@ -9586,8 +9890,9 @@ window.addEventListener('load',()=>{
   // Excel-like cell selection + clipboard for the Force Demands table.
   // Column order must match the order of editable inputs in addDemandRow().
   setupExcelTable('demandBody',
-    ['dr-x','dr-dp','dr-fpe','dr-Vp','dr-Pu','dr-Mu','dr-Vu','dr-Tu','dr-Ps','dr-Ms'],
-    { ensureRows: ()=>addDemandRow(), onChange: ()=>debouncedCalculate() }
+    ['dr-x','dr-dp','dr-fpe','dr-Vp','dr-Pu','dr-Mu','dr-My-strength','dr-Vu','dr-Tu',
+      'dr-PuE','dr-MuE','dr-My-extreme','dr-VuE','dr-TuE','dr-Ps','dr-Ms','dr-My-service'],
+    { ensureRows: ()=>addDemandRow(), onChange: ()=>{window.bxCaseTable?.invalidate();debouncedCalculate();} }
   );
 });
 window.addEventListener('resize',()=>{debouncedCalculate();fixDemandStickyHeader();});
@@ -9611,6 +9916,20 @@ function setupExcelTable(tbodyId, cellClasses, opts){
   if(!tbody) return;
   const table = tbody.closest('table');
   const selector = cellClasses.map(c=>'.'+c).join(',');
+  const allClasses=cellClasses;
+  function visibleColumns(){
+    const first=tbody.rows[0];
+    if(!first) return;
+    const visible=allClasses.filter(cls=>{
+      const cell=first.querySelector('.'+cls)?.closest('td');
+      return cell && !cell.hidden && cell.style.display!=='none';
+    });
+    if(visible.join()!==cellClasses.join()){
+      cellClasses=visible;
+      state.anchor=state.focus=null;
+      clearSelectionStyles();
+    }
+  }
 
   // grid state
   const state = { anchor:null, focus:null, dragging:false };
@@ -9622,6 +9941,7 @@ function setupExcelTable(tbodyId, cellClasses, opts){
     return tr.querySelector('.'+cls);
   }
   function cellOf(input){
+    visibleColumns();
     if(!input) return null;
     const tr = input.closest('tr'); if(!tr) return null;
     const r = rows().indexOf(tr); if(r<0) return null;
@@ -9811,10 +10131,16 @@ function setupExcelTable(tbodyId, cellClasses, opts){
     // the native input do its thing so the user can still paste e.g. "1.5e3".
     if(!hasMultiCellSelection() && text.indexOf('\t')<0 && text.indexOf('\n')<0) return;
     e.preventDefault();
+    const target=cellOf(inp);
     const rect = selectionRect();
-    const origin = rect ? {r:rect.r0, c:rect.c0} : cellOf(inp);
+    const origin = rect && hasMultiCellSelection() ? {r:rect.r0, c:rect.c0} : target;
     if(!origin) return;
     const grid = parseTSV(text);
+    if(supportsCoordinates() && demandSubtab!=='service' &&
+       ['dr-Pu','dr-PuE'].includes(cellClasses[origin.c]) && grid.some(row=>row.length===4)){
+      if(!grid.every(row=>row.length===4) || !confirm('Four values per row. Paste as P, Mx, V, T and clear My? For biaxial input use P, Mx, My, V, T.')) return;
+      for(const row of grid) row.splice(2,0,'');
+    }
     writeCells(origin.r, origin.c, grid);
     recalc();
   });
@@ -9837,6 +10163,10 @@ function setupExcelTable(tbodyId, cellClasses, opts){
 document.addEventListener('keydown',(e)=>{
   if((e.ctrlKey||e.metaKey) && e.key==='s'){
     e.preventDefault();
+    if(document.getElementById('barLayoutDialog').open){
+      alert('Apply or cancel the bar layout before saving the project.');
+      return;
+    }
     saveProjectQuick();
   }
 });
@@ -9845,6 +10175,1525 @@ document.addEventListener('keydown',(e)=>{
 updateFileDisplay(null);
 </script>
 <script src="colshaft.js"></script>
+<style>
+#barLayoutDialog{margin:auto;width:min(1040px,95vw);max-height:94vh;padding:0;border:0;border-radius:10px;color:#17374d}
+#barLayoutDialog::backdrop{background:#102a43aa}
+#barLayoutDialog .layout-grid{display:grid;grid-template-columns:1fr 1.2fr;gap:20px;padding:18px}
+#barLayoutDialog svg{width:100%;height:350px;background:#f3f7fb;border-radius:6px}
+#barLayoutDialog table{width:100%;text-align:center;border-collapse:collapse}
+#barLayoutDialog th{position:sticky;top:0;background:#e4edf4;padding:6px}
+#barLayoutDialog td{padding:3px}
+#barLayoutDialog input{width:94px;padding:4px}
+#barLayoutDialog button{border:1px solid #a3baca;padding:6px 10px;background:white;color:#18485e;cursor:pointer;border-radius:4px}
+#barLayoutDialog button:disabled{opacity:.45;cursor:not-allowed}
+#barLayoutDialog #layoutApply{background:#176d57;color:white}
+#layoutIssues{color:#a33221;max-height:72px;overflow:auto;margin-top:8px}
+#layoutSummary{line-height:1.65;margin-top:8px}
+#bxFlex .bx-tools{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:12px 18px;background:#edf3f8}
+#bxFlex .bx-tools label{font-weight:600;font-size:13px}
+#bxFlex .bx-tools select{padding:5px}
+#bxFlex button{padding:5px 9px;background:#164e68;color:white;border:0;border-radius:4px;cursor:pointer}
+#bxFlex button[aria-pressed=true]{background:#177762}
+#barLayoutDialog [hidden],#tab-flexure [hidden]{display:none!important}
+#bxFlex table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums}
+#bxFlex :is(td,th){padding:5px;border-bottom:1px solid #dce6ed}
+#bxFlex th{background:#edf3f8}
+#bxFlex summary{cursor:pointer;color:#164e68;font-weight:600;padding:8px 0}
+#bxFlex svg{width:100%;background:#f5f9fb}
+#bxDirections{display:flex;gap:4px 14px;flex-wrap:wrap;font-size:.85rem;font-weight:600}
+#bxCut [data-point],#bxZone [data-bar],#bxSteel tr,#bxProfiles [data-bar]{cursor:pointer}
+#bxCut [data-point]:is(:hover,:focus) text{font-weight:bold;text-decoration:underline}
+#bxSteel tr.bx-picked{background:#fff0b8}
+#bxZone .bx-picked circle,#bxProfiles .bx-picked circle{stroke:#f4b522;stroke-width:3;vector-effect:non-scaling-stroke}
+#bxProfiles .bx-picked polyline{stroke:#c28000;stroke-width:3}
+#bxDepthNote,#bxBarReadout{font-size:.85rem;margin:4px 0 8px}
+#bxResult{padding:14px 18px;line-height:1.6}
+#bxOutput{border-left:4px solid #177762;background:#edf7f4;padding:8px 12px}
+#bxError{color:#a33221;padding:0 18px}
+#bxFlex .bx-plots{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(390px,100%),1fr));gap:12px;margin:12px 0}
+#bxFlex .bx-plots svg{height:auto;display:block;max-height:400px}
+#bxFlex .bx-plots h4{margin:4px 0 8px}
+#bxBarTable{max-height:210px;overflow:auto}
+#bxBarTable td{font-variant-numeric:tabular-nums}
+#bxBarTable tr:nth-child(even){background:#f2f7fa}
+#bxReport,#bxPrintPage{line-height:1.45;color:#17374d;background:white;padding:14px}
+#bxReport table,#bxPrintPage table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;margin:8px 0 16px}
+#bxReport :is(th,td),#bxPrintPage :is(th,td){border:1px solid #bfd0da;padding:4px;text-align:right;overflow-wrap:anywhere}
+#bxReport th,#bxPrintPage th{background:#edf3f8}
+#bxReportPanel summary{cursor:pointer;color:#164e68;font-weight:600;padding:8px}
+</style>
+<dialog id="barLayoutDialog" aria-labelledby="layoutTitle">
+  <div class="card-header green" id="layoutTitle">2D bar layout</div>
+  <div class="bx-tools">
+    <small>Section preview only &middot; No shear, torsion, slenderness or detailing checks.</small>
+  </div>
+  <div id="bxLayout">
+  <div class="sign-note">All coordinates are in inches. Positive x is right of centre; depth is measured down from the top.
+    Generated rows use equal spacing inside the stirrup. Check the actual positions before applying.</div>
+  <div class="layout-grid">
+    <div>
+      <svg id="layoutSketch" role="img" aria-label="Section, gross centroid axes and bar positions"></svg>
+      <div id="layoutSummary"></div>
+      <small>Gross concrete properties. Cover and bar overlap only; code spacing and strength are not checked here.</small>
+    </div>
+    <div>
+      <button id="layoutGenerate">Regenerate from rows</button>
+      <button id="layoutAdd">+ Bar</button>
+      <div style="height:345px;overflow:auto;margin-top:10px">
+        <table><thead><tr><th>No.</th><th>Size</th><th>x (in)</th><th>Depth (in)</th><th></th></tr></thead>
+          <tbody id="layoutRows"></tbody></table>
+      </div>
+      <div id="bxPT" hidden>
+        <b>Bonded groups at this section</b> <button id="bxAddTendon">+ Group</button>
+        <p id="bxPTInfo"></p>
+        <table><thead><tr><th>Strands</th><th>x (in)</th><th>Depth (in)</th><th>fpe (ksi)</th><th>PP transfer (ksi)</th><th></th></tr></thead>
+          <tbody id="bxTendons"></tbody></table>
+        <div id="bxStationPanel" hidden>
+          <label>PT station (ft) <input id="bxStation" type="number" step="any"></label>
+          <button id="bxImport">Recalculate and copy depth + fpe</button>
+          <button id="bxDetach" hidden>Keep as manual values</button>
+          <div class="sign-note">Uses the current PT tab, not cached results. One shared profile, equal ducts centred as a group, Msw = 0 only. Snapshot for blank-station cases, not a live link. As in the uniaxial model, strands are treated as longitudinal (slope ignored). Check applicability before confirming.</div>
+          <div id="bxStationInfo" role="status"></div>
+        </div>
+        <div class="sign-note">Enter effective tensile stress after losses at zero external P, Mx and My. The solver accounts for elastic shortening at that reference. CIP uses one grouted duct per group; precast uses equivalent steel circles. Check actual strand spacing separately.</div>
+        <div class="sign-note">For PP transfer rows only: enter actual group stress immediately after elastic shortening at this section, before time-dependent losses. Do not enter jacking stress.</div>
+        <label><input id="bxBonded" type="checkbox" style="width:auto"> Confirm bonded tendons and this prestress reference</label>
+      </div>
+      <div id="layoutIssues" role="alert"></div>
+    </div>
+  </div>
+  </div>
+  <div id="bxFlex" hidden>
+    <div class="sign-note"><b>Signed moments about the gross centroid.</b> P is positive in tension.
+      Positive Mx tensions the bottom; positive My tensions the right. Edit loads in Demands &amp; Results.</div>
+    <div class="bx-tools">
+      <select id="bxMode" aria-label="Analysis"><option value="strength">Strength</option><option value="extreme">Extreme</option><option value="service">Service</option><option value="nonlinear">Nonlinear M–κ</option><option value="sgs">SGS confined M–κ</option></select>
+      <span id="bxRowLoads"></span>
+      <button id="bxRun">Calculate</button>
+    </div>
+    <div id="bxDirection" class="sign-note" hidden>Uses the row's constant P and signed Mx:My direction. Moment magnitudes set direction only. This curve is not a factored capacity check.</div>
+    <div id="bxCage" class="sign-note" hidden>
+      <label><input type="checkbox" id="bxClosed" style="width:auto"> I confirm a single closed rectangular two-leg tie enclosing all bars, with matching Grade 60 steel:</label>
+      <b id="bxTieInfo"></b>. Assumes uniform confinement inside the tie centreline. Does not check seismic detailing.
+    </div>
+    <p id="bxError" role="alert"></p>
+    <div id="bxResult" hidden>
+      <div id="bxOutput" aria-live="polite"></div>
+      <div class="bx-plots">
+        <div><h4 id="bxLeftTitle"></h4><svg id="bxLeft" viewBox="0 0 450 300"></svg></div>
+        <div><h4 id="bxRightTitle"></h4><svg id="bxRight" viewBox="0 0 450 300"></svg>
+          <div id="bxRotate">
+            <label>Rotate view <input type="range" id="bxAngle" min="0" max="360" step="any" value="35"></label>
+            <button id="bxFacePlane">Face the P–M plane</button>
+            <div id="bxPlaneNote"></div>
+          </div>
+        </div>
+      </div>
+      <div id="bxNotes"></div>
+      <div id="bxPTResults" hidden>
+        <h4>Bonded strand stresses (ksi)</h4>
+        <table><thead><tr><th>Group</th><th>Strands</th><th>Effective</th><th>At zero strain</th><th id="bxPTState"></th></tr></thead><tbody id="bxPTValues"></tbody></table>
+        <small>External loads only. No transfer, losses, development or prestressed service limit checks.</small>
+      </div>
+      <details id="bxSectionDetails" open>
+        <summary>Compression zone and directional section</summary>
+        <div class="bx-plots">
+          <div><h4 id="bxZoneTitle"></h4><svg id="bxZone"></svg>
+            <div id="bxDirections"></div>
+            <label><input type="checkbox" id="bxNumbers" checked> Bar numbers</label>
+            <small>Blue: compression zone. Dark shading: Whitney block. Dashed purple: neutral axis. Bars: red in tension, blue in compression.</small>
+          </div>
+          <div id="bxCutPanel"><h4>P–M in the demand direction</h4><svg id="bxCut" viewBox="0 0 450 300"></svg>
+            <small>Select a point label to inspect its section. Red: demand. Purple: selected state within the cap. D/C uses the exact solution at Pu.</small>
+          </div>
+        </div>
+        <div id="bxCharacteristics">
+          <h4 id="bxStateTitle"></h4>
+          <label>Steel diagram depth
+            <select id="bxDepthMode"><option value="normal">Normal to NA (aligned with strain)</option><option value="vertical">Vertical from section top</option></select>
+          </label>
+          <p id="bxDepthNote"></p>
+          <svg id="bxProfiles" viewBox="0 0 900 275"></svg>
+          <div id="bxBarReadout" role="status"></div>
+          <h4>Key P–M points · select a state to inspect its section and stresses</h4>
+          <div style="overflow:auto"><table><thead><tr><th>State</th><th>Working</th><th>Pr (kip)</th><th>Mr (kip-in)</th><th>φ</th><th>c (in)</th><th>a (in)</th><th>εt</th><th>NA angle</th><th>Pn (kip)</th><th>Mn (kip-in)</th></tr></thead><tbody id="bxPoints"></tbody></table></div>
+          <details id="bxWorking"><summary id="bxWorkingTitle"></summary>
+            <pre class="pm-key-steps" id="bxWorkingSteps"></pre>
+          </details>
+          <p id="bxLimits"></p>
+          <details><summary>Selected state · nominal force and moment contributions</summary>
+            <p>Strain = 0.003 × (projected depth / c − 1). Force = stress × area. Mx and My use the vertical and horizontal offsets from the gross centroid, respectively. Multiply the nominal totals by φ for the factored values.</p>
+            <table><thead><tr><th>Component</th><th>Force (kip)</th><th>Mx (kip-in)</th><th>My (kip-in)</th></tr></thead><tbody id="bxForces"></tbody></table>
+          </details>
+          <details><summary>P–M diagram data (equilibrium points)</summary><table><thead><tr><th>Pr (kip)</th><th>Mr (kip-in)</th></tr></thead><tbody id="bxSamples"></tbody></table></details>
+        </div>
+      </details>
+      <details id="bxDetails"><summary id="bxBarLabel">Bar strains and stresses</summary>
+        <div id="bxBarTable"><table><thead><tr><th>Bar</th><th>Size</th><th>x (in)</th><th>Depth (in)</th><th>Strain</th><th>Stress (ksi)</th></tr></thead><tbody id="bxSteel"></tbody></table></div>
+      </details>
+    </div>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px;padding:14px;background:#edf3f8">
+    <small style="flex:1">Enter P, Mx and My in Demands &amp; Results. Save coordinates with the .biaxial.json project.</small>
+    <button onclick="document.getElementById('barLayoutDialog').close()">Close</button>
+    <button id="layoutApply" disabled>Apply coordinates</button>
+  </div>
+</dialog>
+<dialog id="bxOpt" aria-labelledby="bxOptTitle">
+  <h3 id="bxOptTitle">Size biaxial bars</h3>
+  <p id="bxOptLayout"></p>
+  <p class="sign-note">Uses the Project Summary bar range and minimum clear spacing. Tendons and ties stay fixed. The minimum area is your design input, not calculated here. Check minimum reinforcement, detailing and crack spacing separately.</p>
+  <label>Search <select id="bxSearchMode"><option value="fixed">Uniform size at fixed centres</option><option value="faces">Independent top and bottom rows</option></select></label>
+  <div id="bxFaceOptions" hidden>
+    <p>Redistribute the outermost horizontal rows evenly between their current end centres. Row depths and interior bars stay fixed. Use only where these rows represent the two faces.</p>
+    <label>Top count <input id="bxTopMin" type="number" min="2" step="1"> to <input id="bxTopMax" type="number" min="2" step="1"></label>
+    <label>Bottom count <input id="bxBottomMin" type="number" min="2" step="1"> to <input id="bxBottomMax" type="number" min="2" step="1"></label>
+  </div>
+  <label>Strength / Extreme target D/C <input id="bxTarget" type="number" min="0" max="1" step="any" value="0.90"></label>
+  <label>Minimum total As (in²) <input id="bxFloor" type="number" min="0" step="any" required></label>
+  <button id="bxSearch" class="demand-btn">Search sizes</button>
+  <p class="sign-note">All cases must be rated. PT stress D/C ≤ 1.0. Where the 5.6.7 screen triggers, bar tension must not exceed 0.60fy and spacing still needs review. Clear spacing screen for every bar pair: largest of user minimum, 1.5 in, 1.5 bar diameters and 1.5 aggregate sizes.</p>
+  <div style="max-height:32vh;overflow:auto"><table class="data-table"><thead><tr><th>Layout</th><th>As (in²)</th><th>Strength</th><th>Extreme</th><th>PT stress</th><th>Screen</th></tr></thead><tbody id="bxTrials"></tbody></table></div>
+  <div id="bxOptStatus" role="status"></div>
+  <details id="bxCoordinates" hidden><summary>Proposed bar coordinates (in)</summary><pre style="max-height:20vh;overflow:auto"></pre></details>
+  <button class="demand-btn" id="bxOptCancel">Cancel</button>
+  <button class="calc-btn" id="bxOptApply" disabled>Apply to 2D layout and recheck</button>
+</dialog>
+<script>
+function bxStationSource(s){
+  const ids=['pt_fpj','pt_mu','pt_kappa','pt_delta_set','pt_N','pt_Msw','pt_H','pt_fci'];
+  const fields=[...ids.map(id=>document.getElementById(id)),...document.querySelectorAll('#ptSpanBody input[type=number]')];
+  if(fields.some(f=>!Number.isFinite(f.valueAsNumber))) throw new Error('Complete the PT profile and loss inputs.');
+  if(!(document.getElementById('pt_fci').valueAsNumber>0)) throw new Error('Enter a positive transfer strength on the PT tab.');
+  const {Ag,Ig,yb,Aps,...losses}=ptProfileInputs(getPtSpans());
+  return bxProfileKey(s,losses);
+}
+function bxSavedStationSource(s,state){
+  const p=state.ptDesign?.lossParams;
+  if(!p || !state.ptDesign.parabolas?.length) throw new Error('Missing saved PT profile.');
+  const spans=state.ptDesign.parabolas.map(t=>({x_left:t.xL,y_left:t.yL,x_mid:t.xM,y_mid:t.yM,x_right:t.xR,y_right:t.yR}));
+  // Match the station snapshot key, including the original section's display units.
+  return bxProfileKey(s,{
+    spans,fpj:p.fpj/unitFactor('stress',state.units??{force:'kip',length:'in'}),
+    jack_end:p.jack_end,mu:p.mu,kappa:p.kappa,delta_set:p.delta_set,
+    Ep:s.Ept,h_section:s.h,Msw:p.Msw,Eci:computeEcAASHTO(p.fci,s.K1,s.wc),
+    N_tendons:p.N_tendons,H:p.H,fci:p.fci
+  });
+}
+function bxProfileKey(s,losses){
+  const key=JSON.stringify([losses,s.sectionClass,s.secType,s.b,s.h,s.bw_input,s.hf_top,s.hf_bot,
+    s.nStrands,s.strand_area,s.ductDia,s.fc,s.fpy,s.pt_flags.bonded]);
+  return {losses,key};
+}
+function bxCasePayload(state,rows,live){
+  const manual=(live?document.getElementById('bxLayoutSource').value:state.layoutSource??(state.barLayout?'coordinates':'faces'))==='coordinates';
+  const bars=manual?state.barLayout:null;
+  if(manual && !bars?.length) throw new Error('Apply coordinates or select Face bars in Flexural Reinforcement.');
+  const strength=live?gatherInputs():buildInputsFromState(state);
+  if(!manual) bxFaceInputs(strength,state,live);
+  strength.pt_profile=strength.pt_loss_summary=null;
+  strength.biaxialBlock=state.biaxialBlock??'gross';
+  strength.biaxialTendons=state.biaxialTendons??[];
+  const snapshot=state.biaxialStation;
+  const stations=rows.some(row=>row.station!=null);
+  const useSnapshot=snapshot && rows.some(row=>row.station==null);
+  const source=stations || useSnapshot ? (live?bxStationSource(strength):bxSavedStationSource(strength,state)) : null;
+  if(useSnapshot && snapshot.key!==source.key) throw new Error('PT source changed. Recalculate the snapshot or keep manual values in the layout editor.');
+  const limits=state.biaxialLimits;
+  strength.fci=live?document.getElementById('bxFci').valueAsNumber:parseFloat(limits?.fci);
+  strength.pt_flags.phi_w=live?document.getElementById('bxPhiW').valueAsNumber:parseFloat(limits?.phi_w);
+  strength.pt_flags.srv3_tens_case=live?document.getElementById('bxExposure').value:limits?.exposure;
+  const payload={bars,rows,strength,extreme:extremeInputs(strength),losses:source?.losses};
+  return {payload,source};
+}
+function bxFaceInputs(inputs,state,live){
+  inputs.sideBars=live?bxSideInputs():state.sideBars??{};
+  for(const side of ['top','bot']){
+    const rows=inputs['mr_rows_'+side];
+    if(rows) inputs['mr_rows_'+side]=rows.map((r,i)=>({...r,size:(live?mrData:state.mrData)[side][i].barN}));
+  }
+  return inputs;
+}
+async function bxGenerate(inputs){
+  const g=JSON.parse(await window.pywebview.api.preview_geometry(JSON.stringify({inputs:{...inputs,biaxialTendons:[]}})));
+  if(g.error) throw new Error(g.error);
+  return g;
+}
+async function bxEvaluate(payload){
+  if(!payload.bars) payload.bars=(await bxGenerate(payload.strength)).bars;
+  const result=JSON.parse(await window.pywebview.api.biaxial_rows(JSON.stringify(payload)));
+  if(result.error) throw new Error(result.error);
+  if(!Array.isArray(result.rows) || result.rows.length!==payload.rows.length) throw new Error('Incomplete biaxial results.');
+  return result.rows;
+}
+function bxStationNote(snapshot){
+  if(!snapshot) return '';
+  const {station,angle,fpj,fpi,shortening,long_term,groups}=snapshot;
+  return `PT snapshot ${station} ft: depth ${groups[0].d} in, slope ${angle}°, treated as longitudinal. Jacking ${fpj}, after shortening ${fpi}, effective ${groups[0].fpe} ksi. Uniform shortening loss ${shortening}, time-dependent loss ${long_term} ksi. Msw = 0.`;
+}
+function bxShowStation(snapshot){
+  const note=document.getElementById('bxAppliedStation');
+  note.hidden=!snapshot;
+  note.textContent=snapshot?'Blank stations: '+bxStationNote(snapshot):'';
+}
+const openBarLayout=(()=>{
+  const el=id=>document.getElementById(id);
+  const dialog=el('barLayoutDialog'), body=el('layoutRows'), apply=el('layoutApply');
+  let inputs, revision=0, validated, snapshot;
+  const tendons=el('bxTendons');
+  function tendonDrawing(g){
+    return g.tendons.map((t,i)=>`<circle cx="${t.x}" cy="${t.d}" r="${t.radius}" fill="#f7bb68" stroke="#8d4c18" stroke-width=".08"><title>Group ${i+1}: ${t.n} strands, ${t.fpe} ksi</title></circle>`).join('');
+  }
+  let rowLoad, detailInputs, detailBars, detailGeometry, calculation=0;
+  const mode=el('bxMode');
+  el('bxFlexCard').append(el('bxFlex'));
+  for(const event of ['input','change']) el('bxFlex').addEventListener(event,e=>e.stopPropagation());
+  dialog.addEventListener('input',event=>event.stopPropagation());
+  dialog.addEventListener('change',event=>event.stopPropagation());
+  function invalidate(){
+    calculation++;
+    el('bxRun').disabled=false;
+    el('bxResult').hidden=true;
+    el('bxError').textContent='';
+    el('bxAngle').oninput=null;
+  }
+  window.bxResetDetail=(message='Select Details in Demands & Results for a checked bending row.')=>{
+    invalidate();
+    rowLoad=null;
+    el('bxFlex').hidden=true;
+    const directional=supportsCoordinates();
+    el('bxFlexCard').hidden=el('bxLegacyChecks').hidden=!directional;
+    el('legacyFlexure').hidden=directional;
+    const cards=directional?el('bxLegacyCards'):el('legacyFlexure').querySelector('.grid');
+    if(!cards.contains(el('rebarChecks'))) cards.append(el('rebarChecks').parentNode,el('sectionProps').parentNode);
+    el('bxDetailStatus').textContent=message;
+  };
+  window.bxOpenDetail=()=>{
+    if(rowLoad && el('bxFlex').hidden){
+      el('bxFlex').hidden=false;
+      el('bxRun').click();
+    }
+  };
+  window.bxSetDetail=(row,payload,profile)=>{
+    window.bxResetDetail();
+    rowLoad=row;
+    el('bxWorking').open=false;
+    el('bxAngle').value=(planeView(row.m2,row.m3)+25)%360;
+    detailGeometry=null;
+    detailInputs={...payload.strength};
+    if(profile) detailInputs.biaxialTendons=profile.groups;
+    detailBars=payload.bars;
+    const s=detailInputs;
+    el('bxClosed').checked=false;
+    el('bxTieInfo').textContent=`${s.astm_spec}, ${s.trans_bundle===2?'paired ':''}#${s.shN} at ${s.s_shear} in, ${s.shear_legs} legs each`;
+    for(const option of mode.options){
+      option.disabled=option.value==='sgs'?!!s.nStrands||s.secType!=='RECTANGULAR'||s.shear_legs!==2:
+        option.value!=='nonlinear' && option.value!==row.mode;
+    }
+    mode.value=row.mode;
+    mode.onchange();
+    el('bxLegacyChecks').hidden=!row.sourceRow;
+    el('bxDetailStatus').textContent=`${activeSection} · ${row.name}${row.sourceRow?'':' · '+row.mode}${profile?` · ${profile.station} ft · depth ${profile.groups[0].d} in · fpe ${profile.groups[0].fpe} ksi`:''}`;
+    el('bxRowLoads').textContent=`P ${row.p} kip · Mx ${row.m3}, My ${row.m2} kip-in`;
+    if(el('tab-flexure').matches('.active,.show-all')) window.bxOpenDetail();
+  };
+  el('bxClosed').onchange=invalidate;
+  mode.onchange=()=>{
+    el('bxDirection').hidden=!['nonlinear','sgs'].includes(mode.value);
+    el('bxCage').hidden=mode.value!=='sgs';
+    invalidate();
+  };
+  function line(points,color,width=1.5,closed=false){
+    return `<polyline points="${points.map(p=>p.join(',')).join(' ')}${closed?' '+points[0].join(','):''}" fill="none" stroke="${color}" stroke-width="${width}"/>`;
+  }
+  function label(x,y,text,anchor='middle'){
+    return `<text x="${x}" y="${y}" font-size="11" fill="#264359" text-anchor="${anchor}">${text}</text>`;
+  }
+  function plot(id,pts,xTitle,yTitle,demand,point,marker,overlay){
+    const data=demand?[...pts,demand]:pts;
+    if(overlay) data.push(...overlay);
+    const bound=j=>Math.max(...data.map(p=>Math.abs(p[j])))||1;
+    const ox=demand?229:70, oy=demand?148:255;
+    const sx=(demand?162:340)/bound(0), sy=(demand?111:216)/bound(1);
+    const xy=([x,y])=>[ox+x*sx,oy-y*sy];
+    let html=line([[46,oy],[422,oy]],'#92a9ba',1)+line([[ox,24],[ox,262]],'#92a9ba',1)
+      +label(220,292,xTitle)+label(10,16,yTitle,'start');
+    for(const f of demand?[-1,-.5,.5,1]:[.25,.5,.75,1]){
+      const x=f*bound(0),y=f*bound(1);
+      html+=label(ox+x*sx,oy+16,Number(x.toPrecision(3)))+label(ox-5,oy-y*sy,Number(y.toPrecision(3)),'end');
+    }
+    html+=line(pts.map(xy),'#147961',2.2,!!demand);
+    if(overlay) html+=line(overlay.map(xy),'#9655ac',1.6);
+    if(marker){
+      const [x,y]=xy(marker);
+      html+=`<circle cx="${x}" cy="${y}" r="4" fill="#b34628"><title>First bar yield</title></circle>`;
+    }
+    if(demand){
+      const [x,y]=xy(demand);
+      html+=line([[ox,oy],[x,y]],'#b34628')+`<circle cx="${x}" cy="${y}" r="4.5" fill="#b34628"/>`;
+      if(point){
+        const [u,v]=xy([point.m2,point.m3]);
+        html+=`<circle cx="${u}" cy="${v}" r="4" fill="#147961"/>`;
+      }
+    }
+    el(id).innerHTML=html;
+  }
+  function planeView(m2,m3){
+    return (360-Math.atan2(m3,m2)*180/Math.PI)%360;
+  }
+  function directionalCurve(r){
+    const points=[r.point,...r.key_points.filter(q=>!q.error&&!q.outside_cap)];
+    const samples=r.cut.map(([z,,hi])=>[z,hi!=null&&hi>=0?hi:null]);
+    const curve=[...samples,...points.map(q=>[q.p,Math.hypot(q.m2,q.m3)])].sort((a,b)=>a[0]-b[0]);
+    return {points,samples,curve};
+  }
+  function curvePath(curve,project){
+    let path='',move=true;
+    for(const [z,m] of curve){
+      if(m==null){move=true;continue;}
+      path+=(move?'M':'L')+project(m,z).join(' ');
+      move=false;
+    }
+    return `<path class="bx-directional-curve" d="${path}" fill="none" stroke="#147961" stroke-width="3" stroke-linejoin="round"/>`;
+  }
+  function surface(result,p,m2,m3,selected){
+    const rings=result.surface;
+    const m=Math.hypot(m2,m3);
+    const cut=result.point?directionalCurve(result):null;
+    const extent=Math.max(m,...(cut?.curve??[]).map(([,v])=>v),...rings.flatMap(([,pts])=>pts.map(([x,y])=>Math.hypot(x,y))));
+    const a=el('bxAngle').value*Math.PI/180;
+    const project=([x,y],z)=>[225+165*(x*Math.cos(a)-y*Math.sin(a))/extent,
+      47+197*(z-result.pmin)/(result.pmax-result.pmin)+39*(x*Math.sin(a)+y*Math.cos(a))/extent];
+    let html='';
+    for(const [z,pts] of rings) html+=line(pts.map(pt=>project(pt,z)),'#adc3d1',1,true);
+    for(let i=0;i<rings[0][1].length;i+=2) html+=line(rings.map(([z,pts])=>project(pts[i],z)),'#adc3d1',.85);
+    const [x,y]=project([m2,m3],p);
+    const along=(v,z)=>project([v*m2/m,v*m3/m],z);
+    if(cut){
+      const plane=[along(-extent,result.pmin),along(extent,result.pmin),along(extent,result.pmax),along(-extent,result.pmax)];
+      html+=`<polygon class="bx-demand-plane" points="${plane.map(pt=>pt.join(',')).join(' ')}" fill="#3986ca" fill-opacity=".16" stroke="#377aaa" stroke-dasharray="5 3"><title>Vertical plane through the P axis and the signed demand</title></polygon>`;
+    }
+    html+=line(result.contour.map(pt=>project(pt,p)),'#377aaa',1.6,true)
+      +line([project([0,0],result.pmin),project([0,0],result.pmax)],'#355671',1.3)
+      +label(225,37,'P')
+      +label(10,16,`Compression ${result.pmin.toFixed(1)} kip`,'start')
+      +label(10,291,`Tension +${result.pmax.toFixed(1)} kip`,'start');
+    for(const [u,v,title] of [[1,0,'My'],[0,1,'Mx']]){
+      const end=project([u*extent,v*extent],0);
+      html+=line([project([0,0],0),end],'#355671',1)+label(end[0],end[1]-4,title);
+    }
+    if(cut){
+      html+=curvePath(cut.curve,along)+line([project([0,0],p),[x,y]],'#b34628',1.5);
+      for(const q of cut.points){
+        const [u,v]=along(Math.hypot(q.m2,q.m3),q.p);
+        html+=`<circle cx="${u}" cy="${v}" r="${q===selected?5:3}" fill="${q===selected?'#773fa0':'#147961'}" stroke="white"><title>${q.name||'Resistance at Pu'}</title></circle>`;
+      }
+    }
+    el('bxRight').innerHTML=html+`<circle cx="${x}" cy="${y}" r="4.5" fill="#b34628" stroke="white"><title>Applied demand</title></circle>`;
+  }
+  function axes(g,pad){
+    const x=g.b/2+pad*.7, y=g.h+pad*.7, a=pad*.26;
+    return `<g font-size="${pad*.56}" font-weight="bold">
+      <path d="M${-x},${g.cy}H${x} M0,${-pad*.65}V${y}" stroke="#245779" stroke-dasharray="${a}" stroke-width="${pad/21}"/>
+      <path d="M${x},${g.cy}l${-a},${-a/2}v${a}Z" fill="#0757a5"/>
+      <path d="M0,${y}l${-a/2},${-a}h${a}Z" fill="#923f13"/>
+      <text x="${x}" y="${g.cy-a}" text-anchor="end" fill="#0757a5">+x</text>
+      <text x="${a}" y="${y}" fill="#923f13">+y</text></g>`;
+  }
+  el('bxNumbers').onchange=()=>{
+    el('bxZone').querySelectorAll('text[data-number]').forEach(t=>t.style.display=el('bxNumbers').checked?'':'none');
+  };
+  function sectionDiagram(pt){
+    const g=detailGeometry, pad=Math.max(g.b,g.h)*.08, svg=el('bxZone');
+    svg.setAttribute('viewBox',`${-g.b/2-pad} ${-pad} ${g.b+2*pad} ${g.h+2*pad}`);
+    const shading=(pts,fill)=>pts?.length?
+      `<polygon points="${pts.map(([x,y])=>`${x},${y+g.cy}`).join(' ')}" fill="${fill}"/>`:'';
+    svg.innerHTML=`<polygon points="${g.outline.map(p=>p.join(',')).join(' ')}" fill="white" stroke="#47637a" stroke-width="${pad/18}"/>`
+      +shading(pt.compressed,'#c0e2f0')+shading(pt.block,'#83b6ce')
+      +axes(g,pad)
+      +(pt.core?line(pt.core.map(([x,y])=>[x,y+g.cy]),'#9655ac',pad/17,true):'')
+      +tendonDrawing(g)
+      +g.bars.map((bar,i)=>{
+        const radius=BARS[bar.size].d/2;
+        const size=Math.min(pad*.52,Math.max(radius*1.6,pad*.38));
+        const top=bar.d<=g.h*.15, bottom=bar.d>=g.h*.85;
+        const dx=top||bottom?0:bar.x<0?-1:1;
+        const dy=top?-1:bottom?1:0;
+        return `<g data-bar="${i+1}"><title>Bar ${i+1}: ${pt.strains[i].toFixed(6)} · ${pt.stresses[i].toFixed(2)} ksi</title>
+          <circle cx="${bar.x}" cy="${bar.d}" r="${radius}" fill="${pt.strains[i]>0?'#b34628':'#103e65'}"/>
+          <text data-number="${i+1}" x="${bar.x+dx*(radius+size*.18)}" y="${bar.d+dy*(radius+size*.65)}" text-anchor="${!dx?'middle':dx<0?'end':'start'}" dominant-baseline="central" font-size="${size}" font-weight="bold" fill="#17374d" paint-order="stroke" stroke="white" stroke-width="${size*.23}">${i+1}</text></g>`;
+      }).join('');
+    el('bxNumbers').onchange();
+  }
+  function drawDirections(q,m2,m3){
+    const g=detailGeometry, demand=Math.atan2(m2,m3);
+    const delta=Math.atan2(Math.sin(q.angle-demand),Math.cos(q.angle-demand));
+    const deg=a=>(a*180/Math.PI).toFixed(2)+'°';
+    const length=Math.min(g.b/2,g.cy,g.h-g.cy)*.82;
+    function arrow(a,len,color,title){
+      return `<g transform="translate(0 ${g.cy}) rotate(${-a*180/Math.PI})" fill="${color}">
+        <title>${title}</title><path d="M0 0 V${len*.87}" stroke="${color}" stroke-width="${length*.035}"/>
+        <path d="M0 ${len} l${-length*.067} ${-length*.16} h${length*.134} Z"/></g>`;
+    }
+    const radius=length*.48;
+    const arc=`<path d="M${radius*Math.sin(demand)} ${g.cy+radius*Math.cos(demand)} A${radius} ${radius} 0 0 ${delta<0?1:0} ${radius*Math.sin(q.angle)} ${g.cy+radius*Math.cos(q.angle)}" fill="none" stroke="#394e60" stroke-width="${length*.018}"/>`;
+    el('bxZone').insertAdjacentHTML('beforeend',arrow(demand,length,'#b34628','Demand: tension side (My, Mx)')+
+      arrow(q.angle,length*.76,'#773fa0','Increasing strain, perpendicular to NA')+arc);
+    el('bxDirections').innerHTML=`<span style="color:#b34628">Demand ${deg(demand)}</span><span style="color:#773fa0">Strain gradient ${deg(Math.atan2(Math.sin(q.angle),Math.cos(q.angle)))}</span><span>Difference ${deg(Math.abs(delta))}</span>
+      <small>Both arrows measured from +y toward +x. Red shows the tension side (My, Mx), not a torque vector. Purple is normal to the NA.</small>`;
+  }
+  function drawCut(r,p,m,selected){
+    const {points,samples,curve}=directionalCurve(r);
+    const mr=q=>Math.hypot(q.m2,q.m3);
+    const span=Math.max(m,...samples.map(s=>s[1]),...points.map(mr));
+    const xy=(x,y)=>[76+344*x/span,32+218*(y-r.pmin)/(r.pmax-r.pmin)];
+    let html=line([xy(0,r.pmin),xy(0,r.pmax)],'#92a9ba',1)+line([xy(0,0),xy(span,0)],'#92a9ba',1)
+      +label(12,16,'Pr (kip)','start')+label(230,292,'Mr along demand (kip-in)');
+    for(let i=0;i<=4;i++){
+      const z=r.pmin+(r.pmax-r.pmin)*i/4;
+      html+=label(68,xy(0,z)[1]+4,z.toFixed(0),'end')+label(xy(span*i/4,0)[0],270,(span*i/4).toFixed(0));
+    }
+    el('bxSamples').replaceChildren();
+    for(const [z,v] of samples){
+      const tr=el('bxSamples').insertRow();
+      tr.insertCell().textContent=z.toFixed(2);
+      tr.insertCell().textContent=v==null?'No unique radial capacity':v.toFixed(2);
+    }
+    html+=curvePath(curve,xy);
+    const dot=([x,y],color,title)=>`<circle cx="${x}" cy="${y}" r="4.5" fill="${color}"><title>${title}</title></circle>`;
+    html+=line([xy(0,p),xy(m,p)],'#b34628',1);
+    const all=[r.point,...r.key_points];
+    const marks=points.map(q=>({q,xy:xy(mr(q),q.p)})).sort((a,b)=>a.xy[1]-b.xy[1]);
+    let last=14;
+    marks.forEach(({q,xy:[x,y]},i)=>{
+      const name=q.name||'Resistance at Pu', color=q===selected?'#773fa0':'#147961';
+      const ty=Math.min(242-18*(marks.length-1-i),Math.max(last+18,y-10));
+      last=ty;
+      const left=x>252, tx=left?x-18:x+18;
+      html+=`<g role="button" tabindex="0" data-point="${all.indexOf(q)}" aria-label="${name}">
+        ${line([[x,y],[tx,ty]],color,1)}${dot([x,y],color,name)}
+        <text x="${tx+(left?-3:3)}" y="${ty+4}" text-anchor="${left?'end':'start'}" font-size="11" fill="${color}" paint-order="stroke" stroke="#f5f9fb" stroke-width="3">${name}</text></g>`;
+    });
+    el('bxCut').innerHTML=html+dot(xy(m,p),'#b34628','Demand');
+    for(const mark of el('bxCut').querySelectorAll('[data-point]')){
+      mark.onclick=()=>el('bxPoints').rows[+mark.dataset.point].querySelector('button').click();
+      mark.onkeydown=e=>{
+        if(e.key==='Enter'||e.key===' '){e.preventDefault();mark.onclick();}
+      };
+    }
+  }
+  function drawProfiles(q,r){
+    const g=detailGeometry,nx=Math.sin(q.angle),ny=Math.cos(q.angle);
+    const depth=(x,d)=>nx*x+ny*(d-g.cy)-q.edge;
+    const h=Math.max(...g.outline.map(([x,d])=>depth(x,d)));
+    const vertical=el('bxDepthMode').value==='vertical';
+    const steelDepth=vertical?g.h:h;
+    const projected=g.bars.map(b=>depth(b.x,b.d));
+    const positions=vertical?g.bars.map(b=>b.d):projected;
+    const deepest=Math.max(...positions);
+    const ids=positions.flatMap((v,i)=>Math.abs(v-deepest)<1e-6?[i+1]:[]);
+    el('bxDepthNote').textContent=(vertical?'Steel only: depth from the top. Strain and concrete still use depth normal to the NA.':'All three plots use distance from the extreme compression fibre perpendicular to the NA.')+
+      ` Lowest steel line: bar${ids.length===1?'':'s'} ${ids.join(', ')} · ${deepest.toFixed(2)} in of ${steelDepth.toFixed(2)} in to bar centre (${(steelDepth-deepest).toFixed(2)} in from far edge).`;
+    el('bxBarReadout').textContent='Select a numbered bar, stress line or table row to compare depths.';
+    const y=d=>36+198*d/h;
+    const maxE=Math.max(.003,.003*(h/q.c-1)), maxS=Math.max(r.fy,...q.fps.map(Math.abs));
+    const ex=e=>153+119*e/maxE, sx=f=>747+118*f/maxS;
+    let html=label(153,17,'Strain')+label(450,17,'Concrete block (ksi)')+label(747,17,vertical?'Steel (ksi) · vertical depth':'Steel (ksi) · normal to NA');
+    for(const d of [0,h]){
+      html+=line([[10,y(d)],[590,y(d)]],'#aac0cf',.8)+line([[630,y(d)],[875,y(d)]],'#aac0cf',.8)
+        +label(617,y(d)+4,d===0?'0':steelDepth.toFixed(2),'end');
+    }
+    for(const x of [153,520,747]) html+=line([[x,y(0)],[x,y(h)]],'#70899e',1);
+    const end=.003*(h/q.c-1);
+    html+=line([[ex(-.003),y(0)],[ex(end),y(h)]],'#166a8a',2)
+      +label(ex(-.003),30,'−0.003')+label(ex(end),250,end.toFixed(5))
+      +`<rect x="380" y="36" width="140" height="${y(Math.min(h,r.beta*q.c))-36}" fill="#83b6ce"/>`
+      +label(450,31,`−${r.stress.toFixed(2)}`)+label(450,266,`Projected section depth ${h.toFixed(2)} in · compression negative`);
+    if(q.c<=h){
+      html+=`<path d="M10 ${y(q.c)} H${vertical?580:890}" stroke="#773fa0" stroke-dasharray="5 4"/>`+label(310,y(q.c)-4,`NA ${q.c.toFixed(2)}`);
+      const corners=g.outline.map(([x,d])=>[x,d,depth(x,d)-q.c]);
+      const hits=[];
+      for(let i=0;i<corners.length;i++){
+        const [x,d,z]=corners[i],[u,v,w]=corners[(i+1)%corners.length];
+        if((z>0)!==(w>0)) hits.push([x+(u-x)*z/(z-w),d+(v-d)*z/(z-w)]);
+      }
+      hits.sort(([x,d],[u,v])=>(x-u)*ny-(d-v)*nx);
+      const path=hits.map(([x,d],i)=>`${i%2?'L':'M'}${x} ${d}`).join(' ');
+      el('bxZone').insertAdjacentHTML('beforeend',`<path d="${path}" stroke="#773fa0" stroke-width="${h/180}" stroke-dasharray=".5 .3" fill="none"/>`);
+    }
+    const totals=[q.p/q.phi,q.m3/q.phi,q.m2/q.phi], concrete=totals.slice();
+    el('bxForces').replaceChildren();
+    function forceRow(name,values){
+      const tr=el('bxForces').insertRow();
+      tr.insertCell().textContent=name;
+      for(const v of values) tr.insertCell().textContent=v.toFixed(3);
+    }
+    [...g.bars,...g.tendons].forEach(({x,d,size,area},i)=>{
+      const t=i-g.bars.length, f=t<0?q.stresses[i]:q.fps[t], pos=vertical?36+198*d/g.h:y(depth(x,d));
+      const force=f*(t<0?BARS[size].a:area), values=[force,force*(d-g.cy),force*x];
+      values.forEach((v,j)=>concrete[j]-=v);
+      forceRow(t<0?`Bar ${i+1}`:`Tendon ${t+1}`,values);
+      const color=t>=0?'#a66a13':f>0?'#b34628':'#103e65';
+      html+=`<g ${t<0?`data-bar="${i+1}"`:''}><title>${t<0?'Bar '+(i+1):'Group '+(t+1)}: ${f.toFixed(3)} ksi</title>`+
+        line([[747,pos],[sx(f),pos]],color,2)+`<circle cx="${sx(f)}" cy="${pos}" r="3" fill="${color}"/></g>`;
+    });
+    forceRow('Concrete (total less steel)',concrete);
+    forceRow('Nominal total',totals);
+    el('bxProfiles').innerHTML=html+label(747,250,`±${maxS.toFixed(1)} ksi`);
+    el('bxDepthMode').onchange=()=>showResult(r,rowLoad.p,rowLoad.m2,rowLoad.m3,q);
+  }
+  function pickBar(e){
+    const target=e.target.closest('[data-bar]');
+    if(!target) return;
+    const n=+target.dataset.bar;
+    for(const item of el('bxResult').querySelectorAll('[data-bar]')) item.classList.toggle('bx-picked',+item.dataset.bar===n);
+    const bar=detailBars[n-1], row=el('bxSteel').rows[n-1];
+    const mark=el('bxProfiles').querySelector(`[data-bar="${n}"]`);
+    if(mark) mark.parentNode.append(mark);
+    el('bxBarReadout').textContent=`Bar ${n} · x ${bar.x.toFixed(2)} in · vertical depth ${bar.d.toFixed(2)} in · normal depth ${row.dataset.projected} in · strain ${row.cells[4].textContent} · ${row.cells[5].textContent} ksi`;
+  }
+  for(const id of ['bxZone','bxProfiles','bxSteel']) el(id).onclick=pickBar;
+  function showResult(r,p,m2,m3,selected=r.point){
+    const service=mode.value==='service', seismic=mode.value==='sgs', nonlinear=mode.value==='nonlinear'||seismic;
+    const response=service||nonlinear, pt=response?r:selected;
+    el('bxCharacteristics').hidden=response;
+    el('bxDirections').hidden=response;
+    el('bxRotate').hidden=response;
+    el('bxLeft').closest('.bx-plots').hidden=service && r.ieff==null;
+    if(nonlinear){
+      const first=r.first, last=r.curve.at(-1);
+      const moment=v=>[1e6*v.curvature,v.moment], stiffness=v=>[1e6*v.curvature,v.ei/1e6];
+      el('bxLeftTitle').textContent=seismic?'Expected moment and SGS idealization':'Nominal moment vs projected curvature';
+      el('bxRightTitle').textContent='Secant stiffness vs projected curvature';
+      const ideal=r.ideal&&[[0,0],[1e6*r.ideal.ky,r.ideal.mp],[1e6*last.curvature,r.ideal.mp]];
+      plot('bxLeft',r.curve.map(moment),'Curvature increment (10⁻⁶/in)','Moment (kip-in)',null,null,first&&moment(first),ideal);
+      plot('bxRight',r.curve.slice(1).map(stiffness),'Curvature increment (10⁻⁶/in)','EI (10⁶ kip-in²)',null,null,first&&stiffness(first));
+      const yieldText=first?`First bar yield (red): ${first.moment.toFixed(1)} kip-in at ${first.curvature.toExponential(3)} /in | Ieff at yield ${(first.ei/r.ec).toFixed(1)} in⁴`:'No bar yield before the strain limit';
+      el('bxOutput').textContent=`${yieldText} | Sampled peak ${r.peak.moment.toFixed(1)} kip-in | ${r.end} limit: ${last.moment.toFixed(1)} kip-in at ${last.curvature.toExponential(3)} /in`;
+      const law=seismic?`SGS 3rd ed. expected materials, confined Mander core (purple outline), unconfined cover. f′ce ${r.materials.fc_used.toFixed(2)} ksi, f′cc ${r.materials.fcc.toFixed(2)} ksi, εcu ${r.materials.eps_cu.toFixed(5)}, fye ${r.materials.fy_used.toFixed(1)} ksi. Stops at core or reduced bar strain limit.`:
+        'Unconfined Hognestad concrete, no tensile concrete, nominal elastic–perfectly plastic steel. Stops at concrete strain 0.003 or absolute bar strain 0.05.';
+      const reference=r.fps?.length?'Bonded strands: preload calibrated to effective stresses at zero external load using nonlinear concrete. Also stops at strand yield or loss of tension. Curvature measured from P plus prestress at zero external moments.':'Curvature measured from P alone.';
+      el('bxNotes').textContent=`${law} ${reference} End Mx ${last.m3.toFixed(1)}, My ${last.m2.toFixed(1)} kip-in.`;
+      if(seismic) el('bxOutput').textContent+=r.ideal?
+        ` | Idealized (purple): Mp ${r.ideal.mp.toFixed(1)} kip-in, κy ${r.ideal.ky.toExponential(3)} /in, curvature ductility ${r.ideal.ductility.toFixed(2)}`:' | No post-yield idealization available.';
+    }else if(service){
+      let stiffness='Axial only: no directional stiffness';
+      if(r.ieff!=null){
+        el('bxLeftTitle').textContent='Moment vs projected curvature';
+        el('bxRightTitle').textContent='Secant stiffness vs moment';
+        plot('bxLeft',r.curve.map(v=>[1e6*v.curvature,v.moment]),'Curvature increment (10⁻⁶/in)','Moment (kip-in)');
+        plot('bxRight',r.curve.slice(1).map(v=>[v.moment,v.ei/1e6]),'Moment (kip-in)','EI (10⁶ kip-in²)');
+        stiffness=`Ieff ${r.ieff.toFixed(1)} in⁴ | EI ${(r.curve.at(-1).ei/1e6).toFixed(3)} million kip-in²`;
+      }
+      el('bxOutput').textContent=`${stiffness} | Concrete compression ${r.compression.toFixed(3)} ksi | Steel compression ${r.steel_compression.toFixed(2)} ksi | Steel tension ${r.tensile.toFixed(2)} ksi${r.bar?' (bar '+r.bar+')':''}`;
+      el('bxNotes').textContent=`Elastic cracked section, no concrete tension. Curvature at P alone subtracted for EI. Final κx = ${r.k3.toExponential(4)}, κy = ${r.k2.toExponential(4)} /in. Gross peak signed stress ${r.gross_peak.toFixed(4)} ksi at x ${r.peak_x.toFixed(2)}, depth ${r.peak_depth.toFixed(2)} in; 0.8fr = ${r.threshold.toFixed(4)} ksi. 5.6.7: ${bxScreen(r)}. 0.60fy = ${r.steel_limit.toFixed(2)} ksi. Spacing not checked.`;
+    }else{
+      el('bxLeftTitle').textContent=`My–Mx slice at P = ${p} kip`;
+      el('bxRightTitle').textContent='Factored P–Mx–My surface';
+      plot('bxLeft',r.contour,'My (kip-in)','Mx (kip-in)',[m2,m3],r.point);
+      el('bxFacePlane').hidden=!pt;
+      el('bxPlaneNote').textContent=pt?`Blue plane: ${ (Math.atan2(m2,m3)*180/Math.PI).toFixed(2) }° from +Mx toward +My. Green: P–M curve on the loaded side. Blue ring: Pu.`:'';
+      el('bxAngle').oninput=()=>surface(r,p,m2,m3,pt);
+      el('bxFacePlane').onclick=()=>{
+        el('bxAngle').value=planeView(m2,m3);
+        el('bxAngle').oninput();
+      };
+      el('bxAngle').oninput();
+      const cap=r.point;
+      el('bxOutput').textContent=cap?`At Pu: Mr ${Math.hypot(cap.m3,cap.m2).toFixed(1)} kip-in | Flexural D/C ${r.dc.toFixed(4)} ${r.dc>1?'— exceeds resistance':''} | Mrx ${cap.m3.toFixed(1)}, Mry ${cap.m2.toFixed(1)} kip-in | φ ${cap.phi.toFixed(3)} | c ${cap.c.toFixed(3)} in | εt ${cap.et.toFixed(5)}`:r.message;
+      const basis=r.block_basis==='net'?'Net of bars (sensitivity)':'Gross (legacy)';
+      el('bxNotes').textContent=`Red: demand. Green: factored resistance at P. Whitney block: ${basis}, ${r.stress.toFixed(3)} ksi, β1 ${r.beta.toFixed(3)}, fy ${r.fy.toFixed(1)} ksi, εcu 0.003. `+
+        (pt&&r.block_basis==='net'?`Displaced area ${pt.displaced.toFixed(3)} in². `:'')+
+        (pt?`Strain increases ${pt.degrees.toFixed(2)}° from downward toward the right. D/C uses the moment ray, not the neutral-axis angle.`:'');
+    }
+    el('bxDetails').hidden=el('bxSectionDetails').hidden=!pt;
+    el('bxCutPanel').hidden=response;
+    el('bxZoneTitle').textContent=nonlinear?'Compression at curve end':service?'Service compression zone':'Compression zone at resistance';
+    if(pt){
+      sectionDiagram(pt);
+      if(!response){
+        drawCut(r,p,Math.hypot(m2,m3),pt);
+        drawProfiles(pt,r);
+        drawDirections(pt,m2,m3);
+        const [tipMy,tipMx]=r.surface.at(-1)[1][0];
+        const g=detailGeometry;
+        el('bxLimits').textContent=`Gross area ${g.area.toFixed(2)} in² · Ix ${g.ix.toFixed(1)}, Iy ${g.iy.toFixed(1)} in⁴ · As ${g.steel.toFixed(2)} in². Axial compression limit ${r.pmin.toFixed(2)} kip. All-steel tension endpoint: Pr ${r.pmax.toFixed(2)} kip, Mrx ${tipMx.toFixed(2)}, Mry ${tipMy.toFixed(2)} kip-in. This endpoint need not lie in the selected plane.`;
+        const angle=q=>(180-q.degrees%180)%180;
+        el('bxZoneTitle').textContent=`${pt.name||'Resistance at Pu'} · NA ${angle(pt).toFixed(2)}° clockwise from +x`;
+        el('bxStateTitle').textContent=`${pt.name||'Resistance at Pu'} · nominal strain and stress${pt.outside_cap?' · outside compression cap, not usable resistance':''}`;
+        el('bxPoints').replaceChildren();
+        for(const [i,q] of [r.point,...r.key_points].entries()){
+          const tr=el('bxPoints').insertRow(), first=tr.insertCell();
+          if(q.error){
+            first.textContent=q.name;
+            const reason=tr.insertCell();
+            reason.colSpan=10;
+            reason.textContent=q.error;
+            continue;
+          }
+          const btn=document.createElement('button');
+          btn.textContent=(q.name||'Resistance at Pu')+(q.outside_cap?' (outside cap)':'');
+          btn.setAttribute('aria-pressed',String(q===pt));
+          btn.onclick=()=>showResult(r,p,m2,m3,q);
+          first.append(btn);
+          const working=document.createElement('button');
+          working.textContent='Hand calculation';
+          working.onclick=()=>{
+            const panel=el('bxWorking');
+            const open=q!==pt||!panel.open;
+            if(q!==pt) showResult(r,p,m2,m3,q);
+            panel.open=open;
+            if(open) panel.scrollIntoView({block:'nearest'});
+          };
+          tr.insertCell().append(working);
+          if(q===pt){
+            el('bxWorkingTitle').textContent=`Hand calculation · ${btn.textContent}`;
+            el('bxWorkingSteps').textContent=r.calculations[i];
+            el('bxWorkingSteps').scrollTop=0;
+          }
+          const mr=Math.hypot(q.m2,q.m3);
+          for(const v of [q.p.toFixed(2),mr.toFixed(2),q.phi.toFixed(3),q.c.toFixed(3),(r.beta*q.c).toFixed(3),q.et.toFixed(6),angle(q).toFixed(2)+'°',(q.p/q.phi).toFixed(2),(mr/q.phi).toFixed(2)]) tr.insertCell().textContent=v;
+        }
+      }
+    }
+    el('bxBarLabel').textContent=nonlinear?'Bar strains and stresses at curve end':service?'Service bar strains and stresses':'Bar strains and stresses at nominal resistance (not demand)';
+    el('bxSteel').replaceChildren();
+    el('bxPTResults').hidden=!pt?.fps?.length;
+    el('bxPTValues').replaceChildren();
+    el('bxPTState').textContent=nonlinear?'At curve end':service?'At service':'At nominal resistance';
+    if(pt?.fps?.length) detailGeometry.tendons.forEach((t,i)=>{
+      const row=el('bxPTValues').insertRow();
+      for(const v of [i+1,t.n,t.fpe.toFixed(2),pt.initial[i].toFixed(2),pt.fps[i].toFixed(2)]) row.insertCell().textContent=v;
+    });
+    if(pt) detailBars.forEach((bar,i)=>{
+      const row=el('bxSteel').insertRow();
+      row.dataset.bar=i+1;
+      if(!response) row.dataset.projected=(Math.sin(pt.angle)*bar.x+Math.cos(pt.angle)*(bar.d-detailGeometry.cy)-pt.edge).toFixed(2);
+      for(const value of [i+1,'#'+bar.size,bar.x.toFixed(3),bar.d.toFixed(3),pt.strains[i].toFixed(6),pt.stresses[i].toFixed(3)]) row.insertCell().textContent=value;
+    });
+    el('bxResult').hidden=false;
+  }
+  el('bxRun').onclick=async()=>{
+    invalidate();
+    const current=calculation;
+    el('bxRun').disabled=true;
+    el('bxError').textContent='Solving section equilibrium...';
+    try{
+      const {p:pu,m2,m3}=rowLoad;
+      const params=mode.value==='extreme'?extremeInputs(detailInputs):detailInputs;
+      const data={inputs:{...params,closedTieConfirmed:el('bxClosed').checked},bars:detailBars,mode:mode.value,pu,m2,m3};
+      if(!detailGeometry){
+        const g=JSON.parse(await window.pywebview.api.preview_geometry(JSON.stringify(data)));
+        if(current!==calculation) return;
+        if(g.error||g.issues.length) throw new Error(g.error||g.issues[0]);
+        detailGeometry=g;
+      }
+      const r=JSON.parse(await window.pywebview.api.biaxial_interaction(JSON.stringify(data)));
+      if(current!==calculation) return;
+      if(r.error) throw new Error(r.error);
+      el('bxError').textContent='';
+      showResult(r,pu,m2,m3);
+    }catch(e){
+      if(current===calculation) el('bxError').textContent=e.message;
+    }finally{
+      if(current===calculation) el('bxRun').disabled=false;
+    }
+  };
+  function addBar(bar){
+    const row=body.insertRow();
+    row.insertCell().textContent=row.sectionRowIndex+1;
+    const size=document.createElement('select');
+    for(const n of Object.keys(BARS)) size.add(new Option('#'+n,n));
+    size.value=bar.size;
+    row.insertCell().append(size);
+    for(const key of ['x','d']){
+      const field=document.createElement('input');
+      field.type='number'; field.step='any'; field.value=bar[key]??'';
+      field.setAttribute('aria-label',key==='x'?'x (in)':'Depth (in)');
+      row.insertCell().append(field);
+    }
+    const remove=document.createElement('button');
+    remove.textContent='Remove';
+    remove.onclick=()=>{
+      row.remove();
+      Array.from(body.rows).forEach((r,i)=>r.cells[0].textContent=i+1);
+      preview();
+    };
+    row.insertCell().append(remove);
+  }
+  function addTendon(group){
+    const row=tendons.insertRow();
+    for(const key of ['n','x','d','fpe','fpi']){
+      const f=document.createElement('input');
+      f.disabled=key==='fpi' && inputs.sectionClass!=='PP';
+      f.type='number';
+      f.step=key==='n'?'1':'any';
+      f.value=group[key]??'';
+      f.setAttribute('aria-label',`Tendon ${key}`);
+      row.insertCell().append(f);
+    }
+    const remove=document.createElement('button');
+    remove.textContent='Remove';
+    remove.onclick=()=>{row.remove();manualGroups();};
+    row.insertCell().append(remove);
+  }
+  function manualGroups(){
+    snapshot=null;
+    el('bxStationInfo').textContent='';
+    el('bxDetach').hidden=true;
+    preview();
+  }
+  tendons.oninput=manualGroups;
+  el('bxDetach').onclick=manualGroups;
+  el('bxAddTendon').onclick=()=>{addTendon({x:0});manualGroups();};
+  el('bxImport').onclick=()=>preview(false,true);
+  el('bxStation').oninput=()=>preview();
+  el('bxBonded').onchange=()=>preview();
+  function draw(g,svg=el('layoutSketch')){
+    const pad=Math.max(g.b,g.h)*.08, x=-g.b/2;
+    svg.setAttribute('viewBox',`${x-pad} ${-pad} ${g.b+2*pad} ${g.h+2*pad}`);
+    svg.innerHTML=`<polygon points="${g.outline.map(p=>p.join(',')).join(' ')}" fill="#dce5ec" stroke="#47637a" stroke-width="${pad/18}"/>`
+      +axes(g,pad)
+      +tendonDrawing(g)
+      +g.bars.map((bar,i)=>`<circle cx="${bar.x}" cy="${bar.d}" r="${BARS[bar.size].d/2}" fill="#176d57"><title>Bar ${i+1}, #${bar.size}</title></circle>`).join('');
+    if(svg!==el('layoutSketch')) return;
+    el('layoutSummary').innerHTML=`<b>${g.bars.length} bars &middot; As ${g.steel.toFixed(2)} in&sup2;</b><br>
+      Ag ${g.area.toFixed(2)} in&sup2; &middot; Centroid depth ${g.cy.toFixed(3)} in<br>
+      Ix ${g.ix.toFixed(1)} in<sup>4</sup> &middot; Iy ${g.iy.toFixed(1)} in<sup>4</sup>`;
+  }
+  let sketchRevision=0;
+  window.drawFlexureLayout=async()=>{
+    const token=++sketchRevision;
+    const active=supportsCoordinates() && bxFullLayout();
+    const svg=el('bxFaceSketch'), summary=el('bxFaceSummary');
+    el('bxActiveSketch').hidden=!active;
+    el('xsecCanvas').hidden=active;
+    svg.replaceChildren();
+    summary.textContent='';
+    if(!active || !window.pywebview?.api) return;
+    try{
+      const state=sections[activeSection];
+      const inputs=bxFaceInputs(gatherInputs(),state,true);
+      inputs.biaxialTendons=state.biaxialTendons??[];
+      const bars=el('bxLayoutSource').value==='coordinates'?state.barLayout:null;
+      const g=JSON.parse(await window.pywebview.api.preview_geometry(JSON.stringify({inputs,bars})));
+      if(token!==sketchRevision) return;
+      if(g.error) throw new Error(g.error);
+      draw(g,svg);
+      summary.textContent=`${g.bars.length} bars · As ${g.steel.toFixed(2)} in². ${g.issues.join(' ')}`;
+    }catch(e){if(token===sketchRevision) summary.textContent=e.message;}
+  };
+  async function preview(generate=false,importStation=false){
+    const current=++revision;
+    apply.disabled=true;
+    el('layoutIssues').textContent='';
+    el('layoutSketch').replaceChildren();
+    el('layoutSummary').textContent='Checking geometry...';
+    try{
+      const bars=generate?null:Array.from(body.rows,r=>{
+        const [x,d]=r.querySelectorAll('input');
+        return {size:Number(r.querySelector('select').value),x:x.valueAsNumber,d:d.valueAsNumber};
+      });
+      inputs.biaxialTendons=Array.from(tendons.rows,row=>{
+        const [n,x,d,fpe,fpi]=Array.from(row.querySelectorAll('input'),f=>f.valueAsNumber);
+        return {n,x,d,fpe,fpi:Number.isFinite(fpi)&&inputs.sectionClass==='PP'?fpi:null};
+      });
+      if(importStation){
+        const {losses,key}=bxStationSource(inputs);
+        const station=el('bxStation').valueAsNumber;
+        const request={inputs:{...inputs,pt_profile:null,pt_loss_summary:null},bars,losses,station};
+        const result=JSON.parse(await window.pywebview.api.biaxial_station(JSON.stringify(request)));
+        if(current!==revision || !dialog.open) return;
+        if(result.error) throw new Error(result.error);
+        snapshot={...result,key};
+        tendons.replaceChildren();
+        result.groups.forEach(addTendon);
+        el('bxBonded').checked=false;
+        return preview();
+      }
+      el('bxDetach').hidden=!snapshot;
+      el('bxStationInfo').textContent=bxStationNote(snapshot);
+      if(snapshot && (snapshot.station!==el('bxStation').valueAsNumber || snapshot.key!==bxStationSource(inputs).key)){
+        throw new Error('PT station or source changed. Recalculate the snapshot or keep manual values.');
+      }
+      const draft=generate&&inputs.nStrands?{...inputs,biaxialTendons:[]}:inputs;
+      const g=JSON.parse(await window.pywebview.api.preview_geometry(JSON.stringify({inputs:draft,bars})));
+      if(current!==revision || !dialog.open) return;
+      if(g.error) throw new Error(g.error);
+      if(generate){
+        body.replaceChildren();
+        g.bars.forEach(addBar);
+        if(inputs.nStrands) return preview();
+      }
+      draw(g);
+      if(inputs.nStrands && !el('bxBonded').checked) g.issues.push('Confirm bond and effective stress reference.');
+      el('layoutIssues').textContent=g.issues.join(' ');
+      validated=g.bars;
+      apply.disabled=!!g.issues.length;
+    }catch(e){
+      if(current!==revision) return;
+      el('layoutSummary').textContent='';
+      el('layoutIssues').textContent=e.message;
+    }
+  }
+  body.oninput=()=>preview();
+  el('layoutGenerate').onclick=()=>{
+    if(!body.rows.length || confirm('Replace the draft coordinates with the current reinforcement rows?')) preview(true);
+  };
+  el('layoutAdd').onclick=()=>{
+    addBar({size:7});
+    body.lastElementChild.querySelector('input').focus();
+    preview();
+  };
+  apply.onclick=()=>{
+    if(apply.hidden) return;
+    sections[activeSection].barLayout=validated;
+    el('bxLayoutSource').value='coordinates';
+    sections[activeSection].biaxialTendons=inputs.biaxialTendons;
+    sections[activeSection].biaxialStation=snapshot;
+    bxShowStation(snapshot);
+    window.bxCaseTable.invalidate();
+    window.bxCaseTable.refresh();
+    markDirty();
+    dialog.close();
+    runAllCalculations();
+  };
+  return ()=>{
+    if(!window.pywebview?.api?.preview_geometry){alert('Use the Biaxial Preview desktop launcher.');return;}
+    try{
+      inputs=gatherInputs();
+      if(inputs.memberType!=='BEAM'||inputs.secType==='CIRCULAR'||(inputs.sectionClass==='NP')!==(!inputs.nStrands)){
+        alert('Select a rectangular or I-section beam. Match the section class to the strand count.');return;
+      }
+      if(inputs.nStrands && !(inputs.strand_area>0)){
+        alert('Enter the area per strand in the prestressing inputs before opening the 2D layout.');return;
+      }
+      bxFaceInputs(inputs,sections[activeSection],true);
+      const saved=el('bxLayoutSource').value==='coordinates'?sections[activeSection].barLayout:null;
+      const groups=sections[activeSection].biaxialTendons;
+      snapshot=inputs.sectionClass==='CIP_PT'?sections[activeSection].biaxialStation:null;
+      el('bxStationPanel').hidden=inputs.sectionClass!=='CIP_PT';
+      el('bxStation').value=snapshot?.station??'';
+      tendons.replaceChildren();
+      el('bxPT').hidden=!inputs.nStrands;
+      el('bxBonded').checked=!!groups?.length && !!inputs.nStrands && (!sections[activeSection].biaxialStation || !!snapshot);
+      if(inputs.nStrands){
+        el('bxPTInfo').textContent=`Allocate ${inputs.nStrands} strands of ${inputs.strand_area} in² each. Orange circles show group envelopes.`;
+        if(groups?.length) groups.forEach(addTendon);
+        else addTendon({n:inputs.nStrands,x:0,d:inputs.dp||null,fpe:inputs.fpe||null});
+      }
+      el('layoutTitle').textContent='Bar coordinates - '+activeSection;
+      body.replaceChildren();
+      if(saved) saved.forEach(addBar);
+      dialog.showModal();
+      preview(!saved);
+    }catch(e){alert('Cannot open layout: '+e.message);}
+  };
+})();
+function bxScreen(r){
+  if(!r.crack_applies) return 'Below or at trigger';
+  return r.tensile>r.steel_limit?'Above 0.60fy; review spacing':'Review spacing';
+}
+function bxOuterRows(bars){
+  const depths=bars.map(b=>b.d);
+  const lo=Math.min(...depths),hi=Math.max(...depths);
+  return {top:bars.filter(b=>b.d===lo),bottom:bars.filter(b=>b.d===hi),
+    interior:bars.filter(b=>b.d>lo && b.d<hi)};
+}
+function bxFaceTrials(bars,settings){
+  const {top,bottom,interior}=bxOuterRows(bars);
+  if(top.length<2 || bottom.length<2 || top[0].d===bottom[0].d)
+    throw new Error('Provide two distinct outer rows with at least two bars each.');
+  function options(row,range){
+    const [first,last]=range;
+    if(!Number.isInteger(first)||!Number.isInteger(last)||first<2||last<first)
+      throw new Error('Enter increasing whole-number count ranges, minimum two bars per face.');
+    const xs=row.map(b=>b.x), left=Math.min(...xs), width=Math.max(...xs)-left;
+    const choices=[];
+    for(let size=settings.min;size<=settings.max;size++){
+      const db=BARS[size].d;
+      const pitch=db+Math.max(settings.clear,1.5,1.5*settings.ag,1.5*db);
+      const limit=Math.min(last,1+Math.floor((width+1e-8)/pitch));
+      for(let n=first;n<=limit;n++){
+        choices.push({size,n,area:n*BARS[size].a,
+          bars:Array.from({length:n},(_,i)=>({size,d:row[0].d,x:left+width*i/(n-1)}))});
+      }
+    }
+    return choices;
+  }
+  const upper=options(top,settings.top),lower=options(bottom,settings.bottom);
+  const fixed=interior.reduce((a,b)=>a+BARS[b.size].a,0);
+  const trials=[];
+  for(const t of upper) for(const b of lower){
+    const area=Math.round(100*(fixed+t.area+b.area))/100;
+    if(area+1e-9>=settings.floor) trials.push({t,b,area});
+  }
+  trials.sort((a,b)=>a.area-b.area || (a.t.n+a.b.n)-(b.t.n+b.b.n));
+  return trials.map(({t,b,area})=>({area,label:`Top ${t.n} × #${t.size}, bottom ${b.n} × #${b.size}`,
+    layout:()=>[...t.bars,...interior,...b.bars]}));
+}
+function bxBarConstraint(bars,area,settings){
+  if(area+1e-9<settings.floor) return 'Below minimum As';
+  for(let i=0;i<bars.length;i++){
+    const a=bars[i], da=BARS[a.size].d;
+    if((!settings.faces || a.d===settings.topDepth || a.d===settings.bottomDepth) &&
+       (a.size<settings.min || a.size>settings.max)) return 'Outside size range';
+    for(let j=0;j<i;j++){
+      const b=bars[j], db=BARS[b.size].d;
+      const clear=Math.hypot(a.x-b.x,a.d-b.d)-(da+db)/2;
+      const required=Math.max(settings.clear,1.5,1.5*settings.ag,1.5*da,1.5*db);
+      if(clear+1e-8<required) return `Bars ${j+1}, ${i+1}: clear ${clear.toFixed(3)} < ${required.toFixed(3)} in`;
+    }
+  }
+  return '';
+}
+function bxTrialScreen(rows,results,target){
+  const {maxima,unrated,reviews}=bxSummary(rows,results);
+  const issues=[];
+  if(unrated.length){
+    const i=unrated[0];
+    issues.push(`${unrated.length} unrated; #${i+1}: ${results[i].error}`);
+  }
+  if(!maxima.strength && !maxima.extreme) issues.push('No rated flexure');
+  if(maxima.strength?.dc>target || maxima.extreme?.dc>target) issues.push('Over flexural target');
+  if(maxima.pt?.dc>1) issues.push('PT stress NG');
+  const high=reviews.find(i=>results[i].tensile>results[i].steel_limit);
+  if(high!==undefined) issues.push(`#${high+1} above 0.60fy`);
+  return {maxima,issues,reviews};
+}
+window.bxCaseTable=(()=>{
+  const el=id=>document.getElementById(id);
+  for(const side of ['left','right']){
+    const sizes=el(side+'_bar');
+    sizes.innerHTML=el('bot_bar').innerHTML;
+    sizes.value='5';
+  }
+  const body=el('bxCaseBody'), status=el('bxCaseStatus'), run=el('bxCheckCases');
+  const opt=el('bxOpt'), search=el('bxSearch'), accept=el('bxOptApply'), message=el('bxOptStatus');
+  let trialRevision=0, proposal=null;
+  let revision=0;
+  function resetFlex(cell){
+    cell.textContent='—';
+    cell.title='';
+    cell.classList.remove('dc-na','dc-pass','dc-fail','dc-ok','dc-warn');
+    cell.style.background='';
+    delete cell.dataset.directional;
+  }
+  function invalidate(){
+    invalidateProjectSummary();
+    window.bxResetDetail();
+    if(opt.open) opt.close();
+    revision++;
+    run.disabled=false;
+    el('bxPrint').disabled=el('bxReportPanel').hidden=true;
+    el('bxReport').replaceChildren();
+    status.textContent='';
+    el('demandTable').querySelectorAll('[data-directional]').forEach(cell=>{
+      resetFlex(cell);
+      if(cell.classList.contains('bx-rating')) cell.innerHTML='<span></span> <button class="demand-btn" hidden>Details</button>';
+    });
+    for(const cell of el('demandTable').querySelectorAll('.bx-rating')){
+      const text=cell.querySelector('span');
+      text.textContent='';
+      text.style.color='';
+      text.title='';
+      cell.style.background='';
+      if(cell.querySelector('button')) cell.querySelector('button').hidden=true;
+    }
+    for(const tr of body.rows) tr.querySelector('.bx-extra').textContent='';
+  }
+  const tabFor=mode=>['strength','extreme'].includes(mode)?mode:'service';
+  const number=(field,kind)=>Number.isFinite(field.valueAsNumber)?toEngine(field.valueAsNumber,kind):null;
+  function read(tr){
+    const [name,station,p,mx,my]=tr.querySelectorAll('input');
+    const text=station.value.trim();
+    const x=!text?null:Number.isFinite(Number(text))?Number(text):text;
+    return {name:name.value,mode:tr.querySelector('select').value,station:x,
+      p:number(p,'force'),m3:mx.value===''&&!mx.validity.badInput?0:number(mx,'moment'),
+      m2:my.value===''&&!my.validity.badInput?0:number(my,'moment')};
+  }
+  // Keep the solver and saved project convention: M3 = Mx, M2 = My.
+  function entries(){
+    const out=Array.from(body.rows,tr=>({tr,row:read(tr),cell:tr.querySelector('.bx-rating'),
+      dc:tr.querySelector('.bx-dc'),flex:tr.querySelector('.bx-status')}));
+    if(!supportsCoordinates()) return out;
+    for(let i=1;i<=demandRowCount;i++){
+      const tr=el('dr_'+i);
+      if(!tr) continue;
+      const input=k=>tr.querySelector('.dr-'+k);
+      for(const [mode,axial,moment] of [['strength','Pu','Mu'],['extreme','PuE','MuE'],['service','Ps','Ms']]){
+        const my=input('My-'+mode);
+        if(mode==='service' ? !my.value && !my.validity.badInput && !+input(moment).value && !+input(axial).value : !bxDirectional(tr,mode)) continue;
+        const x=number(input('x'),'length');
+        const station=el('sectionClass').value==='CIP_PT' && x!=null?x/12:null;
+        const component=(f,kind)=>f.validity.badInput?null:number(f,kind)??0;
+        const row={sourceRow:i,name:`Row ${i} · ${mode}`,mode,station,myBlank:!my.value,
+          p:component(input(axial),'force'),m3:component(input(moment),'moment'),m2:component(my,'moment')};
+        if(mode==='service') out.push({tr,row,cell:tr.querySelector('.bx-rating')});
+        else{
+          const pre=mode==='extreme'?'x':'';
+          out.push({tr,row,cell:el(`cap_${pre}Mr_${i}`),dc:el(`dc_${pre}M_${i}`),flex:el(`st_${pre}flex_${i}`)});
+        }
+      }
+    }
+    return out;
+  }
+  const cases=()=>entries().map(item=>item.row);
+  function refresh(){
+    const available=supportsCoordinates();
+    el('bxCases').hidden=body.hidden=el('bxCoordinatesEntry').hidden=el('bxAxisNote').hidden=!available;
+    el('bxPTLimits').hidden=el('sectionClass').value==='NP';
+    const count=sections[activeSection]?.barLayout?.length;
+    const manual=el('bxLayoutSource').value==='coordinates';
+    el('bxLayoutSource').querySelector('[value=coordinates]').disabled=!count;
+    el('bxSideBars').hidden=!available||manual;
+    el('bxLayoutState').textContent=manual?`${count} bars applied`:'';
+    const columns=Array.from(el('demandThead').rows[0]?.cells??[]).reduce((n,c)=>n+c.colSpan,0);
+    for(const tr of body.rows){
+      tr.hidden=tabFor(tr.querySelector('select').value)!==demandSubtab;
+      if(tr.hidden) continue;
+      const svc=demandSubtab==='service';
+      const gap=tr.querySelector('.bx-before');
+      gap.hidden=svc && el('sectionClass').value==='NP';
+      gap.colSpan=svc?1:demandSubtab==='strength'?3:2;
+      for(const td of tr.querySelectorAll('.bx-methods,.bx-dc,.bx-status')) td.hidden=svc;
+      const methods=2*capacityMethods.filter(m=>getDemandShearFlags()['m'+m.k]).length;
+      tr.querySelector('.bx-methods').hidden=svc||!methods;
+      tr.querySelector('.bx-methods').colSpan=Math.max(1,methods);
+      const used=Array.from(tr.cells).filter(c=>!c.hidden&&!c.classList.contains('bx-extra')).reduce((s,c)=>s+c.colSpan,0);
+      tr.querySelector('.bx-extra').colSpan=Math.max(1,columns-used);
+    }
+  }
+  function focusRow(i){
+    const item=entries()[i];
+    switchDemandSubtab(tabFor(item.row.mode));
+    return item.tr;
+  }
+  function convertUnits(prev){
+    for(const tr of body.rows){
+      const fields=tr.querySelectorAll('input');
+      ['force','moment','moment'].forEach((kind,i)=>{
+        const f=fields[i+2];
+        if(f.value!=='') f.value=fromEngine(f.valueAsNumber/unitFactor(kind,prev),kind);
+      });
+    }
+  }
+  function changed(){
+    invalidate();
+    refresh();
+    markDirty();
+  }
+  function add(row={}){
+    const tr=body.insertRow();
+    tr.innerHTML=`<td>2D</td><td colspan="4"><input type="text" aria-label="Case name" style="width:85px">
+      <select aria-label="Limit state"><option value="strength">Strength</option><option value="extreme">Extreme</option><option value="service">Service</option>
+        <option value="temporary">PP transfer</option><option value="service_I_sust">PT I permanent</option>
+        <option value="service_I_full">PT I total</option><option value="service_III">PT III tension</option></select>
+      <input type="text" inputmode="decimal" aria-label="Station (ft)" placeholder="Station ft" style="width:76px">
+      <button class="demand-btn danger">Remove</button></td>
+      ${['P','Mx','My'].map(key=>`<td><input type="number" step="any" aria-label="${key}"></td>`).join('')}
+      <td class="bx-before"></td><td class="bx-rating"><span></span> <button class="demand-btn" hidden>Details</button></td>
+      <td class="bx-methods"></td><td class="bx-dc"></td><td class="bx-extra"></td><td class="bx-status"></td><td colspan="2"></td>`;
+    const [name,station,p,mx,my]=tr.querySelectorAll('input');
+    name.value=row.name??`Case ${body.rows.length}`;
+    tr.querySelector('select').value=row.mode??demandSubtab;
+    station.value=row.station??'';
+    p.value=row.p==null?'':fromEngine(row.p,'force');
+    mx.value=row.m3==null?'':fromEngine(row.m3,'moment');
+    my.value=row.m2==null?'':fromEngine(row.m2,'moment');
+    const remove=tr.querySelector('button');
+    const select=tr.querySelector('select');
+    select.onchange=()=>switchDemandSubtab(tabFor(select.value));
+    remove.onclick=()=>{tr.remove();changed();};
+    station.onpaste=p.onpaste=event=>{
+      const text=event.clipboardData.getData('text/plain');
+      if(!text.includes('\t')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const withStation=event.currentTarget===station;
+      const rows=text.replace(/[\r\n]+$/,'').split(/\r?\n/).map(line=>line.split('\t'));
+      if(rows.some(r=>r.length!==(withStation?4:3)||r.some((x,j)=>x.trim()?!Number.isFinite(Number(x)):!(withStation&&j===0)))){
+        status.textContent=withStation?'Paste station, P, Mx, My without headings.':'Paste P, Mx, My without headings.';
+        return;
+      }
+      const visible=Array.from(body.rows).filter(r=>!r.hidden);
+      const index=visible.indexOf(tr);
+      rows.forEach((values,i)=>{
+        if(!visible[index+i]){add({mode:read(tr).mode});visible.push(body.lastElementChild);}
+        const fields=visible[index+i].querySelectorAll('input');
+        values.forEach((x,j)=>fields[j+(withStation?1:2)].value=x.trim()?Number(x):'');
+      });
+      changed();
+    };
+  }
+  function limits(){
+    return {fci:el('bxFci').value,phi_w:el('bxPhiW').value,exposure:el('bxExposure').value};
+  }
+  function resetTrials(){
+    trialRevision++;
+    proposal=null;
+    accept.disabled=true;
+    search.disabled=false;
+    message.textContent='';
+    el('bxTrials').replaceChildren();
+    el('bxCoordinates').hidden=true;
+    el('bxCoordinates').open=false;
+    el('bxFaceOptions').hidden=el('bxSearchMode').value!=='faces';
+  }
+  function optSettings(){
+    return {min:Number(el('optMinFlexBar').value),max:Number(el('optMaxFlexBar').value),
+      faces:el('bxSearchMode').value==='faces',
+      top:[el('bxTopMin').valueAsNumber,el('bxTopMax').valueAsNumber],
+      bottom:[el('bxBottomMin').valueAsNumber,el('bxBottomMax').valueAsNumber],
+      clear:el('optMinSpacing').valueAsNumber,target:el('bxTarget').valueAsNumber,floor:el('bxFloor').valueAsNumber};
+  }
+  function optPayload(){
+    return bxCasePayload(sections[activeSection],cases(),true).payload;
+  }
+  el('bxOptimize').onclick=()=>{
+    const bars=el('bxLayoutSource').value==='coordinates' && sections[activeSection]?.barLayout;
+    if(!bars?.length || !cases().some(r=>['strength','extreme'].includes(r.mode))){
+      status.textContent='Apply face bars as coordinates before sizing, and enter at least one Strength or Extreme case.';
+      return;
+    }
+    el('bxSearchMode').value='fixed';
+    const faces=bxOuterRows(bars);
+    for(const side of ['Top','Bottom']){
+      const n=faces[side.toLowerCase()].length;
+      el('bx'+side+'Min').value=Math.max(2,n-1);
+      el('bx'+side+'Max').value=Math.max(2,n+1);
+    }
+    resetTrials();
+    el('bxFloor').value='';
+    const {min,max,clear}=optSettings();
+    el('bxOptLayout').textContent=`${activeSection} · ${bars.length} bars · ${cases().length} cases · #${min} to #${max} · minimum clear ${clear} in`;
+    opt.showModal();
+  };
+  opt.oninput=e=>{e.stopPropagation();resetTrials();};
+  opt.onchange=e=>{e.stopPropagation();resetTrials();};
+  el('bxOptCancel').onclick=()=>opt.close();
+  search.onclick=async()=>{
+    resetTrials();
+    const token=trialRevision, section=activeSection;
+    const current=()=>opt.open && token===trialRevision && section===activeSection;
+    search.disabled=true;
+    try{
+      const settings=optSettings();
+      const {min,max,clear,target,floor}=settings;
+      if(!(target>0 && target<=1 && floor>=0)) throw new Error('Enter a target above 0 through 1 and a nonnegative minimum area.');
+      if(!(min>=4 && max<=11 && min<=max && clear>=1)) throw new Error('Check bar range and clear spacing in Project Summary.');
+      const payload=optPayload();
+      const {bars,rows,strength}=payload;
+      if(!(strength.ag>0)) throw new Error('Enter a positive aggregate size.');
+      const signature=JSON.stringify([payload,settings]);
+      settings.ag=strength.ag;
+      const faces=bxOuterRows(bars);
+      settings.topDepth=faces.top[0].d;
+      settings.bottomDepth=faces.bottom[0].d;
+      const areaOf=list=>list.reduce((sum,b)=>sum+BARS[b.size].a,0);
+      const original=areaOf(bars);
+      const trials=settings.faces?bxFaceTrials(bars,settings):Array.from({length:max-min+1},(_,i)=>{
+        const size=min+i;
+        return {area:bars.length*BARS[size].a,label:`${bars.length} × #${size}`,layout:()=>bars.map(b=>({...b,size}))};
+      });
+      async function evaluate(label,layout){
+        const area=areaOf(layout);
+        message.textContent=`Checking ${label} against ${rows.length} cases…`;
+        const tr=el('bxTrials').insertRow();
+        const cells=Array.from({length:6},()=>tr.insertCell());
+        cells[0].textContent=label;
+        cells[1].textContent=area.toFixed(2);
+        let constraint=bxBarConstraint(layout,area,settings);
+        if(layout===bars && settings.faces && ['top','bottom'].some(side=>
+          faces[side].length<settings[side][0] || faces[side].length>settings[side][1])) constraint='Outside face count range';
+        if(constraint && layout!==bars){cells[5].textContent=constraint;return false;}
+        const geometry=JSON.parse(await window.pywebview.api.preview_geometry(JSON.stringify({inputs:strength,bars:layout})));
+        if(!current()) return false;
+        if(geometry.error) throw new Error(geometry.error);
+        if(geometry.issues.length){cells[5].textContent=geometry.issues[0];return false;}
+        const results=await bxEvaluate({...payload,bars:layout});
+        if(!current()) return false;
+        const {maxima,issues,reviews}=bxTrialScreen(rows,results,target);
+        if(constraint) issues.push(constraint);
+        ['strength','extreme','pt'].forEach((kind,j)=>{
+          const best=maxima[kind];
+          if(!best){cells[j+2].textContent='—';return;}
+          const row=rows[best.i];
+          cells[j+2].textContent=`${best.dc.toFixed(4)} · #${best.i+1} ${row.name}${row.station!=null?` at ${row.station} ft`:''}`;
+        });
+        cells[5].textContent=issues.join('; ')||'Meets search limits';
+        if(reviews.length) cells[5].textContent+=` · ${reviews.length} spacing review(s)`;
+        if(!issues.length) tr.style.background='#e7f5ed';
+        return !issues.length;
+      }
+      const counts=new Map();
+      for(const b of bars) counts.set(b.size,(counts.get(b.size)??0)+1);
+      const existing=Array.from(counts,([size,n])=>`${n} × #${size}`).join(', ');
+      const keep=await evaluate(`Current: ${existing}`,bars);
+      for(const [i,trial] of trials.entries()){
+        if(!current()) return;
+        if(keep && trial.area>=original-1e-9) break;
+        const layout=trial.layout();
+        if(layout.length===bars.length && layout.every((b,j)=>b.size===bars[j].size && b.x===bars[j].x && b.d===bars[j].d)) continue;
+        if(!await evaluate(`${i+1}/${trials.length} · ${trial.label}`,layout)) continue;
+        if(!current()) return;
+        proposal={layout,signature,section};
+        message.textContent=`Lowest eligible area in search: ${trial.label}. As ${original.toFixed(2)} → ${areaOf(layout).toFixed(2)} in². Review before applying.`;
+        el('bxCoordinates').hidden=false;
+        el('bxCoordinates').querySelector('pre').textContent=layout.map((b,i)=>
+          `${i+1}. #${b.size}   x ${b.x.toFixed(3)}   depth ${b.d.toFixed(3)}`).join('\n');
+        el('bxTrials').lastElementChild.scrollIntoView({block:'nearest'});
+        accept.disabled=false;
+        return;
+      }
+      if(current()) message.textContent=keep?'Keep the applied layout. No eligible trial uses less steel.':'No eligible layout in the selected ranges. Check area, spacing, cover and cases. The applied layout is unchanged.';
+    }catch(e){
+      if(current()) message.textContent=e.message;
+    }finally{
+      if(current()) search.disabled=false;
+    }
+  };
+  accept.onclick=()=>{
+    if(!proposal || !opt.open) return;
+    try{
+      if(proposal.section!==activeSection || proposal.signature!==JSON.stringify([optPayload(),optSettings()])){
+        throw new Error('Inputs changed. Run the search again.');
+      }
+    }catch(e){resetTrials();message.textContent=e.message;return;}
+    sections[activeSection].barLayout=proposal.layout;
+    refresh();
+    opt.close();
+    invalidate();
+    markDirty();
+    runAllCalculations();
+  };
+  el('bxPTLimits').oninput=el('bxPTLimits').onchange=e=>{
+    e.stopPropagation();
+    sections[activeSection].biaxialLimits=limits();
+    invalidate();
+    markDirty();
+  };
+  function load(rows,basis,settings,snapshot){
+    bxShowStation(snapshot);
+    el('bxFci').value=settings?.fci??'';
+    el('bxPhiW').value=settings?.phi_w??'';
+    el('bxExposure').value=settings?.exposure??'';
+    el('bxCaseBlock').value=basis??'gross';
+    body.replaceChildren();
+    for(const row of rows??[]){
+        const field=row.sourceRow && el('dr_'+row.sourceRow)?.querySelector('.dr-My-'+row.mode);
+      if(field) field.value=row.myBlank||row.m2==null?'':fromEngine(row.m2,'moment');
+      else add(row);
+    }
+    refresh();
+    invalidate();
+  }
+  function report(section,payload,results){
+    const {strength:s,bars,rows}=payload;
+    const summary=[],resistance=[],service=[],steel=[],strands=[],issues=[],fibres=[],forces=[],stations=[];
+    const table=(title,headers,values)=>{
+      if(!values.length) return '';
+      const cells=(row,tag)=>row.map(v=>`<${tag}>${escapeHtml(v??'—')}</${tag}>`).join('');
+      return `<h3>${title}</h3><table><thead><tr>${cells(headers,'th')}</tr></thead><tbody>`+
+        values.map(row=>`<tr>${cells(row,'td')}</tr>`).join('')+'</tbody></table>';
+    };
+    results.forEach((r,i)=>{
+      const row=rows[i], n=i+1;
+      const ratio=r.ratio??r.dc;
+      summary.push([n,row.name,row.mode,row.station??'Layout',row.p,row.m3,row.m2,r.error?'Unrated':row.mode==='service'?bxScreen(r):`${ratio.toFixed(4)}${ratio>1?' NG':''}`]);
+      if(r.error){issues.push([n,r.error]);return;}
+      const groups=r.profile?.groups??s.biaxialTendons;
+      if(r.profile){
+        const a=r.profile;
+        stations.push([n,a.station,groups[0].d,a.angle,a.fpj,a.shortening,a.fpi,a.long_term,groups[0].fpe]);
+      }
+      if(r.fibres){
+        r.fibres.forEach(f=>fibres.push([n,r.basis,f.side,f.x,f.depth,f.stress.toFixed(4),f.limit.toFixed(4),f.ratio.toFixed(4)+(f.ratio>1?' NG':'')]));
+        r.applied.forEach((v,j)=>{
+          const t=groups[j];
+          forces.push([n,j+1,t.n,t.x,t.d,v,(v*t.n*s.strand_area).toFixed(3)]);
+        });
+        return;
+      }
+      r.fps.forEach((value,j)=>{
+        const t=groups[j];
+        strands.push([n,j+1,t.n,t.x,t.d,t.fpe,r.initial[j].toFixed(3),value.toFixed(3)]);
+      });
+      if(row.mode==='service'){
+        service.push([n,r.compression.toFixed(3),r.tensile.toFixed(2),r.bar,r.steel_compression.toFixed(2),
+          r.gross_peak.toFixed(4),r.threshold.toFixed(4),r.steel_limit.toFixed(2),r.ieff?.toFixed(1)]);
+        r.stresses.forEach((stress,j)=>steel.push([n,j+1,stress.toFixed(3),(stress/s.Es).toFixed(7)]));
+      }else{
+        resistance.push([n,r.m3.toFixed(1),r.m2.toFixed(1),r.phi.toFixed(3),r.fy,r.stress.toFixed(3),
+          r.beta.toFixed(3),r.c.toFixed(3),r.et.toFixed(6),r.displaced.toFixed(3)]);
+      }
+    });
+    const shape=s.secType==='RECTANGULAR'?'Rectangle':`I-section, web ${s.bw_input} in, top/bottom flanges ${s.hf_top}/${s.hf_bot} in`;
+    const notes=`${shape}, width ${s.b} in, depth ${s.h} in. f′c ${s.fc}, fy ${s.fy}, Ec ${s.Ec}, Es ${s.Es} ksi. Whitney block: ${s.biaxialBlock==='net'?'net of bars (sensitivity)':'gross'}.`;
+    const ptNote=s.nStrands?`Bonded ${s.sectionClass}: ${s.nStrands} strands, ${s.strand_area} in² each, Ep ${s.Ept} ksi, fpy ${s.fpy} ksi, λ ${s.lam}. Effective stress after losses at zero external load. External loads only. No staged losses, development or tendon allowable stress checks.`:'';
+    const fallback=rows.some(r=>r.station===null) && sections[section].biaxialStation;
+    el('bxReport').innerHTML=`<h2>${escapeHtml(section)} · Biaxial flexure preview</h2><p>${escapeHtml(notes)}</p><p>${escapeHtml(ptNote)}</p><p>${fallback?'Layout rows: '+escapeHtml(bxStationNote(fallback)):''}</p>
+      <p>Positive P: tension. Positive Mx tensions the bottom, positive My the right edge. Gross centroid reference. Forces in kip, moments in kip-in, stresses in ksi. No shear, torsion, slenderness or detailing checks.</p>
+      <p>${escapeHtml(status.textContent)}</p>`+
+      table('Concurrent loads',['#','Case','Mode','Station (ft)','P','Mx','My','D/C or screen'],summary)+
+      table('CIP stations · common profile, Msw = 0, slope ignored',['#','Station (ft)','Depth (in)','Slope (°)','Jacking','ES loss','fpi','LT loss','fpe'],stations)+
+      table('Unrated cases',['#','Reason'],issues)+
+      table('5.9.2.3 · gross concrete, signed stresses and limit magnitudes',['#','Basis','Check','x (in)','Depth (in)','Stress','Limit','D/C'],fibres)+
+      (fibres.length?'<p>Nonsegmental sections only. Transfer uses general compression and other-area tension limits with group stresses after elastic shortening. Only the listed sides and entered combinations are checked.</p>':'')+
+      table('Gross checks · prescribed prestress',['#','Group','Count','x (in)','Depth (in)','Stress','Force (kip)'],forces)+
+      table('Factored resistance at P',['#','Mrx','Mry','φ','fy flex','α1 f′c','β1','c (in)','εt','Removed (in²)'],resistance)+
+      table('Service · cracked elastic stresses and gross-section trigger',['#','Concrete comp.','Steel tension','Bar','Steel comp.','Gross max','0.8fr','0.60fy','Ieff (in⁴)'],service)+
+      (service.length?'<p>Peak tension and compression are magnitudes. Gross maximum is signed. No tensile concrete in the cracked model. 5.6.7 screen only; spacing is not verified. Ieff is projected secant EI / Ec, relative to P alone.</p>':'')+
+      table('Applied reinforcement',['Bar','Size','x (in)','Depth (in)'],bars.map((b,j)=>[j+1,'#'+b.size,b.x.toFixed(3),b.d.toFixed(3)]))+
+      table('Bonded strands · service or nominal resistance',['Case #','Group','Count','x (in)','Depth (in)','fpe','Zero strain','fps'],strands)+
+      table('Service steel · tension positive',['Case #','Bar','Stress','Strain'],steel);
+    el('bxPrint').disabled=el('bxReportPanel').hidden=false;
+  }
+  el('bxPrint').onclick=()=>{
+    const page=el('bxReport').cloneNode(true);
+    page.id='bxPrintPage';
+    page.className='report-preview';
+    document.body.append(page);
+    document.body.classList.add('bx-print');
+    try{window.print();}
+    finally{page.remove();document.body.classList.remove('bx-print');}
+  };
+  el('bxAddCase').onclick=()=>{add();changed();body.lastElementChild.querySelector('input').focus();};
+  el('bxCaseBlock').onchange=e=>{
+    e.stopPropagation();
+    sections[activeSection].biaxialBlock=e.target.value;
+    invalidate();
+    markDirty();
+  };
+  body.oninput=e=>{e.stopPropagation();changed();};
+  body.onchange=e=>{e.stopPropagation();changed();};
+  for(const event of ['input','change']) document.addEventListener(event,e=>{
+    if(!e.target.closest('#barLayoutDialog,#bxCases,#tab-summary,#bxFlex')) invalidate();
+  });
+  run.onclick=runAllCalculations;
+  async function check(){
+    invalidate();
+    const token=revision, section=activeSection;
+    const items=entries(), rows=items.map(item=>item.row);
+    const selected=rows.findIndex(row=>row.sourceRow===activeRow && row.mode===flexDetailMode);
+    if(selected>=0) window.bxResetDetail(`Checking ${rows[selected].name}...`);
+    if(!rows.length) return;
+    for(const {cell,dc,flex,row} of items){
+      if(row.mode!=='strength' && row.mode!=='extreme') continue;
+      for(const target of [cell,dc,flex]){
+        resetFlex(target);
+        if(target!==cell || row.sourceRow) target.dataset.directional='true';
+      }
+      cell.innerHTML='<span>…</span>'+(row.sourceRow?'':' <button class="demand-btn" hidden>Details</button>');
+    }
+    function unrated({cell,dc,flex,row},reason){
+      if(row===rows[selected]) window.bxResetDetail(`${row.name} · Unrated: ${reason}`);
+      const text=cell.querySelector('span');
+      text.textContent='Unrated';
+      text.style.color='#a33221';
+      text.title=reason;
+      if(['strength','extreme'].includes(row.mode)){
+        dc.textContent='—';
+        flex.textContent='Unrated';
+        flex.classList.add('dc-fail');
+        flex.title=reason;
+      }
+    }
+    try{
+      run.disabled=true;
+      status.textContent=`Checking ${rows.length} cases...`;
+      const {payload,source}=bxCasePayload(sections[section],rows,true);
+      const results=await bxEvaluate(payload);
+      if(token!==revision || activeSection!==section) return;
+      let worst=-1, errors=0, exceeded=0, reviews=0, stressFailures=0;
+      results.forEach((r,i)=>{
+        const {cell,tr,row}=items[i], text=cell.querySelector('span'), detail=cell.querySelector('button');
+        const extra=tr.querySelector('.bx-extra');
+        if(r.error){
+          errors++;
+          unrated(items[i],r.error);
+          return;
+        }
+        const details=[];
+        if(r.profile){
+          const t=r.profile.groups[0];
+          details.push(`d ${t.d.toFixed(3)} in · fpe ${t.fpe.toFixed(2)} ksi · ${r.profile.angle.toFixed(2)}°`);
+        }
+        if(r.fibres){
+          const detail=document.createElement('details'), title=document.createElement('summary');
+          title.textContent=r.ratio.toFixed(4)+(r.ratio>1?' NG':' OK');
+          detail.append(title,details.join(' '),r.basis);
+          for(const f of r.fibres){
+            detail.append(document.createElement('br'),`${f.side}: ${f.stress.toFixed(4)} ksi at x ${f.x}, depth ${f.depth} in; limit ${f.limit.toFixed(4)} ksi`);
+          }
+          text.append(detail);
+          if(r.ratio>1){stressFailures++;text.style.color='#a33221';}
+          return;
+        }
+        if(row.mode==='service'){
+          text.textContent=bxScreen(r);
+          details.push(`Concrete compression ${r.compression.toFixed(3)} ksi · steel tension ${r.tensile.toFixed(2)} ksi${r.bar?` (bar ${r.bar})`:''} · Ieff ${r.ieff?.toFixed(1)??'—'} in⁴`);
+          if(r.crack_applies){
+            reviews++;
+            text.style.color=r.tensile>r.steel_limit?'#a33221':'#905500';
+          }
+        }else{
+          details.push(`Mrx ${r.m3.toFixed(1)} · Mry ${r.m2.toFixed(1)} kip-in · φ ${r.phi.toFixed(3)}`);
+          const {dc,flex}=items[i];
+          const mr=Math.hypot(r.m3,r.m2);
+          text.textContent=F(fromEngine(mr,'moment'),1);
+          dc.textContent=r.dc.toFixed(4);
+          flex.textContent=r.dc>1?'NG':'OK';
+          for(const target of [dc,flex]) target.classList.add(r.dc>1?'dc-fail':'dc-ok');
+          dc.title=`Resultant demand ${Math.hypot(row.m3,row.m2).toFixed(2)} / Mr ${mr.toFixed(2)} kip-in`;
+          if(r.dc>1) exceeded++;
+          if(worst<0 || results[worst].dc<r.dc) worst=i;
+        }
+        text.title=details.join(' · ');
+        if(extra) extra.textContent=text.title;
+        if(i===selected) window.bxSetDetail(row,payload,r.profile);
+        if(!detail) return;
+        detail.hidden=false;
+        detail.onclick=()=>{
+          if(token!==revision) return;
+          try{
+            if(r.profile && source?.key!==bxStationSource(gatherInputs()).key) throw new Error('PT source changed. Check cases again.');
+            window.bxSetDetail(row,payload,r.profile);
+            if(!showAll) document.querySelector('.tab-btn[data-tab="flexure"]').click();
+          }catch(e){invalidate();status.textContent=e.message;}
+        };
+      });
+      if(worst>=0) items[worst].cell.style.background='#fff2cb';
+      status.textContent=`Unrated: ${errors} · Over resistance: ${exceeded} · Service reviews: ${reviews} · PT stress NG: ${stressFailures}`+
+        (errors?` · ${results.find(r=>r.error).error}`:'')+
+        (worst>=0?` · Highest flexural D/C: ${rows[worst].name}${rows[worst].station!==null?` at ${rows[worst].station} ft`:''} (${results[worst].dc.toFixed(4)})`:'');
+      report(section,payload,results);
+    }catch(e){
+      if(token===revision){
+        status.textContent=e.message;
+        items.forEach(item=>unrated(item,e.message));
+      }
+    }finally{
+      if(token===revision) run.disabled=false;
+    }
+  };
+  const initial=sections[activeSection];
+  load(initial?.biaxialCases,initial?.biaxialBlock,initial?.biaxialLimits,initial?.biaxialStation);
+  for(const id of ['bxLayoutSource','left_bar','right_bar','n_bars_left','n_bars_right']){
+    el(id).addEventListener('change',()=>{
+      refresh();
+      markDirty();
+      debouncedCalculate();
+    });
+  }
+  function calculate(){
+    if(_sectionSwitching) return;
+    if(supportsCoordinates()) check();
+    else invalidate();
+  }
+  return {load,invalidate,cases,refresh,focusRow,convertUnits,calculate};
+})();
+</script>
 <!-- Optimization Preview Modal -->
 <div class="mr-overlay" id="optPreviewOverlay" onclick="if(event.target===this)closeOptPreview()">
   <div class="opt-preview-modal">

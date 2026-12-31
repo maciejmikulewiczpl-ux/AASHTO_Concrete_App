@@ -29,6 +29,38 @@ from tests.fixtures import (
 from calc_engine import BARS, calculate_all
 
 
+@pytest.mark.parametrize("shape", ["RECTANGULAR", "T-SECTION", "CIRCULAR"])
+def test_paired_transverse_station_keeps_pitch_and_single_extra_steel(shape):
+    from tests.test_circular import circ_inputs
+    circular = shape == "CIRCULAR"
+    raw = circ_inputs(ties=2, tie_bar=4, circ_hoop_closure="hooked") if circular else make_inputs(
+        secType=shape, b=36, h=36, bw_input=18, hf_top=6, hf_bot=6, shN=5, tN=5, shear_legs=4,
+        s_shear=6, at_add_bar_N=4, s_at_add=8)
+    ds = [demand(Mu=1700, Pu=-500, Vu=260, Tu=1800)]
+    single = calculate_all(copy.deepcopy(raw), ds, 0)
+    pair = calculate_all(dict(raw, trans_bundle=2), ds, 0)
+    av = 4*.31+2*.20 if circular else 8*.31
+    assert pair["inputs"]["Av"] == pytest.approx(av)
+    assert pair["flexure"]["Mn"] == pytest.approx(single["flexure"]["Mn"])
+    assert pair["shear"]["Vs1"] == pytest.approx(single["shear"]["Vs1"]*av/single["inputs"]["Av"])
+    tor = pair["torsion"]
+    assert tor["Av_ext_s"] == pytest.approx(4*.31/6)
+    assert tor["At_s_additional"] == pytest.approx(0 if circular else .20/8)
+    assert tor["At_s_avail"] == pytest.approx(max(0, .62/6 - tor["Av_s_shear"]*.62/av))
+    if circular:
+        tr = pair["flexure"]["circ"]["trans"]
+        assert tr["clear_pitch"] == 6 - 2*.625
+        assert tr["rho_s"] == pytest.approx(4*.62/(32*6))
+
+
+def test_transverse_bundle_rejects_spiral_and_too_small_clear_gap():
+    from tests.test_circular import circ_inputs
+    for raw, message in [(circ_inputs(trans="spiral"), "spiral"), (circ_inputs(s=2.24), "clear gap"),
+                         (make_inputs(shear_legs=0), "requires")]:
+        with pytest.raises(ValueError, match=message):
+            calculate_all(dict(raw, trans_bundle=2), [demand()], 0)
+
+
 @pytest.mark.parametrize("method,k", [("simp", 1), ("gp", 2), ("b5", 3)])
 @pytest.mark.parametrize("circular", [False, True])
 def test_selected_method_drives_concurrent_torsion_and_row_status(method, k, circular):
@@ -48,8 +80,23 @@ def test_selected_method_drives_concurrent_torsion_and_row_status(method, k, cir
         tr = 0.9 * 2 * tor["Ao"] * max(.31 / 6 - needed / 2, 0) * 60 * cot
         assert tor["Tr"] == pytest.approx(tr)
         assert row["Tr"] == pytest.approx(tr)
+        for j in (1, 2, 3):
+            cot_j = 1 / math.tan(math.radians(sh[f"th{j}"]))
+            reserve = max(ds[i]["Vu"] / .9 - sh[f"Vc{j}"], 0) / (60 * sh["dv"] * cot_j)
+            expected = .9 * 2 * tor["Ao"] * max(.31 / 6 - reserve / 2, 0) * 60 * cot_j
+            assert row[f"Tr{j}"] == pytest.approx(expected)
+        assert row["Tr"] == row[f"Tr{k}"]
         assert row["shearStatus"] == ("NG" if ds[i]["Vu"] > sh[f"Vr{k}"] else "OK")
         assert row[f"long_dc_{k}"] == pytest.approx(tor["long_dem_comb"] / sh["long_cap"])
+
+
+def test_invalid_b5_comparison_does_not_substitute_selected_resistance():
+    from tests.test_circular import circ_inputs
+    result = calculate_all(circ_inputs(), [demand(Mu=1700, Vu=140, Tu=1800)], 0)
+    row = result["row_results"][0]
+    assert not result["shear"]["b5_valid"]
+    assert row["Tr3"] is None
+    assert row["Tr"] == row["Tr2"] > row["Tr1"] > 0
 
 
 def test_simplified_longitudinal_torsion_threshold_is_strict_and_sign_independent():

@@ -231,7 +231,7 @@ class ConfinedConcrete:
         # core diameter measured to centreline of transverse steel
         self.ds = self.D - 2.0 * self.cover - dsp
         # clear spacing between successive transverse bars
-        s_clear = self.spacing - dsp
+        s_clear = self.spacing - dsp * (self.spiral_bundle if self.hoops else 1)
         # volumetric ratio of transverse steel: rho_s = 4*Asp/(ds*s)
         self.rho_s = 4.0 * asp / (self.ds * self.spacing)
         # confinement effectiveness coefficient

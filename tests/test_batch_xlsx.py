@@ -100,6 +100,19 @@ def ran(tmp_path_factory):
     return d, wb, xlsx_io.run_workbook(wb)
 
 
+def test_transverse_pairs_in_workbook_and_protected_desktop_project(tmp_path):
+    p = str(tmp_path / "pairs.xlsx")
+    xlsx_io.build_template(p)
+    _fill(p, [RECT, dict(CIRC, trans_bundle=2)], {"project_path": "named.aashto.json"})
+    original = tmp_path / "named.aashto.json"
+    original.write_text("original")
+    result = xlsx_io.run_workbook(p, biaxial=True)
+    assert not result["errors"] and original.read_text() == "original"
+    sections = json.loads((tmp_path / "named.biaxial.json").read_text(encoding="utf-8"))["sections"]
+    assert sections["C1"]["inputs"]["trans_bundle"] == 2
+    assert sections["B1"]["inputs"]["trans_bundle"] == 1
+
+
 def test_circular_dv_setting_and_project(tmp_path):
     p = str(tmp_path / "depth.xlsx")
     xlsx_io.build_template(p)
