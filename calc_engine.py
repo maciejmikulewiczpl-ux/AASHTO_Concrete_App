@@ -1572,6 +1572,10 @@ def pm_opposite_side_ng(pm_sag, pm_hog, Pu, Mu):
         curve, other = pm_hog, pm_signed_at_pu(pm_hog, Pu, -1)
     else:
         curve, other = pm_sag, pm_signed_at_pu(pm_sag, Pu, 1)
+    return beyond_opposite_capacity(curve, other, Mu)
+
+
+def beyond_opposite_capacity(curve, other, Mu):
     if other is None or not curve:
         return False
     tol = 1e-6 * max(1.0, max(abs(p["Mr"]) for p in curve))

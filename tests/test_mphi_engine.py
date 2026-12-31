@@ -258,6 +258,16 @@ def test_seismic_presets_use_code_materials():
     assert a615["ultimate"]["phi"] < a706["ultimate"]["phi"]
 
 
+@pytest.mark.parametrize("model,reference", [("service", .0001278027207), ("sgs", .0004848394518)])
+def test_circular_crushing_at_physical_boundary(model, reference):
+    # Independent AdSec concrete integration and external steel, 84 in circular benchmark.
+    raw = circ_inputs(D=84, n1=45, bar1=11, shN=7, s=6, fc=4, Es=29000,
+                      circ_hoop_closure="hooked", astm_spec="A615_60")
+    r = me.moment_curvature_section(raw, model=model, Ms=13035.44577, Ps=-2001.631)
+    assert r["ultimate"]["failure"] == "concrete crushing"
+    assert r["ultimate"]["phi"] == pytest.approx(reference, rel=.002)
+
+
 def test_seismic_preset_first_yield_is_first_bar_yield():
     """SGS 8.5 / SDC 5.3.6.3: elastic line through 'the first reinforcing bar yield' (the generic confined
     model also stops at concrete 0.002, which governs under high axial load)."""

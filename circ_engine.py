@@ -19,6 +19,7 @@ import math
 
 import calc_engine as ce
 import pt_engine
+from seismic_port.moment_curvature import _brentq
 
 # AASHTO 10th Ed §5.6.4.4 (C5.6.4.4: "values of 0.85 and 0.80 in Eqs. 5.6.4.4-2 and -3"):
 #   0.85 — spirals, or hoops closed by full-welded splice / full-mechanical coupler /
@@ -409,7 +410,30 @@ def build_pm_curve_circ(I, comp_face="top"):
     return pts
 
 
-def compute_pm_key_points_circ(I, pm_curve, comp_face="top", Pu=0):
+def pm_equilibrium_circ(I, pm_curve, comp_face, Pu):
+    """Refine signed branch crossings without interpolating forces or strains."""
+    g = _pm_geometry(I, comp_face)
+    cap = _pn_max(I)[0]
+    hits = [q for q in pm_curve if q["Pr"] == Pu]
+
+    def residual(c):
+        if c == 0:
+            return pm_curve[-1]["Pr"] - Pu
+        return _pm_point(I, g, c, cap)["Pr"] - Pu
+
+    for left, right in zip(pm_curve, pm_curve[1:]):
+        if (left["Pr"] - Pu) * (right["Pr"] - Pu) < 0:
+            c = _brentq(residual, right["c"], left["c"])
+            hits.append(_pm_point(I, g, c, cap))
+        elif left["Pr"] == Pu and left["Pn"] == cap and right["Pn"] > cap:
+            # Find the edge of the flat compression cap before clipping Pn.
+            c = _brentq(lambda depth: _pm_point(I, g, depth, -math.inf)["Pn"] - cap,
+                        right["c"], left["c"])
+            hits.append(_pm_point(I, g, c, cap))
+    return max(hits, key=lambda q: g["m_sign"] * q["Mr"], default=None)
+
+
+def compute_pm_key_points_circ(I, pm_curve, comp_face="top", Pu=0, equilibrium=None):
     """Named P-M points with step-by-step strain-compatibility text (circular)."""
     g = _pm_geometry(I, comp_face)
     g["dt"] = max(g["dt"], 0.1)
@@ -467,28 +491,12 @@ def compute_pm_key_points_circ(I, pm_curve, comp_face="top", Pu=0):
     kps.append(_pt(0.003 * dt / (0.003 + etl), "Tension Controlled (εt = εtl)",
                    f"Tension-controlled limit: εt = εtl = {etl:.4f}"))
 
-    c_pf = None
-    for p1, p2 in zip(pm_curve, pm_curve[1:]):
-        if (p1["Pn"] <= 0 <= p2["Pn"]) or (p1["Pn"] >= 0 >= p2["Pn"]):
-            if abs(p2["Pn"] - p1["Pn"]) > 1e-10:
-                t = -p1["Pn"] / (p2["Pn"] - p1["Pn"])
-                c_pf = p1["c"] + t * (p2["c"] - p1["c"])
-                break
-    if c_pf and c_pf > 0:
-        kps.append(_pt(c_pf, "Pure Flexure (Pn = 0)", "Zero axial force — pure bending capacity"))
-
-    c_dem, best = None, 0.0
-    for p1, p2 in zip(pm_curve, pm_curve[1:]):
-        lo, hi = sorted((p1["Pr"], p2["Pr"]))
-        if lo <= Pu <= hi:
-            dPr = p2["Pr"] - p1["Pr"]
-            t = 0.5 if abs(dPr) < 1e-10 else max(0.0, min(1.0, (Pu - p1["Pr"]) / dPr))
-            mr = abs(p1["Mr"] + t * (p2["Mr"] - p1["Mr"]))
-            ci = p1["c"] + t * (p2["c"] - p1["c"])
-            if mr >= best and ci > 0:
-                best, c_dem = mr, ci
-    if c_dem:
-        kps.append(_pt(c_dem, f"At Demand (Pu = {Pu:.1f} kip)",
+    demand = equilibrium or pm_equilibrium_circ(I, pm_curve, comp_face, Pu)
+    pure = demand if Pu == 0 else pm_equilibrium_circ(I, pm_curve, comp_face, 0)
+    if pure and pure["c"] > 0:
+        kps.append(_pt(pure["c"], "Pure Flexure (Pn = 0)", "Zero axial force — pure bending capacity"))
+    if demand and demand["c"] > 0:
+        kps.append(_pt(demand["c"], f"At Demand (Pu = {Pu:.1f} kip)",
                        f"Capacity at the applied axial force Pu = {Pu:.1f} kip"))
 
     tp = pm_curve[-1]
@@ -735,15 +743,13 @@ def do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=None):
     if pm is None:
         pm_sag = build_pm_curve_circ(I, "top")
         pm_hog = build_pm_curve_circ(I, "bottom")
-        pm_curve = pm_sag if comp_face == "top" else pm_hog
-        pm_key_points = compute_pm_key_points_circ(I, pm_curve, comp_face, Pu)
     else:
         pm_sag, pm_hog = pm
-        pm_curve = pm_sag if comp_face == "top" else pm_hog
-        pm_key_points = []
+    pm_curve = pm_sag if comp_face == "top" else pm_hog
+    pm_eq = pm_equilibrium_circ(I, pm_curve, comp_face, Pu)
+    pm_key_points = compute_pm_key_points_circ(I, pm_curve, comp_face, Pu, pm_eq) if pm is None else []
     pm_dir = 1 if comp_face == "top" else -1  # PM1: capacity signed in the demand direction
-    Mr_atPu = ce.get_mr_at_pu(pm_curve, Pu, pm_dir)
-    pm_eq = ce.get_pm_equilibrium_at_pu(pm_curve, Pu, pm_dir)
+    Mr_atPu = max(0., pm_dir * pm_eq["Mr"]) if pm_eq else 0.
 
     # ── Minimum flexural reinforcement (same γ factors as rect/I) ──
     gamma1 = fo.get("gamma1_f", 1.6)
@@ -1059,10 +1065,13 @@ def compute_row_capacities_circ(I, pm_sag, pm_hog, Pu, Mu, Vu, Tu, Vp, Ms, Ps, d
     fy, phi_v, fc = I["fy_long"], I["phi_v"], I["fc"]
     Aps = I["Aps"]
     pm_curve = pm_sag if Mu >= 0 else pm_hog
-    Mr = ce.get_mr_at_pu(pm_curve, Pu, 1 if Mu >= 0 else -1)
-    pm_outside = ce.pm_opposite_side_ng(pm_sag, pm_hog, Pu, Mu)
+    opposite = pm_hog if Mu >= 0 else pm_sag
+    other = pm_equilibrium_circ(I, opposite, "bottom" if Mu >= 0 else "top", Pu)
+    signed = other["Mr"] * (-1 if Mu >= 0 else 1) if other else None
+    pm_outside = ce.beyond_opposite_capacity(opposite, signed, Mu)
 
     fl = do_flexure_circ(I, Pu, Mu, Ms, Ps, pm=(pm_sag, pm_hog))
+    Mr = fl["Mr_atPu"]
     tors = ce.compute_torsion_threshold(I, Tu)
     sh = ce.do_shear(I, fl, Pu, Mu, Vu, Tu, Vp, tors)
     tor = ce.do_torsion(I, fl, sh, Pu, Mu, Vu, Tu, Vp)

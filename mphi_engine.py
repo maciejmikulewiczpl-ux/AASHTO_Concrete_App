@@ -502,7 +502,11 @@ def moment_curvature_section(raw_inputs, Ms=0.0, Ps=0.0, model="service", expect
     if confined and not info["confined"]:
         eps_cu = 0.005  # unconfined spalling strain (no transverse steel)
         notes.append("No transverse reinforcement: core treated as unconfined.")
-    y_comp = mdl.y_core_top if confined and info["confined"] else mdl.y_top
+    if I.get("isCirc"):
+        # Integrate forces at strip centres, but check strain at the physical boundary.
+        y_comp = I["cover"] + I["circ_trans_d"]/2 if confined and info["confined"] else 0.0
+    else:
+        y_comp = mdl.y_core_top if confined and info["confined"] else mdl.y_top
     d_t = mdl.y_bar_bot - mdl.y_top
     k_ref = eps_y / max(0.6 * d_t, 1e-6)
 

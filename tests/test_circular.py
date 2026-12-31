@@ -478,6 +478,19 @@ def test_c10_circular_pt_flexure_matches_pm_curve_at_zero_axial(dp, fpe):
     assert "fps = fpu·(1 − k·c/dp)" not in " ".join(CIRC_UNVERIFIED)
 
 
+@pytest.mark.parametrize("pu,mu", [(-2001.631, 13035), (-2043.903, -63101), (3780, 100)])
+def test_circular_key_points_and_grid_share_equilibrium(pu, mu):
+    _, result = run(demand(Pu=pu, Mu=mu), D=84, n1=45, bar1=11, shN=7, fc=4)
+    fl = result["flexure"]
+    pure = next(q for q in fl["pm_key_points"] if q["name"].startswith("Pure Flexure"))
+    at = next(q for q in fl["pm_key_points"] if q["name"].startswith("At Demand"))
+    assert abs(pure["Pn"]) < 1e-7
+    assert abs(at["Pr"] - pu) < 1e-7
+    assert at["c"] == pytest.approx(fl["pm_eq"]["c"], abs=1e-9)
+    assert abs(result["row_results"][0]["Mr"]) == pytest.approx(abs(at["Mr"]), abs=1e-6)
+    assert fl["Mr_atPu"] == pytest.approx(abs(at["Mr"]), abs=1e-6)
+
+
 def test_phi_at_pu_follows_axial_load_not_pure_bending():
     """2026-12-11 (user report: D = 90 in, Pu = -8000 kip, Mu = 202600 kip-in showed 'tension controlled,
     phi = 0.9'). The flexure-tab c / eps_t / phi block is the pure-bending (Pu = 0) solution; the strength

@@ -474,7 +474,7 @@ class FlexuralSection:
         tensile = max(0., max(stresses))
         governing = stresses.index(tensile)+1 if tensile else None
         limit = .6*self.specified_fy
-        return dict(curve=curve, k2=k2, k3=k3, strain=e, strains=strains, stresses=stresses,
+        return dict(curve=curve, ec=self.ec, k2=k2, k3=k3, strain=e, strains=strains, stresses=stresses,
                     gross_peak=peak, peak_x=x_peak, peak_depth=y_peak+self.cy,
                     threshold=threshold, crack_applies=peak > threshold,
                     tensile=tensile, bar=governing, steel_limit=limit, fps=fps, initial=self.initial,

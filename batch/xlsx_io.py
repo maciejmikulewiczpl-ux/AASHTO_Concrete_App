@@ -1119,7 +1119,8 @@ def _read(path: str) -> _Job:
                 fmap.append((r, labels_by, sid, bent, flex_limits))
 
         csi: dict[str, list] = {}  # forces sheet -> parsed CSI rows
-        digest = hashlib.sha256(json.dumps(fmap, sort_keys=True).encode())
+        digest = hashlib.sha256(b"circular-pm-equilibrium-v1\0")
+        digest.update(json.dumps(fmap, sort_keys=True).encode())
         for sheet, limit in FORCES_SHEETS:
             src = forces_names.get(sheet, sheet)
             text = _forces_text(wb[src]) if src in wb.sheetnames else ""

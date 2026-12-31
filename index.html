@@ -1073,6 +1073,18 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
 
 <!-- ==================== SERVICE FLEXURE STRESS TAB ==================== -->
 <div class="tab-panel" id="tab-service" data-title="Service Flexure Stress">
+  <div id="bxServiceCard" class="card" hidden>
+    <div class="card-header blue">Service stress &amp; cracked stiffness</div>
+    <div class="card-body">
+      <label>Checked service case <select id="bxServiceCase" class="wide"></select></label>
+      <button class="demand-btn" id="bxServiceCurve" disabled>Use for M–κ</button>
+      <div id="bxServiceContent" role="status"></div>
+    </div>
+  </div>
+  <details id="bxOldService" hidden>
+    <summary>Original uniaxial service checks · reference only</summary>
+    <div class="sign-note">Numbered row, original reinforcement and service loads only. Ignores My, side bars, coordinate layouts and directional tendon groups. Do not apply these spacing results to the directional section.</div>
+  </details>
   <div class="card" style="margin-bottom:14px" id="rcCrackModeCard">
     <div class="card-header purple">Crack-Control Stress Source <small>(RC, AASHTO 5.6.7-1)</small></div>
     <div class="card-body">
@@ -1184,7 +1196,16 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
 </div>
 
 <!-- ==================== MOMENT-CURVATURE & STIFFNESS TAB ==================== -->
-<div class="tab-panel" id="tab-mphi" data-title="Moment&ndash;Curvature &amp; Effective Stiffness"></div>
+<div class="tab-panel" id="tab-mphi" data-title="Moment&ndash;Curvature &amp; Effective Stiffness">
+  <div class="card" id="bxCurveCard" hidden>
+    <div class="card-header blue">Directional moment–curvature &amp; stiffness &mdash; selected demand</div>
+    <div id="bxCurveStatus" class="card-body" role="status"></div>
+  </div>
+  <details id="bxLegacyCurve" hidden>
+    <summary>Original uniaxial moment–curvature &amp; stiffness · reference only</summary>
+    <div class="sign-note">Uses the numbered row’s service inputs and original top and bottom bars. Does not use My, side bars, coordinate layouts or flexure-only cases. Material assumptions may differ from the directional analysis.</div>
+  </details>
+</div>
 <!-- #mphiCard is authored in the Service tab above; moved here so its markup is not deleted (pre-commit hook). -->
 <script>document.getElementById('tab-mphi').appendChild(document.getElementById('mphiCard'));</script>
 <!-- Crack-control fss selector: authored on the Service tab, moved to the Inputs tab (user request 2026-12-10). -->
@@ -1206,7 +1227,7 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
         <label class="rpt-cb-label"><input type="checkbox" class="rpt-cb" id="rpt_flexure" checked> Flexure &mdash; Moment Capacity</label>
         <label class="rpt-cb-label"><input type="checkbox" class="rpt-cb" id="rpt_pm" checked> P-M Interaction</label>
         <label class="rpt-cb-label"><input type="checkbox" class="rpt-cb" id="rpt_minflex" checked> Minimum Flexure Reinforcement</label>
-        <label class="rpt-cb-label"><input type="checkbox" class="rpt-cb" id="rpt_crack" checked> Crack Control &amp; Spacing</label>
+        <label class="rpt-cb-label"><input type="checkbox" class="rpt-cb" id="rpt_crack" checked> <span id="rptCrackLabel">Crack Control &amp; Spacing</span></label>
         <label class="rpt-cb-label"><input type="checkbox" class="rpt-cb" id="rpt_shear1" checked> Shear &mdash; Method 1 (Simplified)</label>
         <label class="rpt-cb-label"><input type="checkbox" class="rpt-cb" id="rpt_shear2" checked> Shear &mdash; Method 2 (General Procedure)</label>
         <label class="rpt-cb-label"><input type="checkbox" class="rpt-cb" id="rpt_shear3" checked> Shear &mdash; Method 3 (Appendix B5)</label>
@@ -1214,14 +1235,18 @@ The bundle is modelled as one bar at its centroid; the orientation sets the cent
         <label class="rpt-cb-label"><input type="checkbox" class="rpt-cb" id="rpt_long" checked> Longitudinal Reinforcement for Shear</label>
         <label class="rpt-cb-label"><input type="checkbox" class="rpt-cb" id="rpt_torsion" checked> Torsion</label>
         <label class="rpt-cb-label"><input type="checkbox" class="rpt-cb" id="rpt_service" checked> Service Flexure Stress</label>
+        <div id="bxReportOptions" hidden>
+          <label class="rpt-cb-label"><input type="checkbox" class="rpt-cb" id="rpt_curve" checked> Directional M–κ &amp; secant stiffness</label>
+          <p class="sign-note" id="bxReportSelection"></p>
+        </div>
         <label class="rpt-cb-label"><input type="checkbox" class="rpt-cb" id="rpt_pt" checked> PT Design &mdash; Losses &amp; Effective Force</label>
         <label class="rpt-cb-label"><input type="checkbox" class="rpt-cb" id="rpt_extreme" checked> Extreme Event Rows</label>
         <label class="rpt-cb-label"><input type="checkbox" id="rpt_detail_eqs"> <b>Show Detailed Equation Breakdowns</b></label>
         <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;">
-          <button class="calc-btn" onclick="generateReport()">&#128196; Generate Report</button>
+          <button class="calc-btn" id="generateReportButton" onclick="generateReport()">&#128196; Generate Report</button>
           <button class="calc-btn" style="background:linear-gradient(135deg,#2980b9,#3498db);" onclick="printReport()">&#128424; Print Report</button>
-          <button class="demand-btn" onclick="document.querySelectorAll('.rpt-cb').forEach(c=>c.checked=true)">Select All</button>
-          <button class="demand-btn" onclick="document.querySelectorAll('.rpt-cb').forEach(c=>c.checked=false)">Deselect All</button>
+          <button class="demand-btn" onclick="selectReportSections(true)">Select All</button>
+          <button class="demand-btn" onclick="selectReportSections(false)">Deselect All</button>
         </div>
       </div>
     </div>
@@ -3193,12 +3218,12 @@ function rebuildDemandThead(){
     r1+=`<th colspan="${(_isPT?3:2)+(xy?1:0)}" class="grp-service">Service Demands</th>`;
     if(xy) r1+='<th class="grp-capacity">Flexure</th>';
     if(_isPT){
-      r1+=`<th colspan="3" class="grp-pt-stress" style="background:#7f8c8d">Compression (AASHTO &sect;5.9.2.3)</th>`;
-      r1+=`<th colspan="3" class="grp-pt-stress" style="background:#7f8c8d">Tension (AASHTO &sect;5.9.2.3)</th>`;
+      r1+=`<th colspan="3" class="grp-pt-stress" style="background:#7f8c8d">${xy?'Uniaxial reference · ':''}Compression (AASHTO &sect;5.9.2.3)</th>`;
+      r1+=`<th colspan="3" class="grp-pt-stress" style="background:#7f8c8d">${xy?'Uniaxial reference · ':''}Tension (AASHTO &sect;5.9.2.3)</th>`;
     }
     if(!_isPT){
       const _cm=(document.getElementById('crack_mode')||{value:'actual'}).value;
-      r1+=`<th colspan="4" class="grp-service" title="f_ss source is set on the Inputs tab (Checks, Resistance & Exposure Factors)">Crack Control (5.6.7) <small style="font-weight:normal">s<sub>max</sub> from ${_cm==='capped'?'actual f<sub>ss</sub> capped at 0.6&middot;f<sub>y</sub>':_cm==='simplified'?'f<sub>ss</sub> = 0.6&middot;f<sub>y</sub> (simplified)':'actual f<sub>ss</sub>'} &mdash; set on Inputs tab</small></th>`;
+      r1+=`<th colspan="4" class="grp-service" title="f_ss source is set on the Inputs tab (Checks, Resistance & Exposure Factors)">${xy?'Uniaxial reference · ':''}Crack Control (5.6.7) <small style="font-weight:normal">s<sub>max</sub> from ${_cm==='capped'?'actual f<sub>ss</sub> capped at 0.6&middot;f<sub>y</sub>':_cm==='simplified'?'f<sub>ss</sub> = 0.6&middot;f<sub>y</sub> (simplified)':'actual f<sub>ss</sub>'} &mdash; set on Inputs tab</small></th>`;
     }
     r1+=`<th colspan="1" class="grp-status">Status</th>`;
     r1+=`<th rowspan="2"></th>`;
@@ -3225,7 +3250,7 @@ function rebuildDemandThead(){
       r2+=`<th class="grp-service" title="Bar spacing in the tension layer checked">s<br><small data-unit-kind="length">${unitLabel('length')}</small></th>`;
       r2+=`<th class="grp-service">s<sub>max</sub><br><small data-unit-kind="length">${unitLabel('length')}</small></th>`;
     }
-    r2+=`<th class="grp-status">${_isPT?'PT Stress':'Crack'}</th>`;
+    r2+=`<th class="grp-status">${xy?'Uniaxial ':''}${_isPT?'PT Stress':'Crack'}</th>`;
   }
   thead.innerHTML=`<tr>${r1}</tr><tr>${r2}</tr>`;
   window.bxCaseTable?.refresh();
@@ -5174,7 +5199,7 @@ document.querySelectorAll('.tab-btn').forEach(b=>b.addEventListener('click',()=>
   b.classList.add('active');
   document.getElementById('tab-'+b.dataset.tab).classList.add('active');
   if(b.dataset.tab==='summary') refreshProjectSummary();
-  if(b.dataset.tab==='flexure' && supportsCoordinates()) window.bxOpenDetail?.();
+  if(['flexure','mphi'].includes(b.dataset.tab) && supportsCoordinates()) window.bxOpenDetail?.();
   else if(b.dataset.tab==='flexure' && pmChartData){
     requestAnimationFrame(()=>{
       drawPMChart(pmChartData,pmChartDataHog,pmChartPu,pmChartMu);
@@ -8050,14 +8075,33 @@ function circReportFlexure(fl,inp,dem,hasPT,showDetails,fy,fpu,fpy){
 
 // True when the ?c or ?f override is ticked (the ???t line is then user-defined, not Eq. 5.5.4.2-1).
 function _phiFlexOverridden(){return ['phi_c_f','phi_f_f'].some(k=>{const cb=document.querySelector('.factor-ovr-cb[data-factor="'+k+'"]');return !!(cb&&cb.checked);});}
-function generateReport(){
+let reportRevision=0;
+function clearReport(){
+  reportRevision++;
+  const preview=document.getElementById('reportPreview');
+  preview.replaceChildren();
+  preview.style.display='none';
+  document.getElementById('generateReportButton').disabled=false;
+}
+function selectReportSections(checked){
+  document.querySelectorAll('.rpt-cb').forEach(c=>c.checked=checked);
+  clearReport();
+}
+for(const event of ['input','change']) document.getElementById('tab-report').addEventListener(event,e=>{
+  e.stopPropagation();
+  clearReport();
+});
+async function generateReport(){
+  clearReport();
   if(!_lastRes){alert('Please run Calculate first.');return;}
   if(_lastRes.inputs.trans_bundle!==V('trans_bundle')){
     alert('Transverse reinforcement changed. Recalculate before generating the report.');return;
   }
   const res=_lastRes;
   const fl=res.flexure, sh=res.shear, tor=res.torsion, inp=res.inputs, dem=res.demands;
-  const ck=id=>document.getElementById(id).checked;
+  const directional=supportsCoordinates();
+  const checked=id=>document.getElementById(id).checked;
+  const ck=id=>checked(id) && !(directional && ['rpt_flexure','rpt_pm','rpt_service','rpt_crack'].includes(id));
 
   // Gather UI inputs not in Python result
   // Engine units (kip/in/ksi) regardless of the display-unit switcher (R4)
@@ -8109,8 +8153,25 @@ function generateReport(){
   
   // Header
   h2+=`<h1>AASHTO LRFD Concrete Section Design</h1>`;
-  h2+=`<div class="rpt-meta">Project: <b>${proj}</b> &nbsp;|&nbsp; Member: <b>${member}</b> &nbsp;|&nbsp; Engineer: <b>${engineer}</b> &nbsp;|&nbsp; Date: <b>${rptDate}</b></div>`;
+  h2+=`<div class="rpt-meta">Project: <b>${escapeHtml(proj)}</b> &nbsp;|&nbsp; Member: <b>${escapeHtml(member)}</b> &nbsp;|&nbsp; Engineer: <b>${escapeHtml(engineer)}</b> &nbsp;|&nbsp; Date: <b>${escapeHtml(rptDate)}</b></div>`;
   h2+=`<div class="rpt-meta">Code: <b>${codeLbl}</b> &nbsp;|&nbsp; Section Classification: <b>${clsLbl}</b></div>`;
+  if(directional){
+    const token=reportRevision, button=document.getElementById('generateReportButton');
+    button.disabled=true;
+    try{
+      const content=await window.bxCaseTable.standardReport(checked,showDetails);
+      if(token!==reportRevision) return;
+      h2+=content;
+    }catch(e){
+      if(token===reportRevision) alert('Directional report: '+e.message);
+      return;
+    }finally{
+      if(token===reportRevision) button.disabled=false;
+    }
+    if((ck('rpt_extreme')&&_lastExtreme)||['inputs','minflex','shear1','shear2','shear3','shear_reinf','long','torsion','pt'].some(k=>ck('rpt_'+k))){
+      h2+=`<h2>Uniaxial reference · numbered row ${activeRow}</h2><p class="rpt-note">The following original inputs and checks use Mx and the original top/bottom reinforcement, not My or the directional layout. Shear, torsion and minimum reinforcement are not verified for biaxial loading.</p>`;
+    }
+  }
 
   // ===================== 1. INPUTS =====================
   if(ck('rpt_inputs')){
@@ -9111,7 +9172,7 @@ function generateReport(){
   if(ck('rpt_extreme') && _lastExtreme){
     const X=_lastExtreme, ex=X.ex;
     const k=shearCapacityMethod==='simp'?1:(shearCapacityMethod==='b5'?3:2);
-    h2+=`<h2>15 &mdash; Extreme Event Limit State</h2>`;
+    h2+=`<h2>15 &mdash; Extreme Event Limit State${directional?' · uniaxial reference only':''}</h2>`;
     h2+=`<div class="rpt-note">Demands on the Demands &amp; Results &rarr; Extreme subtab. Same flexure, P&ndash;M, shear, torsion and longitudinal-steel calculations as the Strength rows (sections 2&ndash;12 show the active Strength row), with the settings below. Rows without Extreme demands are not listed. The detailed equations above are for the Strength limit state.</div>`;
     h2+=`<h3>15.1 Extreme Event settings</h3>`;
     h2+=RR('&phi;<sub>f</sub> (tension-controlled)',F(ex.phi_f,2));
@@ -10194,7 +10255,19 @@ updateFileDisplay(null);
 #bxFlex .bx-tools select{padding:5px}
 #bxFlex button{padding:5px 9px;background:#164e68;color:white;border:0;border-radius:4px;cursor:pointer}
 #bxFlex button[aria-pressed=true]{background:#177762}
-#barLayoutDialog [hidden],#tab-flexure [hidden]{display:none!important}
+#barLayoutDialog [hidden],#tab-flexure [hidden],#tab-mphi [hidden],#tab-service [hidden],#bxReportOptions[hidden]{display:none!important}
+#bxLegacyCurve>summary,#bxOldService>summary{cursor:pointer;font-weight:600;padding:12px}
+.bx-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:center;break-inside:avoid}
+.bx-pair svg{width:100%;max-height:320px}
+#bxServiceContent{line-height:1.6;margin-top:12px;overflow:auto}
+#bxServiceContent table{border-collapse:collapse;width:100%;text-align:right;font-variant-numeric:tabular-nums}
+#bxServiceContent :is(td,th){padding:5px;border-bottom:1px solid #dce6ed}
+#bxServiceContent th{background:#edf3f8}
+#bxCurveData{max-height:360px;overflow:auto}
+.report-preview pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:9pt}
+.report-preview .bx-render table{table-layout:fixed;overflow-wrap:anywhere}
+.report-preview .bx-render :is(td,th){padding:4px;font-size:8pt}
+@media screen and (max-width:800px){.bx-pair{grid-template-columns:1fr}}
 #bxFlex table{width:100%;border-collapse:collapse;text-align:right;font-variant-numeric:tabular-nums}
 #bxFlex :is(td,th){padding:5px;border-bottom:1px solid #dce6ed}
 #bxFlex th{background:#edf3f8}
@@ -10271,7 +10344,7 @@ updateFileDisplay(null);
       <span id="bxRowLoads"></span>
       <button id="bxRun">Calculate</button>
     </div>
-    <div id="bxDirection" class="sign-note" hidden>Uses the row's constant P and signed Mx:My direction. Moment magnitudes set direction only. This curve is not a factored capacity check.</div>
+    <div id="bxDirection" class="sign-note" hidden>Constant P and signed Mx:My ratio. The neutral axis can rotate. Secant EI uses the curvature change projected onto the moment direction, not two separate axis stiffnesses. Moment magnitudes set direction only. This curve is not a factored capacity check.</div>
     <div id="bxCage" class="sign-note" hidden>
       <label><input type="checkbox" id="bxClosed" style="width:auto"> I confirm a single closed rectangular two-leg tie enclosing all bars, with matching Grade 60 steel:</label>
       <b id="bxTieInfo"></b>. Assumes uniform confinement inside the tie centreline. Does not check seismic detailing.
@@ -10290,6 +10363,9 @@ updateFileDisplay(null);
         </div>
       </div>
       <div id="bxNotes"></div>
+      <details id="bxCurveTable" hidden><summary>Moment, curvature &amp; stiffness by point</summary>
+        <div id="bxCurveData"></div>
+      </details>
       <div id="bxPTResults" hidden>
         <h4>Bonded strand stresses (ksi)</h4>
         <table><thead><tr><th>Group</th><th>Strands</th><th>Effective</th><th>At zero strain</th><th id="bxPTState"></th></tr></thead><tbody id="bxPTValues"></tbody></table>
@@ -10436,6 +10512,24 @@ function bxShowStation(snapshot){
   note.hidden=!snapshot;
   note.textContent=snapshot?'Blank stations: '+bxStationNote(snapshot):'';
 }
+function bxTable(title,headers,values){
+  if(!values.length) return '';
+  const cells=(row,tag)=>row.map(v=>`<${tag}>${escapeHtml(v??'—')}</${tag}>`).join('');
+  return `<h3>${escapeHtml(title)}</h3><table class="rpt-table"><thead><tr>${cells(headers,'th')}</tr></thead><tbody>`+
+    values.map(row=>`<tr>${cells(row,'td')}</tr>`).join('')+'</tbody></table>';
+}
+function bxCurveValues(r,rows){
+  return bxTable('Directional response · EI = M / Δκ, Ieff = EI / Ec',
+    ['Point','M (kip-in)','Δκ (/in)','EI (10⁶ kip-in²)','Ieff (in⁴)'],
+    rows.map(([name,q])=>[name,q.moment.toFixed(2),q.curvature.toExponential(5),
+      q.ei==null?null:(q.ei/1e6).toFixed(4),q.ei==null?null:(q.ei/r.ec).toFixed(2)]));
+}
+async function bxAnalysis(inputs,bars,row,mode){
+  const data={inputs,bars,mode,pu:row.p,m2:row.m2,m3:row.m3};
+  const result=JSON.parse(await window.pywebview.api.biaxial_interaction(JSON.stringify(data)));
+  if(result.error) throw new Error(result.error);
+  return result;
+}
 const openBarLayout=(()=>{
   const el=id=>document.getElementById(id);
   const dialog=el('barLayoutDialog'), body=el('layoutRows'), apply=el('layoutApply');
@@ -10446,6 +10540,24 @@ const openBarLayout=(()=>{
   }
   let rowLoad, detailInputs, detailBars, detailGeometry, calculation=0;
   const mode=el('bxMode');
+  let curveMode='nonlinear';
+  function curveLayout(directional){
+    el('rptCrackLabel').textContent=directional?'Crack-control stress screen · spacing not checked':'Crack Control & Spacing';
+    el('bxServiceCard').hidden=el('bxOldService').hidden=el('bxReportOptions').hidden=!directional;
+    const serviceHost=el(directional?'bxOldService':'tab-service');
+    if(el('rcServiceGrid').parentNode!==serviceHost){
+      el('bxOldService').open=false;
+      serviceHost.append(el('rcServiceGrid'),el('ptServiceBlock'));
+    }
+    const legacy=el('bxLegacyCurve');
+    legacy.hidden=el('bxCurveCard').hidden=!directional;
+    const host=directional?legacy:el('tab-mphi');
+    if(el('mphiCard').parentNode!==host){
+      legacy.open=false;
+      host.append(el('mphiCard'));
+    }
+  }
+  curveLayout(supportsCoordinates());
   el('bxFlexCard').append(el('bxFlex'));
   for(const event of ['input','change']) el('bxFlex').addEventListener(event,e=>e.stopPropagation());
   dialog.addEventListener('input',event=>event.stopPropagation());
@@ -10458,10 +10570,15 @@ const openBarLayout=(()=>{
     el('bxAngle').oninput=null;
   }
   window.bxResetDetail=(message='Select Details in Demands & Results for a checked bending row.')=>{
+    clearReport();
+    el('bxReportSelection').textContent=message;
     invalidate();
     rowLoad=null;
     el('bxFlex').hidden=true;
     const directional=supportsCoordinates();
+    curveLayout(directional);
+    curveMode='nonlinear';
+    el('bxCurveStatus').textContent=message;
     el('bxFlexCard').hidden=el('bxLegacyChecks').hidden=!directional;
     el('legacyFlexure').hidden=directional;
     const cards=directional?el('bxLegacyCards'):el('legacyFlexure').querySelector('.grid');
@@ -10469,7 +10586,18 @@ const openBarLayout=(()=>{
     el('bxDetailStatus').textContent=message;
   };
   window.bxOpenDetail=()=>{
+    const curve=el('tab-mphi').classList.contains('active');
+    const host=el(curve?'bxCurveCard':'bxFlexCard');
+    el('bxCurveStatus').textContent=showAll && rowLoad?
+      'Use the analysis selector under Flexure above for directional M–κ and stiffness.':el('bxDetailStatus').textContent;
+    if(el('bxFlex').parentNode!==host){
+      host.append(el('bxFlex'));
+      el('bxFlex').hidden=true;
+    }
     if(rowLoad && el('bxFlex').hidden){
+      for(const option of mode.options) option.hidden=curve && ['strength','extreme'].includes(option.value);
+      mode.value=curve?curveMode:rowLoad.mode;
+      mode.onchange();
       el('bxFlex').hidden=false;
       el('bxRun').click();
     }
@@ -10495,10 +10623,20 @@ const openBarLayout=(()=>{
     el('bxLegacyChecks').hidden=!row.sourceRow;
     el('bxDetailStatus').textContent=`${activeSection} · ${row.name}${row.sourceRow?'':' · '+row.mode}${profile?` · ${profile.station} ft · depth ${profile.groups[0].d} in · fpe ${profile.groups[0].fpe} ksi`:''}`;
     el('bxRowLoads').textContent=`P ${row.p} kip · Mx ${row.m3}, My ${row.m2} kip-in`;
-    if(el('tab-flexure').matches('.active,.show-all')) window.bxOpenDetail();
+    updateReportSelection();
+    if(el('tab-flexure').matches('.active,.show-all') || el('tab-mphi').matches('.active')) window.bxOpenDetail();
   };
-  el('bxClosed').onchange=invalidate;
+  el('bxClosed').onchange=()=>{clearReport();invalidate();};
+  function updateReportSelection(){
+    const name=mode.querySelector(`[value="${curveMode}"]`).textContent;
+    el('bxReportSelection').textContent=`${el('bxDetailStatus').textContent} · ${el('bxRowLoads').textContent}. Stiffness: ${name}. P–M requires Strength or Extreme. Crack control is a stress screen only.`;
+  }
   mode.onchange=()=>{
+    if(!el('bxFlex').hidden) clearReport();
+    if(!el('bxFlex').hidden && (el('bxCurveCard').contains(mode)||['nonlinear','sgs'].includes(mode.value))){
+      curveMode=mode.value;
+      updateReportSelection();
+    }
     el('bxDirection').hidden=!['nonlinear','sgs'].includes(mode.value);
     el('bxCage').hidden=mode.value!=='sgs';
     invalidate();
@@ -10536,10 +10674,18 @@ const openBarLayout=(()=>{
         html+=`<circle cx="${u}" cy="${v}" r="4" fill="#147961"/>`;
       }
     }
-    el(id).innerHTML=html;
+    if(id) el(id).innerHTML=html;
+    return `<svg viewBox="0 0 450 300">${html}</svg>`;
   }
   function planeView(m2,m3){
     return (360-Math.atan2(m3,m2)*180/Math.PI)%360;
+  }
+  function responsePlots(r,service,printing=false){
+    const x='Projected Δκ (10⁻⁶/in)', m=q=>[1e6*q.curvature,q.moment];
+    const ei=q=>[service?q.moment:1e6*q.curvature,q.ei/1e6];
+    const ideal=r.ideal&&[[0,0],[1e6*r.ideal.ky,r.ideal.mp],[1e6*r.curve.at(-1).curvature,r.ideal.mp]];
+    return plot(printing?null:'bxLeft',r.curve.map(m),x,'Moment (kip-in)',null,null,r.first&&m(r.first),ideal)+
+      plot(printing?null:'bxRight',r.curve.slice(1).map(ei),service?'Moment (kip-in)':x,'EI (10⁶ kip-in²)',null,null,r.first&&ei(r.first));
   }
   function directionalCurve(r){
     const points=[r.point,...r.key_points.filter(q=>!q.error&&!q.outside_cap)];
@@ -10603,8 +10749,8 @@ const openBarLayout=(()=>{
   el('bxNumbers').onchange=()=>{
     el('bxZone').querySelectorAll('text[data-number]').forEach(t=>t.style.display=el('bxNumbers').checked?'':'none');
   };
-  function sectionDiagram(pt){
-    const g=detailGeometry, pad=Math.max(g.b,g.h)*.08, svg=el('bxZone');
+  function sectionDiagram(pt,g=detailGeometry,svg=el('bxZone')){
+    const pad=Math.max(g.b,g.h)*.08;
     svg.setAttribute('viewBox',`${-g.b/2-pad} ${-pad} ${g.b+2*pad} ${g.h+2*pad}`);
     const shading=(pts,fill)=>pts?.length?
       `<polygon points="${pts.map(([x,y])=>`${x},${y+g.cy}`).join(' ')}" fill="${fill}"/>`:'';
@@ -10623,7 +10769,8 @@ const openBarLayout=(()=>{
           <circle cx="${bar.x}" cy="${bar.d}" r="${radius}" fill="${pt.strains[i]>0?'#b34628':'#103e65'}"/>
           <text data-number="${i+1}" x="${bar.x+dx*(radius+size*.18)}" y="${bar.d+dy*(radius+size*.65)}" text-anchor="${!dx?'middle':dx<0?'end':'start'}" dominant-baseline="central" font-size="${size}" font-weight="bold" fill="#17374d" paint-order="stroke" stroke="white" stroke-width="${size*.23}">${i+1}</text></g>`;
       }).join('');
-    el('bxNumbers').onchange();
+    if(svg===el('bxZone')) el('bxNumbers').onchange();
+    return svg.outerHTML;
   }
   function drawDirections(q,m2,m3){
     const g=detailGeometry, demand=Math.atan2(m2,m3);
@@ -10642,7 +10789,7 @@ const openBarLayout=(()=>{
     el('bxDirections').innerHTML=`<span style="color:#b34628">Demand ${deg(demand)}</span><span style="color:#773fa0">Strain gradient ${deg(Math.atan2(Math.sin(q.angle),Math.cos(q.angle)))}</span><span>Difference ${deg(Math.abs(delta))}</span>
       <small>Both arrows measured from +y toward +x. Red shows the tension side (My, Mx), not a torque vector. Purple is normal to the NA.</small>`;
   }
-  function drawCut(r,p,m,selected){
+  function drawCut(r,p,m,selected,printing=false){
     const {points,samples,curve}=directionalCurve(r);
     const mr=q=>Math.hypot(q.m2,q.m3);
     const span=Math.max(m,...samples.map(s=>s[1]),...points.map(mr));
@@ -10653,8 +10800,8 @@ const openBarLayout=(()=>{
       const z=r.pmin+(r.pmax-r.pmin)*i/4;
       html+=label(68,xy(0,z)[1]+4,z.toFixed(0),'end')+label(xy(span*i/4,0)[0],270,(span*i/4).toFixed(0));
     }
-    el('bxSamples').replaceChildren();
-    for(const [z,v] of samples){
+    if(!printing) el('bxSamples').replaceChildren();
+    if(!printing) for(const [z,v] of samples){
       const tr=el('bxSamples').insertRow();
       tr.insertCell().textContent=z.toFixed(2);
       tr.insertCell().textContent=v==null?'No unique radial capacity':v.toFixed(2);
@@ -10674,7 +10821,9 @@ const openBarLayout=(()=>{
         ${line([[x,y],[tx,ty]],color,1)}${dot([x,y],color,name)}
         <text x="${tx+(left?-3:3)}" y="${ty+4}" text-anchor="${left?'end':'start'}" font-size="11" fill="${color}" paint-order="stroke" stroke="#f5f9fb" stroke-width="3">${name}</text></g>`;
     });
-    el('bxCut').innerHTML=html+dot(xy(m,p),'#b34628','Demand');
+    html+=dot(xy(m,p),'#b34628','Demand');
+    if(printing) return `<svg viewBox="0 0 450 300">${html}</svg>`;
+    el('bxCut').innerHTML=html;
     for(const mark of el('bxCut').querySelectorAll('[data-point]')){
       mark.onclick=()=>el('bxPoints').rows[+mark.dataset.point].querySelector('button').click();
       mark.onkeydown=e=>{
@@ -10756,24 +10905,25 @@ const openBarLayout=(()=>{
   function showResult(r,p,m2,m3,selected=r.point){
     const service=mode.value==='service', seismic=mode.value==='sgs', nonlinear=mode.value==='nonlinear'||seismic;
     const response=service||nonlinear, pt=response?r:selected;
+    el('bxCurveTable').hidden=!response||r.curve.length<2;
+    el('bxCurveData').innerHTML=el('bxCurveTable').hidden?'':bxCurveValues(
+      r,r.curve.map((q,i)=>[
+        r.first && q.curvature===r.first.curvature?'First yield':i===r.curve.length-1?(service?'Demand':r.end):i,q]));
     el('bxCharacteristics').hidden=response;
     el('bxDirections').hidden=response;
     el('bxRotate').hidden=response;
     el('bxLeft').closest('.bx-plots').hidden=service && r.ieff==null;
     if(nonlinear){
       const first=r.first, last=r.curve.at(-1);
-      const moment=v=>[1e6*v.curvature,v.moment], stiffness=v=>[1e6*v.curvature,v.ei/1e6];
       el('bxLeftTitle').textContent=seismic?'Expected moment and SGS idealization':'Nominal moment vs projected curvature';
       el('bxRightTitle').textContent='Secant stiffness vs projected curvature';
-      const ideal=r.ideal&&[[0,0],[1e6*r.ideal.ky,r.ideal.mp],[1e6*last.curvature,r.ideal.mp]];
-      plot('bxLeft',r.curve.map(moment),'Curvature increment (10⁻⁶/in)','Moment (kip-in)',null,null,first&&moment(first),ideal);
-      plot('bxRight',r.curve.slice(1).map(stiffness),'Curvature increment (10⁻⁶/in)','EI (10⁶ kip-in²)',null,null,first&&stiffness(first));
+      responsePlots(r,false);
       const yieldText=first?`First bar yield (red): ${first.moment.toFixed(1)} kip-in at ${first.curvature.toExponential(3)} /in | Ieff at yield ${(first.ei/r.ec).toFixed(1)} in⁴`:'No bar yield before the strain limit';
       el('bxOutput').textContent=`${yieldText} | Sampled peak ${r.peak.moment.toFixed(1)} kip-in | ${r.end} limit: ${last.moment.toFixed(1)} kip-in at ${last.curvature.toExponential(3)} /in`;
       const law=seismic?`SGS 3rd ed. expected materials, confined Mander core (purple outline), unconfined cover. f′ce ${r.materials.fc_used.toFixed(2)} ksi, f′cc ${r.materials.fcc.toFixed(2)} ksi, εcu ${r.materials.eps_cu.toFixed(5)}, fye ${r.materials.fy_used.toFixed(1)} ksi. Stops at core or reduced bar strain limit.`:
         'Unconfined Hognestad concrete, no tensile concrete, nominal elastic–perfectly plastic steel. Stops at concrete strain 0.003 or absolute bar strain 0.05.';
       const reference=r.fps?.length?'Bonded strands: preload calibrated to effective stresses at zero external load using nonlinear concrete. Also stops at strand yield or loss of tension. Curvature measured from P plus prestress at zero external moments.':'Curvature measured from P alone.';
-      el('bxNotes').textContent=`${law} ${reference} End Mx ${last.m3.toFixed(1)}, My ${last.m2.toFixed(1)} kip-in.`;
+      el('bxNotes').textContent=`${law} ${reference} End Mx ${last.m3.toFixed(1)}, My ${last.m2.toFixed(1)} kip-in. Final κx = ${last.plane[2].toExponential(4)}, κy = ${last.plane[1].toExponential(4)} /in.`;
       if(seismic) el('bxOutput').textContent+=r.ideal?
         ` | Idealized (purple): Mp ${r.ideal.mp.toFixed(1)} kip-in, κy ${r.ideal.ky.toExponential(3)} /in, curvature ductility ${r.ideal.ductility.toFixed(2)}`:' | No post-yield idealization available.';
     }else if(service){
@@ -10781,8 +10931,7 @@ const openBarLayout=(()=>{
       if(r.ieff!=null){
         el('bxLeftTitle').textContent='Moment vs projected curvature';
         el('bxRightTitle').textContent='Secant stiffness vs moment';
-        plot('bxLeft',r.curve.map(v=>[1e6*v.curvature,v.moment]),'Curvature increment (10⁻⁶/in)','Moment (kip-in)');
-        plot('bxRight',r.curve.slice(1).map(v=>[v.moment,v.ei/1e6]),'Moment (kip-in)','EI (10⁶ kip-in²)');
+        responsePlots(r,true);
         stiffness=`Ieff ${r.ieff.toFixed(1)} in⁴ | EI ${(r.curve.at(-1).ei/1e6).toFixed(3)} million kip-in²`;
       }
       el('bxOutput').textContent=`${stiffness} | Concrete compression ${r.compression.toFixed(3)} ksi | Steel compression ${r.steel_compression.toFixed(2)} ksi | Steel tension ${r.tensile.toFixed(2)} ksi${r.bar?' (bar '+r.bar+')':''}`;
@@ -10883,14 +11032,12 @@ const openBarLayout=(()=>{
       const params=mode.value==='extreme'?extremeInputs(detailInputs):detailInputs;
       const data={inputs:{...params,closedTieConfirmed:el('bxClosed').checked},bars:detailBars,mode:mode.value,pu,m2,m3};
       if(!detailGeometry){
-        const g=JSON.parse(await window.pywebview.api.preview_geometry(JSON.stringify(data)));
+        const g=await geometryFor(data.inputs,data.bars);
         if(current!==calculation) return;
-        if(g.error||g.issues.length) throw new Error(g.error||g.issues[0]);
         detailGeometry=g;
       }
-      const r=JSON.parse(await window.pywebview.api.biaxial_interaction(JSON.stringify(data)));
+      const r=await bxAnalysis(data.inputs,data.bars,rowLoad,data.mode);
       if(current!==calculation) return;
-      if(r.error) throw new Error(r.error);
       el('bxError').textContent='';
       showResult(r,pu,m2,m3);
     }catch(e){
@@ -10898,6 +11045,105 @@ const openBarLayout=(()=>{
     }finally{
       if(current===calculation) el('bxRun').disabled=false;
     }
+  };
+  async function geometryFor(inputs,bars){
+    const g=JSON.parse(await window.pywebview.api.preview_geometry(JSON.stringify({inputs,bars})));
+    if(g.error||g.issues.length) throw new Error(g.error||g.issues[0]);
+    return g;
+  }
+  const sectionSvg=(pt,g)=>sectionDiagram(pt,g,document.createElementNS('http://www.w3.org/2000/svg','svg'));
+  function serviceProfiles(pt,g){
+    const strain=(x,d)=>pt.strain+pt.k2*x+pt.k3*(d-g.cy);
+    const strains=g.outline.map(([x,d])=>strain(x,d));
+    const low=Math.min(...strains), high=Math.max(...strains), span=high-low;
+    if(span<1e-14) return '<p>Uniform axial strain; no strain gradient.</p>';
+    const height=e=>35+175*(e-low)/span;
+    const sx=e=>110+88*e/Math.max(Math.abs(low),Math.abs(high));
+    const cx=e=>435+175*Math.min(0,e)/(Math.abs(low)||1);
+    const scale=Math.max(...pt.stresses.map(Math.abs))||1;
+    let svg=label(110,15,'Strain')+label(350,15,'Concrete (ksi)')+label(590,15,'Steel (ksi)');
+    for(const x of [110,435,590]) svg+=line([[x,28],[x,216]],'#92a9ba',1);
+    svg+=line([[sx(low),35],[sx(high),210]],'#147961',2);
+    if(low<0) svg+=line([[cx(low),35],[cx(high),height(Math.min(high,0))]],'#103e65',2);
+    if(low<=0&&high>=0) svg+=`<path d="M8 ${height(0)}H710" stroke="#773fa0" stroke-dasharray="5 4"/>`;
+    pt.stresses.forEach((stress,i)=>{
+      const y=height(pt.strains[i]);
+      svg+=`<g><title>Bar ${i+1}: ${stress.toFixed(3)} ksi</title>${line([[590,y],[590+100*stress/scale,y]],stress>0?'#b34628':'#103e65',2)}</g>`;
+    });
+    svg+=label(110,235,`${low.toExponential(3)} to ${high.toExponential(3)}`)+
+      label(350,235,`Peak −${pt.compression.toFixed(3)}`)+label(590,235,`±${scale.toFixed(2)}`);
+    return `<h3>Depth normal to the neutral axis · compression toward the top</h3>
+      <svg viewBox="0 0 720 250" style="width:100%;max-height:330px;break-inside:avoid">${svg}</svg>`;
+  }
+  window.bxServiceView=async(row,payload,r)=>{
+    const inputs={...payload.strength};
+    if(r.profile) inputs.biaxialTendons=r.profile.groups;
+    const g=await geometryFor(inputs,payload.bars);
+    const pt=await bxAnalysis(inputs,payload.bars,row,'service');
+    const last=pt.curve.at(-1);
+    const stiffness=pt.ieff==null?'Axial only · no directional stiffness':
+      `Δκ ${last.curvature.toExponential(4)} /in · EI ${(last.ei/1e6).toFixed(3)} million kip-in² · Ieff ${pt.ieff.toFixed(1)} in⁴`;
+    const rows=g.bars.map((bar,i)=>[i+1,'#'+bar.size,bar.x.toFixed(3),bar.d.toFixed(3),
+      pt.strains[i].toExponential(4),pt.stresses[i].toFixed(3),pt.bar===i+1?'Peak tension':'']);
+    return `<div class="bx-pair">${sectionSvg(pt,g)}<div>
+      <b>P ${row.p} kip · Mx ${row.m3}, My ${row.m2} kip-in${row.station!=null?` · ${row.station} ft`:''}</b>
+      <p>Compression region shaded blue · red bars in tension. Elastic section, no tensile concrete.</p>
+      <p>Concrete compression ${pt.compression.toFixed(3)} ksi · steel compression ${pt.steel_compression.toFixed(2)} ksi · steel tension ${pt.tensile.toFixed(2)} ksi${pt.bar?` (bar ${pt.bar})`:''}.</p>
+      <p>Centroid strain ${pt.strain.toExponential(4)} · κx ${pt.k3.toExponential(4)}, κy ${pt.k2.toExponential(4)} /in.</p>
+      <p>${stiffness}</p>
+      <p>Gross peak ${pt.gross_peak.toFixed(4)} ksi at x ${pt.peak_x.toFixed(2)}, depth ${pt.peak_depth.toFixed(2)} in.</p>
+      <p><b>5.6.7 · ${bxScreen(pt)}</b><br>0.8fr = ${pt.threshold.toFixed(4)} ksi · 0.60fy = ${pt.steel_limit.toFixed(2)} ksi. Stress screen only; spacing not checked.</p>
+      </div></div>`+serviceProfiles(pt,g)+
+      bxTable('Passive steel · tension positive',['Bar','Size','x (in)','Depth (in)','Strain','Stress (ksi)',''],rows)+
+      bxTable('Bonded strands · elastic response',['Group','x (in)','Depth (in)','Effective (ksi)','Service (ksi)'],
+        g.tendons.map((t,i)=>[i+1,t.x,t.d,t.fpe,pt.fps[i].toFixed(3)]));
+  };
+  window.bxReportDetail=async(checked,working)=>{
+    const row=rowLoad, bars=detailBars, inputs=detailInputs;
+    const pm=checked('rpt_pm'), curve=checked('rpt_curve');
+    if(!pm&&!curve) return '';
+    if(!row) return `<p>${escapeHtml(el('bxDetailStatus').textContent)} No selected directional diagrams.</p>`;
+    const seismic=curveMode==='sgs', elastic=curveMode==='service';
+    const confirmed=el('bxClosed').checked;
+    let html=`<h2>Selected demand · ${escapeHtml(el('bxDetailStatus').textContent)}</h2><p>${escapeHtml(el('bxRowLoads').textContent)}</p>`;
+    if(pm && row.mode==='service') html+='<p>Service load only. Select Strength or Extreme for a factored P–M diagram.</p>';
+    if(pm && row.mode!=='service'){
+      const params=row.mode==='extreme'?extremeInputs(inputs):inputs;
+      const g=await geometryFor(params,bars);
+      const r=await bxAnalysis(params,bars,row,row.mode);
+      if(!r.point) throw new Error(r.message||'No unique P–M solution.');
+      const states=[r.point,...r.key_points];
+      html+=`<h3>Factored P–M · D/C ${r.dc.toFixed(4)}</h3><div class="bx-pair">${sectionSvg(r.point,g)}
+        ${drawCut(r,row.p,Math.hypot(row.m2,row.m3),r.point,true)}</div>`+
+        bxTable('Key points · NA clockwise from +x',['State','Pr (kip)','Mr (kip-in)','φ','c (in)','NA (°)'],
+          states.map(q=>q.error?[q.name,q.error,null,null,null,null]:[
+            (q.name||'Resistance at Pu')+(q.outside_cap?' · outside cap, reference only':''),
+            q.p.toFixed(2),Math.hypot(q.m3,q.m2).toFixed(2),q.phi.toFixed(3),q.c.toFixed(3),((180-q.degrees%180)%180).toFixed(2)]));
+      if(working) html+=r.calculations.map((text,i)=>`<h3>${escapeHtml(states[i].name||'Resistance at Pu')}</h3><pre>${escapeHtml(text)}</pre>`).join('');
+    }
+    if(curve){
+      if(!Math.hypot(row.m2,row.m3)) return html+'<p>Axial only: no M–κ direction.</p>';
+      const kind=seismic?'SGS confined':elastic?'Service elastic':'Nominal unconfined';
+      html+=`<h3>${kind} M–κ · constant P and signed Mx:My ratio</h3>`;
+      if(seismic&&!confirmed) return html+'<p>Unrated: confirm the closed tie cage in Moment–Curvature before running SGS.</p>';
+      try{
+        const r=await bxAnalysis({...inputs,closedTieConfirmed:confirmed},bars,row,curveMode);
+        const last=r.curve.at(-1);
+        html+=`<p>Curvature increments relative to equilibrium at zero external moment and the same P. Directional secant only, not a factored resistance or two independent axis modifiers. Ec ${r.ec.toFixed(2)} ksi.</p>
+          <div class="bx-pair">${responsePlots(r,elastic,true)}</div>`;
+        if(elastic) return html+bxCurveValues(r,[['Service demand',last]]);
+        const points=[];
+        if(r.first) points.push(['First yield',r.first]);
+        else html+='<p>No bar yield before the material limit.</p>';
+        points.push(['Sampled peak',r.peak],[r.end,last]);
+        html+=bxCurveValues(r,points);
+        if(seismic) html+=`<p>Expected materials · confined strength ${r.materials.fcc.toFixed(3)} ksi · core limit ${r.materials.eps_cu.toFixed(6)}. Confirmed closed two-leg tie; detailing not checked.</p>`;
+        if(r.ideal) html+=`<p>Equal area: Mp ${r.ideal.mp.toFixed(2)} kip-in · κy ${r.ideal.ky.toExponential(4)} /in · ductility ${r.ideal.ductility.toFixed(3)}.</p>`;
+      }catch(e){
+        html+=`<p class="rpt-fail">M–κ unavailable: ${escapeHtml(e.message)}</p>`;
+      }
+    }
+    return html;
   };
   function addBar(bar){
     const row=body.insertRow();
@@ -11169,6 +11415,58 @@ window.bxCaseTable=(()=>{
     sizes.value='5';
   }
   const body=el('bxCaseBody'), status=el('bxCaseStatus'), run=el('bxCheckCases');
+  const serviceCase=el('bxServiceCase'), serviceBox=el('bxServiceContent'), useCurve=el('bxServiceCurve');
+  let checkedCases=null;
+  function serviceSelection(){
+    if(!checkedCases || serviceCase.selectedIndex<0) return null;
+    const {payload,results}=checkedCases, i=Number(serviceCase.value);
+    return {row:payload.rows[i],result:results[i],payload};
+  }
+  async function showService(){
+    const selection=serviceSelection();
+    useCurve.disabled=true;
+    if(!selection) return;
+    const {row,result,payload}=selection;
+    if(result.error){
+      serviceBox.textContent='Unrated: '+result.error;
+      return;
+    }
+    if(result.fibres){
+      serviceBox.innerHTML=`<p>${escapeHtml(result.basis)} · P ${row.p} kip · Mx ${row.m3}, My ${row.m2} kip-in · D/C ${result.ratio.toFixed(4)}</p>`+
+        bxTable('5.9.2.3 · gross concrete',['Check','x (in)','Depth (in)','Stress (ksi)','Limit (ksi)','D/C'],
+          result.fibres.map(f=>[f.side,f.x,f.depth,f.stress.toFixed(4),f.limit.toFixed(4),f.ratio.toFixed(4)]));
+      return;
+    }
+    serviceBox.textContent='Calculating service stresses…';
+    try{
+      const html=await window.bxServiceView(row,payload,result);
+      if(serviceSelection()?.row!==row) return;
+      serviceBox.innerHTML=html;
+      useCurve.disabled=!Math.hypot(row.m3,row.m2);
+    }catch(e){
+      if(serviceSelection()?.row===row) serviceBox.textContent='Unrated: '+e.message;
+    }
+  }
+  serviceCase.onchange=()=>{clearReport();showService();};
+  for(const event of ['input','change']) serviceCase.addEventListener(event,e=>e.stopPropagation());
+  useCurve.onclick=()=>{
+    const {row,payload,result}=serviceSelection();
+    window.bxSetDetail(row,payload,result.profile);
+    if(!showAll) document.querySelector('[data-tab="mphi"]').click();
+    else el('bxFlexCard').scrollIntoView();
+  };
+  function setCases(section,payload,results){
+    checkedCases={section,payload,results};
+    let preferred=-1;
+    payload.rows.forEach((row,i)=>{
+      if(['strength','extreme'].includes(row.mode)) return;
+      serviceCase.add(new Option(`${row.name} · ${row.mode}${row.station!=null?' · '+row.station+' ft':''}`,i));
+      if(row.mode==='service' && (preferred<0||row.sourceRow===activeRow)) preferred=i;
+    });
+    if(preferred>=0) serviceCase.value=String(preferred);
+    serviceCase.disabled=!serviceCase.options.length;
+    if(!serviceCase.disabled) showService();
+  }
   const opt=el('bxOpt'), search=el('bxSearch'), accept=el('bxOptApply'), message=el('bxOptStatus');
   let trialRevision=0, proposal=null;
   let revision=0;
@@ -11181,6 +11479,10 @@ window.bxCaseTable=(()=>{
   }
   function invalidate(){
     invalidateProjectSummary();
+    checkedCases=null;
+    serviceCase.replaceChildren();
+    serviceCase.disabled=useCurve.disabled=true;
+    serviceBox.textContent='Enter a service load in Demands & Results and run Calculate.';
     window.bxResetDetail();
     if(opt.open) opt.close();
     revision++;
@@ -11488,17 +11790,13 @@ window.bxCaseTable=(()=>{
     refresh();
     invalidate();
   }
-  function report(section,payload,results){
+  function report(section,payload,results,include=()=>true){
     const {strength:s,bars,rows}=payload;
     const summary=[],resistance=[],service=[],steel=[],strands=[],issues=[],fibres=[],forces=[],stations=[];
-    const table=(title,headers,values)=>{
-      if(!values.length) return '';
-      const cells=(row,tag)=>row.map(v=>`<${tag}>${escapeHtml(v??'—')}</${tag}>`).join('');
-      return `<h3>${title}</h3><table><thead><tr>${cells(headers,'th')}</tr></thead><tbody>`+
-        values.map(row=>`<tr>${cells(row,'td')}</tr>`).join('')+'</tbody></table>';
-    };
+    const table=bxTable;
     results.forEach((r,i)=>{
       const row=rows[i], n=i+1;
+      if(!include(row.mode)) return;
       const ratio=r.ratio??r.dc;
       summary.push([n,row.name,row.mode,row.station??'Layout',row.p,row.m3,row.m2,r.error?'Unrated':row.mode==='service'?bxScreen(r):`${ratio.toFixed(4)}${ratio>1?' NG':''}`]);
       if(r.error){issues.push([n,r.error]);return;}
@@ -11532,9 +11830,9 @@ window.bxCaseTable=(()=>{
     const notes=`${shape}, width ${s.b} in, depth ${s.h} in. f′c ${s.fc}, fy ${s.fy}, Ec ${s.Ec}, Es ${s.Es} ksi. Whitney block: ${s.biaxialBlock==='net'?'net of bars (sensitivity)':'gross'}.`;
     const ptNote=s.nStrands?`Bonded ${s.sectionClass}: ${s.nStrands} strands, ${s.strand_area} in² each, Ep ${s.Ept} ksi, fpy ${s.fpy} ksi, λ ${s.lam}. Effective stress after losses at zero external load. External loads only. No staged losses, development or tendon allowable stress checks.`:'';
     const fallback=rows.some(r=>r.station===null) && sections[section].biaxialStation;
-    el('bxReport').innerHTML=`<h2>${escapeHtml(section)} · Biaxial flexure preview</h2><p>${escapeHtml(notes)}</p><p>${escapeHtml(ptNote)}</p><p>${fallback?'Layout rows: '+escapeHtml(bxStationNote(fallback)):''}</p>
+    return `<h2>${escapeHtml(section)} · Directional section analysis</h2><p>${escapeHtml(notes)}</p><p>${escapeHtml(ptNote)}</p><p>${fallback?'Layout rows: '+escapeHtml(bxStationNote(fallback)):''}</p>
       <p>Positive P: tension. Positive Mx tensions the bottom, positive My the right edge. Gross centroid reference. Forces in kip, moments in kip-in, stresses in ksi. No shear, torsion, slenderness or detailing checks.</p>
-      <p>${escapeHtml(status.textContent)}</p>`+
+      <p>All checked rows: ${escapeHtml(status.textContent)}</p>`+
       table('Concurrent loads',['#','Case','Mode','Station (ft)','P','Mx','My','D/C or screen'],summary)+
       table('CIP stations · common profile, Msw = 0, slope ignored',['#','Station (ft)','Depth (in)','Slope (°)','Jacking','ES loss','fpi','LT loss','fpe'],stations)+
       table('Unrated cases',['#','Reason'],issues)+
@@ -11544,10 +11842,29 @@ window.bxCaseTable=(()=>{
       table('Factored resistance at P',['#','Mrx','Mry','φ','fy flex','α1 f′c','β1','c (in)','εt','Removed (in²)'],resistance)+
       table('Service · cracked elastic stresses and gross-section trigger',['#','Concrete comp.','Steel tension','Bar','Steel comp.','Gross max','0.8fr','0.60fy','Ieff (in⁴)'],service)+
       (service.length?'<p>Peak tension and compression are magnitudes. Gross maximum is signed. No tensile concrete in the cracked model. 5.6.7 screen only; spacing is not verified. Ieff is projected secant EI / Ec, relative to P alone.</p>':'')+
-      table('Applied reinforcement',['Bar','Size','x (in)','Depth (in)'],bars.map((b,j)=>[j+1,'#'+b.size,b.x.toFixed(3),b.d.toFixed(3)]))+
+      (include('inputs')?table('Applied reinforcement',['Bar','Size','x (in)','Depth (in)'],bars.map((b,j)=>[j+1,'#'+b.size,b.x.toFixed(3),b.d.toFixed(3)])):'')+
       table('Bonded strands · service or nominal resistance',['Case #','Group','Count','x (in)','Depth (in)','fpe','Zero strain','fps'],strands)+
       table('Service steel · tension positive',['Case #','Bar','Stress','Strain'],steel);
-    el('bxPrint').disabled=el('bxReportPanel').hidden=false;
+  }
+  async function standardReport(checked,working){
+    const service=checked('rpt_service')||checked('rpt_crack');
+    const include=mode=>mode==='inputs'?checked('rpt_inputs'):mode==='strength'?checked('rpt_flexure'):
+      mode==='extreme'?checked('rpt_extreme'):service;
+    if(!['inputs','strength','extreme','service'].some(include)&&!checked('rpt_pm')&&!checked('rpt_curve')) return '';
+    if(!checkedCases){
+      if(run.disabled) throw new Error('Case checks are still running. Wait for Calculate to finish.');
+      return `<p class="rpt-fail">Directional results unavailable: ${escapeHtml(status.textContent||'No checked loads. Enter loads and run Calculate.')}</p>`;
+    }
+    const {section,payload,results}=checkedCases;
+    if(section!==activeSection) throw new Error('Section changed. Run Calculate again.');
+    let html=report(section,payload,results,include);
+    const selected=serviceSelection();
+    if(service && !selected) html+='<p>No service cases entered.</p>';
+    if(service && selected && !selected.result.error && !selected.result.fibres){
+      html+=`<h3>Service detail · ${escapeHtml(selected.row.name)}</h3>`+
+        await window.bxServiceView(selected.row,payload,selected.result);
+    }
+    return `<div class="bx-render">${html}${await window.bxReportDetail(checked,working)}</div>`;
   }
   el('bxPrint').onclick=()=>{
     const page=el('bxReport').cloneNode(true);
@@ -11659,7 +11976,11 @@ window.bxCaseTable=(()=>{
           try{
             if(r.profile && source?.key!==bxStationSource(gatherInputs()).key) throw new Error('PT source changed. Check cases again.');
             window.bxSetDetail(row,payload,r.profile);
-            if(!showAll) document.querySelector('.tab-btn[data-tab="flexure"]').click();
+            if(row.mode==='service'){
+              serviceCase.value=String(i);
+              showService();
+            }
+            if(!showAll) document.querySelector(`.tab-btn[data-tab="${row.mode==='service'?'service':'flexure'}"]`).click();
           }catch(e){invalidate();status.textContent=e.message;}
         };
       });
@@ -11667,7 +11988,9 @@ window.bxCaseTable=(()=>{
       status.textContent=`Unrated: ${errors} · Over resistance: ${exceeded} · Service reviews: ${reviews} · PT stress NG: ${stressFailures}`+
         (errors?` · ${results.find(r=>r.error).error}`:'')+
         (worst>=0?` · Highest flexural D/C: ${rows[worst].name}${rows[worst].station!==null?` at ${rows[worst].station} ft`:''} (${results[worst].dc.toFixed(4)})`:'');
-      report(section,payload,results);
+      el('bxReport').innerHTML=report(section,payload,results);
+      el('bxPrint').disabled=el('bxReportPanel').hidden=false;
+      setCases(section,payload,results);
     }catch(e){
       if(token===revision){
         status.textContent=e.message;
@@ -11691,7 +12014,7 @@ window.bxCaseTable=(()=>{
     if(supportsCoordinates()) check();
     else invalidate();
   }
-  return {load,invalidate,cases,refresh,focusRow,convertUnits,calculate};
+  return {load,invalidate,cases,refresh,focusRow,convertUnits,calculate,standardReport};
 })();
 </script>
 <!-- Optimization Preview Modal -->

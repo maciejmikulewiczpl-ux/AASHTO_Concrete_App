@@ -84,11 +84,23 @@ diagram changes scale. Bars at the same elevation can overlap in this view.
 
 Previously saved independent cases appear as flexure-only
 rows on the corresponding subtab. These do not generate uniaxial loads.
-Use **Preview biaxial report** or **Print biaxial report** for applied coordinates,
-concurrent demands, resistance, service stresses and unrated rows. The collapsed
-uniaxial reference checks, standard report, shear, torsion and uniaxial optimizer still
-use the original reinforcement and ignore My. Excel batch does not evaluate
-side bars, coordinate layouts or My.
+**Service Flexure Stress** lists checked service cases independently of the
+selected strength row. It shows the applied layout, compression region, normal
+depth profiles, bar stresses, directional EI and the 5.6.7 stress screen, not
+a spacing verification. Gross PT cases show the applicable fibre checks.
+**Use for M–κ** sets the selected bending case for the other detail views.
+The Moment–Curvature tab includes point-by-point secant EI and Ieff. Choose
+Service for the elastic response to an entered service moment, or nonlinear
+for the constant-P path to a material limit. SGS requires cage confirmation.
+
+The standard **Report** includes directional case tables, the selected service
+case and selected M–κ model. Select a Strength or Extreme row for the P–M
+diagram; enable detailed equations for characteristic-point hand calculations.
+Regenerate after changing a load, layout, selected case or report option.
+**Preview biaxial report** and **Print biaxial report** remain available for
+the compact case tables. The separately labelled uniaxial references, shear,
+torsion and uniaxial optimizer use the original reinforcement and ignore My.
+Excel batch does not evaluate side bars, coordinate layouts or My.
 
 Eight signed four-face checks at P = -200 kip (rectangle and I-section)
 agreed within 0.28% in Mr against independently balanced AdSec forces with
@@ -215,6 +227,29 @@ Maximum relative D/C difference was 0.354%; both methods selected #9 over
   Peak actual bar tension is shown against 0.60fy, without capping. This is a
   screening result only: it does not establish bar spacing or cover compliance.
   This is not a cracking transition, confined response or post-yield model.
+- **Directional stiffness verification** (2026-12-31): run
+  `python -m tests.adsec_directional_ei output.csv` from the licensed AdSec
+  x64 runtime with the repository on PYTHONPATH. At fixed axial load, subtract
+  the zero-moment curvature vector and project onto the signed moment direction.
+  This secant EI is path-specific, not a general biaxial stiffness matrix.
+  AdSec Theory pp. 8, 11 and 17 describes moment-angle loading and residual
+  curvature. CSiBridge 27 Section Designer help, Show Moment Curvature Curve,
+  defines Angle by neutral-axis orientation; equal input angles need not
+  describe the same path.
+  For rectangular and I-section beams, select Details in Demands & Results
+  and open Moment–Curvature & Stiffness for the selected row's nonlinear
+  curve. Service rows also allow elastic stiffness at the applied demand.
+  The original uniaxial tool is a collapsed reference only; it remains the
+  primary tool for circular sections. In Show All Tabs, use the Flexure
+  analysis selector for directional curves.
+  The independent solver uses AdSec concrete and passive steel resultants
+  with separate bonded tendon contributions. Across 20 asymmetric rectangle
+  and I-section RC/PT paths, maximum service EI difference was 0.00117%
+  (400 samples). At 1,136 prescribed projected curvature increments the
+  maximum moment difference was 0.118%. First yield and terminal curvature
+  were independently solved (maximum differences 0.00237% and 0.00302%).
+  These are matched-material benchmarks, not native chart or confined
+  seismic verification.
 - **Nonlinear M-kappa** holds P and the signed M2:M3 direction, not moment
   magnitude. It controls projected curvature relative to P alone and solves the
   axial and transverse equilibrium equations. Nominal unconfined Hognestad concrete
@@ -249,6 +284,19 @@ Maximum relative D/C difference was 0.354%; both methods selected #9 over
   area after first bar yield along projected curvature. No detailing, bar
   buckling, cyclic degradation or I-section confinement verification. The
   directional extension is experimental, not a seismic design approval.
+- **SGS matched-law verification**: run `python -m tests.adsec_sgs output.csv`
+  in the licensed environment described above. For 16 rectangular paths
+  (A615/A706 Grade 60, six or nine #8 bars, #4 ties at 4 or 6 in), the
+  independent calculation used analytical steel work and Simpson integration
+  for the core limit. AdSec integrated a reinforced core plus gross cover
+  material minus the inner cover material. A separate equilibrium solver
+  matched all endpoints (10 core compression, six steel strain). Maximum
+  curvature differences were 0.00177% at first yield and 0.00197% at the
+  endpoint. At 1,758 prescribed projected increments, maximum moment and
+  secant EI differences were 0.057%. Independent equal-area results differed
+  by at most 0.00061% in plastic moment and 0.00367% in ductility. This checks
+  implementation under shared assumptions, **not** the suitability of the
+  assumed confinement effectiveness, mean pressure or material limits.
 - AdSec API 2.0.4.234 (AASHTO 2017 US, custom materials): for a 24 x 36 in
   rectangle and I-section with six #8 bars, preview radial strengths exceeded
   interpolated AdSec contours by 0.14 to 2.10 percent across 30 cases. These
@@ -297,6 +345,21 @@ Status legend: **VERIFY** = check against AASHTO text · **DECIDE** = user decis
 | M11 | DECIDE (minor) | Nonprestressed I-sections: M<sub>cr</sub> for the I<sub>eff</sub> table uses y<sub>t</sub> = max(y<sub>b</sub>, h − y<sub>b</sub>) (min S) regardless of the tension face; Eq. 5.6.3.5.2a-1 defines y<sub>t</sub> to the extreme fiber in tension (conservative for deflection; rect/circular unaffected). The prestress part is closed by IE2 (2026-12-04). |
 
 ## B. Circular section (added 2026-09-28) — still open after the Chapter 5 check
+
+Circular RC benchmark: `python -m tests.adsec_circular output.csv` from
+the licensed AdSec x64 runtime with the repository on PYTHONPATH. Five
+sections, including paired hoops, two rings and bundled bars with a spiral.
+AdSec integrates concrete; independent external steel and equilibrium;
+polar integration for shallow Whitney blocks. The sampled P-M branches now
+bracket axial equilibrium for circular demand rows and characteristic points.
+Force integration retains strip centres; concrete strain limits use the gross
+face or confined core boundary at the transverse steel centreline.
+Recheck against saved references: maximum differences 0.01141% in Mr (190
+levels across both faces), 0.13535% in nominal ultimate curvature and 0.06862%
+in SGS ultimate curvature. Pure bending and demand residuals below 1e-7 kip.
+Elastic EI was unchanged (0.0052% maximum difference). Refresh the full CSI
+run before reusing stored governing rows from the interpolated calculation.
+Not a check of code assumptions, PT, detailing or transverse resistance.
 
 Engine list: `circ_engine.CIRC_UNVERIFIED` (also printed in the report, §1.4).
 
